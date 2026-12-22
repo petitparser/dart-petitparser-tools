@@ -1,0 +1,18 @@
+name: petitparser_static_analysis
+description: Shared pure-Dart static analysis core for PetitParser tooling.
+version: 0.1.0
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  analyzer: ^14.7.0
+  collection: ^1.19.0
+  meta: ^1.16.0
+  petitparser: ^7.3.0
+
+dev_dependencies:
+  checks: ^0.4.0
+  lints: ^6.0.0
+  test: ^1.31.0
