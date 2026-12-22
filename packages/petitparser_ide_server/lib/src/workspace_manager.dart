@@ -107,8 +107,13 @@ final class WorkspaceAnalysisManager {
   bool _disposed = false;
 
   /// Currently active in-memory overlay file paths.
-  Set<String> get activeOverlayPaths => Set.unmodifiable(_overlayPaths);
-  final Set<String> _overlayPaths = {};
+  Set<String> get activeOverlayPaths => Set.unmodifiable(_overlayContents.keys);
+  final Map<String, String> _overlayContents = {};
+
+  /// Returns the in-memory overlay content for [filePath], or `null` if no
+  /// overlay is active.
+  String? getOverlayContent(String filePath) =>
+      _overlayContents[_normalizePath(filePath)];
 
   /// Currently instantiated scoped context root paths.
   Set<String> get scopedRoots => Set.unmodifiable(_collectionsByRoot.keys);
@@ -123,7 +128,7 @@ final class WorkspaceAnalysisManager {
       content: content,
       modificationStamp: ++_overlayStamp,
     );
-    _overlayPaths.add(normalized);
+    _overlayContents[normalized] = content;
     await _notifyFileChanged(normalized);
   }
 
@@ -134,7 +139,7 @@ final class WorkspaceAnalysisManager {
     if (_overlayProvider.hasOverlay(normalized)) {
       _overlayProvider.removeOverlay(normalized);
     }
-    _overlayPaths.remove(normalized);
+    _overlayContents.remove(normalized);
     await _notifyFileChanged(normalized);
   }
 
@@ -551,7 +556,7 @@ final class WorkspaceAnalysisManager {
 
     // Include any unsaved in-memory overlay files inside `directoryPath` that
     // may not exist on disk yet.
-    for (final overlayPath in _overlayPaths) {
+    for (final overlayPath in _overlayContents.keys) {
       if (results.length >= maxDirectoryFiles) break;
       if (overlayPath.endsWith('.dart') &&
           p.isWithin(directoryPath, overlayPath) &&

@@ -165,6 +165,33 @@ final class CancelableWorkerPool {
     cancelToken: cancelToken,
   );
 
+  /// Synthesizes verified samples for [grammar] (or [ruleName]) inside the
+  /// worker isolate.
+  Future<SampleGenerationResult> runGrammarSampleGeneration({
+    required EvaluatedGrammar grammar,
+    String? ruleName,
+    SampleGenerationConfig config = const SampleGenerationConfig(),
+    Duration? timeout,
+    CancellationToken? cancelToken,
+  }) => execute<SampleGenerationResult>(
+    _buildGrammarSampleJob(grammar, ruleName: ruleName, config: config),
+    timeout: timeout,
+    cancelToken: cancelToken,
+  );
+
+  /// Synthesizes verified samples for a standalone [Parser] inside the worker
+  /// isolate.
+  Future<SampleGenerationResult> runStandaloneSampleGeneration({
+    required EvaluatedStandaloneParser standalone,
+    SampleGenerationConfig config = const SampleGenerationConfig(),
+    Duration? timeout,
+    CancellationToken? cancelToken,
+  }) => execute<SampleGenerationResult>(
+    _buildStandaloneSampleJob(standalone, config: config),
+    timeout: timeout,
+    cancelToken: cancelToken,
+  );
+
   /// Executes an arbitrary isolate-sendable [job] inside the warm worker
   /// isolate, serializing access so jobs never race on shared state and killing
   /// + respawning the isolate immediately on cancellation or timeout.
@@ -513,6 +540,23 @@ OptimizerDiffWorkerOutput Function() _buildParserOptimizerDiffJob(
       label: label,
       includeBeforeAfterSvg: includeBeforeAfterSvg,
     );
+
+SampleGenerationResult Function() _buildGrammarSampleJob(
+  EvaluatedGrammar grammar, {
+  String? ruleName,
+  required SampleGenerationConfig config,
+}) =>
+    () => SampleGenerator.generateForGrammar(
+      grammar,
+      ruleName: ruleName,
+      config: config,
+    );
+
+SampleGenerationResult Function() _buildStandaloneSampleJob(
+  EvaluatedStandaloneParser standalone, {
+  required SampleGenerationConfig config,
+}) =>
+    () => SampleGenerator.generateForStandalone(standalone, config: config);
 
 OptimizerDiffWorkerOutput _computeGrammarOptimizerDiff(
   EvaluatedGrammar grammar, {

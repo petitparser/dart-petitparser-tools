@@ -17,9 +17,13 @@ import {
   CodeLensResult,
   DependencyGraphResult,
   DiscoverParsersResult,
+  EmitSampleTestResult,
+  EXPECTED_IDE_PROTOCOL_VERSION,
+  GenerateSamplesResult,
   InspectGrammarResult,
   looksLikePetitParserDart,
   OptimizerDiffResult,
+  PingResult,
   PlaygroundResult,
   RailroadSvgResult,
   RuleSetsResult,
@@ -287,6 +291,65 @@ export class PetitParserServerClient implements vscode.Disposable {
     return this.request<CodeLensResult>('petitparser/codeLens', { filePath });
   }
 
+  async generateSamplesCancelable(params: {
+    filePath: string;
+    grammarName?: string;
+    ruleName?: string;
+    parserName?: string;
+    count?: number;
+    seed?: number;
+    maxDepth?: number;
+    maxRepeat?: number;
+    maxLookaheadRetries?: number;
+    maxVerificationSteps?: number;
+    timeoutMs?: number;
+  }): Promise<RpcRequestHandle<GenerateSamplesResult>> {
+    const client = await this.ensureStarted();
+    return client.sendCancelableRequest<GenerateSamplesResult>(
+      'petitparser/generateSamples',
+      params,
+    );
+  }
+
+  async generateSamples(params: {
+    filePath: string;
+    grammarName?: string;
+    ruleName?: string;
+    parserName?: string;
+    count?: number;
+    seed?: number;
+    maxDepth?: number;
+    maxRepeat?: number;
+    timeoutMs?: number;
+  }): Promise<GenerateSamplesResult> {
+    return this.request<GenerateSamplesResult>(
+      'petitparser/generateSamples',
+      params,
+    );
+  }
+
+  async emitSampleTest(params: {
+    filePath: string;
+    input: string;
+    expectedSuccess: boolean;
+    grammarName?: string;
+    ruleName?: string;
+    parserName?: string;
+    isFullMatch?: boolean;
+    matchedPosition?: number;
+    failurePosition?: number;
+    failureMessage?: string;
+    testName?: string;
+    assertionStyle?: 'auto' | 'checks' | 'test';
+    targetTestFilePath?: string;
+    existingTestFileContent?: string;
+  }): Promise<EmitSampleTestResult> {
+    return this.request<EmitSampleTestResult>(
+      'petitparser/emitSampleTest',
+      params,
+    );
+  }
+
   async restart(): Promise<void> {
     this.cachedDartSdk = null;
     await this.stop();
@@ -378,8 +441,23 @@ export class PetitParserServerClient implements vscode.Disposable {
       }
     });
 
-    // Verify readiness with ping before exposing to callers.
-    await client.sendRequest('petitparser/ping');
+    // Verify readiness and protocol compatibility with ping before exposing to callers.
+    const ping = await client.sendRequest<PingResult>('petitparser/ping');
+    if (ping.protocolVersion !== EXPECTED_IDE_PROTOCOL_VERSION) {
+      const actual =
+        ping.protocolVersion === undefined
+          ? 'unversioned (legacy)'
+          : `v${ping.protocolVersion}`;
+      const msg =
+        `PetitParser IDE server protocol version mismatch: expected v${EXPECTED_IDE_PROTOCOL_VERSION}, ` +
+        `got ${actual}. Restart the server or update petitparser_ide_server.`;
+      this.output.appendLine(`[server] WARNING: ${msg}`);
+      void vscode.window.showWarningMessage(msg);
+    } else {
+      this.output.appendLine(
+        `[server] Protocol v${ping.protocolVersion} (${ping.capabilities?.length ?? 0} capabilities).`,
+      );
+    }
     this.rpcClient = client;
 
     // Replay active client state and any dirty overlays.

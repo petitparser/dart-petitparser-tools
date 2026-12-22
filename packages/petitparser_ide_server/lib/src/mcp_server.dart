@@ -319,6 +319,59 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         );
       }),
     );
+
+    registerTool(
+      Tool(
+        name: 'petitparser_generate_samples',
+        description:
+            'Synthesize verified valid sample input strings for a non-parameterized '
+            'GrammarDefinition production rule or standalone Parser using '
+            'min-depth dynamic programming in safe Static Mode (zero arbitrary '
+            'user Dart code execution).',
+        inputSchema: Schema.object(
+          properties: {
+            'filePath': Schema.string(
+              description: 'Absolute path to the .dart file.',
+            ),
+            'grammarName': Schema.string(
+              description: 'Optional GrammarDefinition/mixin class name.',
+            ),
+            'ruleName': Schema.string(
+              description: 'Optional non-parameterized production rule name.',
+            ),
+            'parserName': Schema.string(
+              description: 'Optional standalone parser name.',
+            ),
+            'count': Schema.int(
+              description: 'Maximum number of distinct samples to synthesize (default 5, max 50).',
+            ),
+            'seed': Schema.int(
+              description: 'Deterministic PRNG seed (default 42).',
+            ),
+            'maxDepth': Schema.int(
+              description: 'Maximum recursion depth before forcing minimum-depth termination (default 6).',
+            ),
+            'maxRepeat': Schema.int(
+              description: 'Maximum repetition count for unbounded repeaters (default 4).',
+            ),
+          },
+          required: ['filePath'],
+        ),
+      ),
+      (request) => _runTool(() {
+        final args = request.arguments ?? const <String, Object?>{};
+        return service.generateSamples(
+          filePath: args['filePath'] as String,
+          grammarName: args['grammarName'] as String?,
+          ruleName: args['ruleName'] as String?,
+          parserName: args['parserName'] as String?,
+          count: args['count'] as int? ?? 5,
+          seed: args['seed'] as int? ?? 42,
+          maxDepth: args['maxDepth'] as int? ?? 6,
+          maxRepeat: args['maxRepeat'] as int? ?? 4,
+        );
+      }),
+    );
   }
 
   Future<CallToolResult> _runTool(

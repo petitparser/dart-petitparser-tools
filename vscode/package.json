@@ -37,6 +37,8 @@
     "onCommand:petitparser.removeFromProject",
     "onCommand:petitparser.openVisualizer",
     "onCommand:petitparser.openPlayground",
+    "onCommand:petitparser.generateSample",
+    "onCommand:petitparser.saveSampleAsTest",
     "onCommand:petitparser.scanWorkspaceParsers"
   ],
   "main": "./dist/extension.js",
@@ -130,6 +132,18 @@
         "icon": "$(play)"
       },
       {
+        "command": "petitparser.generateSample",
+        "title": "Generate Sample",
+        "category": "PetitParser",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "petitparser.saveSampleAsTest",
+        "title": "Save Sample as Unit Test",
+        "category": "PetitParser",
+        "icon": "$(beaker)"
+      },
+      {
         "command": "petitparser.inspectRule",
         "title": "Inspect Rule (FIRST/FOLLOW)",
         "category": "PetitParser",
@@ -215,6 +229,11 @@
           "group": "1_visualize@2"
         },
         {
+          "command": "petitparser.generateSample",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "group": "1_visualize@3"
+        },
+        {
           "command": "petitparser.inspectRule",
           "when": "view == petitparser.productions && viewItem == rule",
           "group": "2_inspect@1"
@@ -230,6 +249,11 @@
           "command": "petitparser.openPlayground",
           "when": "resourceLangId == dart",
           "group": "petitparser@2"
+        },
+        {
+          "command": "petitparser.generateSample",
+          "when": "resourceLangId == dart",
+          "group": "petitparser@3"
         }
       ]
     },

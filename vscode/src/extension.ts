@@ -183,6 +183,25 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     ),
     vscode.commands.registerCommand(
+      'petitparser.generateSample',
+      async (arg?: unknown) => {
+        const target = resolveCommandTarget(arg, productionsProvider);
+        if (!target) {
+          void vscode.window.showInformationMessage(
+            'Open a Dart file importing package:petitparser first.',
+          );
+          return;
+        }
+        await playground.openWithGeneratedSample(target);
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.saveSampleAsTest',
+      async () => {
+        await playground.saveCurrentSampleAsTest();
+      },
+    ),
+    vscode.commands.registerCommand(
       'petitparser.inspectRule',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);

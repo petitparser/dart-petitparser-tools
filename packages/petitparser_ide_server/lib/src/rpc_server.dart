@@ -108,6 +108,7 @@ final class PetitParserRpcServer {
   static const Set<String> _cancelableMethods = {
     'petitparser/runPlayground',
     'petitparser/optimizerDiff',
+    'petitparser/generateSamples',
   };
 
   String _injectRequestIdIfNeeded(String raw) {
@@ -142,7 +143,11 @@ final class PetitParserRpcServer {
   void _registerMethods() {
     _server.registerMethod(
       'petitparser/ping',
-      (rpc.Parameters _) => {'ok': true},
+      (rpc.Parameters _) => {
+        'ok': true,
+        'protocolVersion': PetitParserIdeService.protocolVersion,
+        'capabilities': PetitParserIdeService.capabilities,
+      },
     );
 
     _server.registerMethod('petitparser/setActiveClientState', (
@@ -270,6 +275,43 @@ final class PetitParserRpcServer {
       );
     });
 
+    _registerTracked('petitparser/generateSamples', (map, cancelToken) {
+      final timeoutMs = _optInt(map, 'timeoutMs');
+      return service.generateSamples(
+        filePath: _reqString(map, 'filePath'),
+        grammarName: _optString(map, 'grammarName'),
+        ruleName: _optString(map, 'ruleName'),
+        parserName: _optString(map, 'parserName'),
+        count: _optInt(map, 'count') ?? 5,
+        seed: _optInt(map, 'seed') ?? 42,
+        maxDepth: _optInt(map, 'maxDepth') ?? 6,
+        maxRepeat: _optInt(map, 'maxRepeat') ?? 4,
+        maxLookaheadRetries: _optInt(map, 'maxLookaheadRetries') ?? 16,
+        maxVerificationSteps: _optInt(map, 'maxVerificationSteps') ?? 50000,
+        timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
+        cancelToken: cancelToken,
+      );
+    });
+
+    _registerTracked('petitparser/emitSampleTest', (map, _) {
+      return service.emitSampleTest(
+        filePath: _reqString(map, 'filePath'),
+        input: _reqString(map, 'input'),
+        expectedSuccess: _reqBool(map, 'expectedSuccess'),
+        grammarName: _optString(map, 'grammarName'),
+        ruleName: _optString(map, 'ruleName'),
+        parserName: _optString(map, 'parserName'),
+        isFullMatch: _optBool(map, 'isFullMatch') ?? true,
+        matchedPosition: _optInt(map, 'matchedPosition'),
+        failurePosition: _optInt(map, 'failurePosition'),
+        failureMessage: _optString(map, 'failureMessage'),
+        testName: _optString(map, 'testName'),
+        assertionStyle: _optString(map, 'assertionStyle') ?? 'auto',
+        targetTestFilePath: _optString(map, 'targetTestFilePath'),
+        existingTestFileContent: _optString(map, 'existingTestFileContent'),
+      );
+    });
+
     _registerTracked('petitparser/codeLens', (map, _) {
       return service.codeLens(filePath: _reqString(map, 'filePath'));
     });
@@ -334,6 +376,12 @@ final class PetitParserRpcServer {
     if (v == null) return null;
     if (v is String) return v;
     throw rpc.RpcException.invalidParams('Expected string for "$key".');
+  }
+
+  static bool _reqBool(Map<String, Object?> map, String key) {
+    final v = map[key];
+    if (v is bool) return v;
+    throw rpc.RpcException.invalidParams('Missing required boolean "$key".');
   }
 
   static bool? _optBool(Map<String, Object?> map, String key) {

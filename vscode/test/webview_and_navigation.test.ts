@@ -321,6 +321,7 @@ describe('CodeLens formatting with incoming and outgoing references', () => {
       warningCount: 1,
     });
     const titles = specs.map((s) => s.title);
+    assert.ok(titles.includes('$(sparkle) Sample'));
     assert.ok(titles.includes('1 in · 0 out'));
     assert.ok(titles.includes('1 warning'));
     const refLens = specs.find((s) => s.title === '1 in · 0 out');

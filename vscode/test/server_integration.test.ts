@@ -15,12 +15,38 @@ import {
   CodeLensResult,
   DependencyGraphResult,
   DiscoverParsersResult,
+  EmitSampleTestResult,
+  EXPECTED_IDE_PROTOCOL_VERSION,
+  GenerateSamplesResult,
   InspectGrammarResult,
   OptimizerDiffResult,
+  PingResult,
   PlaygroundResult,
   RailroadSvgResult,
   RuleSetsResult,
 } from '../src/types';
+
+function assertPayloadContract(
+  label: string,
+  payload: object,
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[] = [],
+): void {
+  const keys = Object.keys(payload);
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
+  for (const key of requiredKeys) {
+    assert.ok(
+      key in payload,
+      `[${label}] Missing required key "${key}" (got: ${keys.join(', ')})`,
+    );
+  }
+  for (const key of keys) {
+    assert.ok(
+      allowed.has(key),
+      `[${label}] Unexpected undocumented key "${key}" — update vscode/src/types.ts and contract test`,
+    );
+  }
+}
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const VSCODE_DIR = path.resolve(REPO_ROOT, 'vscode');
@@ -154,8 +180,12 @@ class Holder {
         exitInfo = { code, signal };
       });
 
-      const ping = await client.sendRequest<{ ok: boolean }>('petitparser/ping');
+      const ping = await client.sendRequest<PingResult>('petitparser/ping');
       assert.equal(ping.ok, true);
+      assert.equal(ping.protocolVersion, EXPECTED_IDE_PROTOCOL_VERSION);
+      assert.ok(ping.capabilities?.includes('generateSamples'));
+      assert.ok(ping.capabilities?.includes('emitSampleTest'));
+      assertPayloadContract('ping', ping, ['ok', 'protocolVersion', 'capabilities']);
 
       const stateRes = await client.sendRequest<{
         ok: boolean;
@@ -291,6 +321,268 @@ class Holder {
       assert.equal(pgPartial.isFullMatch, false);
       assert.equal(pgPartial.trailingLength, ' trailing'.length);
 
+      // Strict Dart <-> TypeScript payload contract verification
+      assertPayloadContract('codeLens', lenses, ['filePath', 'lenses']);
+      const grammarLens = lenses.lenses.find(
+        (l) => l.kind === 'grammarClass' && l.grammarName === 'CalcGrammar',
+      )!;
+      assertPayloadContract('codeLens.grammarClass', grammarLens, [
+        'kind',
+        'grammarName',
+        'span',
+        'ruleCount',
+        'hasExternalMixin',
+      ]);
+      assertPayloadContract(
+        'codeLens.production',
+        exprLens,
+        [
+          'kind',
+          'grammarName',
+          'ruleName',
+          'span',
+          'isNullable',
+          'isCyclic',
+          'isLeftRecursive',
+          'warningCount',
+          'incomingCount',
+          'outgoingCount',
+          'callSiteCount',
+        ],
+      );
+      assertPayloadContract('codeLens.macro', macroLens, [
+        'kind',
+        'grammarName',
+        'ruleName',
+        'parameterCount',
+        'incomingCount',
+        'callSiteCount',
+        'span',
+      ]);
+      const standaloneLens = lenses.lenses.find(
+        (l) => l.kind === 'standalone' && l.parserName === 'standaloneWord',
+      )!;
+      assertPayloadContract('codeLens.standalone', standaloneLens, [
+        'kind',
+        'parserName',
+        'standaloneKind',
+        'span',
+      ]);
+      assertPayloadContract('inspectGrammar', inspect, [
+        'libraryPath',
+        'contextRoot',
+        'resolvedDependencies',
+        'grammars',
+        'standaloneParsers',
+      ]);
+      assertPayloadContract(
+        'ruleSets.found',
+        exprSets,
+        [
+          'ok',
+          'grammarName',
+          'ruleName',
+          'displayName',
+          'isNullable',
+          'isReachableFromStart',
+          'isCyclic',
+          'isLeftRecursive',
+          'leftRecursionCycle',
+          'hasOpaque',
+          'callees',
+          'callers',
+          'callSites',
+          'firstSet',
+          'followSet',
+        ],
+        ['definitionSpan'],
+      );
+      assertPayloadContract(
+        'ruleSets.macroError',
+        macroSets,
+        [
+          'ok',
+          'errorKind',
+          'message',
+          'grammarName',
+          'ruleName',
+          'parameterCount',
+          'callSiteCount',
+          'callSites',
+        ],
+        ['requestedName', 'availableRules'],
+      );
+      assertPayloadContract('discoverParsers', discovered, [
+        'summary',
+        'parsers',
+        'dependencies',
+        'clusters',
+        'stronglyConnectedComponents',
+        'topologicalOrder',
+        'recommendations',
+      ]);
+      assertPayloadContract(
+        'railroadSvg',
+        rr,
+        ['targetKind', 'optimized', 'svg', 'width', 'height', 'originSpans'],
+        ['targetName', 'grammarName', 'ruleName', 'allRules'],
+      );
+      assertPayloadContract(
+        'dependencyGraph',
+        dg,
+        [
+          'grammarName',
+          'layout',
+          'nodeCount',
+          'edgeCount',
+          'stronglyConnectedComponents',
+          'nodes',
+          'edges',
+        ],
+        ['focusRule', 'maxHops', 'svg', 'width', 'height', 'originSpans', 'dot', 'mermaid'],
+      );
+      assertPayloadContract(
+        'optimizerDiff',
+        opt,
+        [
+          'targetName',
+          'beforeNodeCount',
+          'afterNodeCount',
+          'nodesRemoved',
+          'reductionPercent',
+          'rewrites',
+          'ruleSummaries',
+        ],
+        ['beforeSvg', 'afterSvg'],
+      );
+      assertPayloadContract(
+        'runPlayground',
+        pgOk,
+        [
+          'targetLabel',
+          'inputLength',
+          'isSuccess',
+          'isFullMatch',
+          'matchedPosition',
+          'trailingLength',
+          'abortedByStepBudget',
+          'totalSteps',
+          'optimized',
+          'labeledOnly',
+          'hasOpaque',
+          'skippedActionKinds',
+          'fatalErrors',
+          'trace',
+          'traceTruncated',
+          'diagnose',
+          'profile',
+          'backtrackHotspots',
+          'heatmap',
+          'progress',
+          'progressSvg',
+        ],
+        [
+          'valuePreview',
+          'failureMessage',
+          'failurePosition',
+          'failureLine',
+          'failureColumn',
+          'durationMicros',
+          'farthestFailurePosition',
+        ],
+      );
+
+      // Min-depth DP sample generation (runs inside worker Isolate from .dill snapshot!)
+      const generated = await client.sendRequest<GenerateSamplesResult>(
+        'petitparser/generateSamples',
+        { filePath: virtualGrammarPath, count: 4, seed: 42 },
+      );
+      assertPayloadContract(
+        'generateSamples',
+        generated,
+        [
+          'targetKind',
+          'targetLabel',
+          'hasOpaque',
+          'skippedActionKinds',
+          'uninhabited',
+          'samples',
+        ],
+        ['grammarName', 'ruleName', 'parserName', 'reason'],
+      );
+      assert.equal(generated.targetKind, 'grammar');
+      assert.equal(generated.uninhabited, false);
+      assert.ok(generated.samples.length >= 3);
+      for (const s of generated.samples) {
+        assertPayloadContract('generateSamples.item', s, [
+          'text',
+          'verified',
+          'seed',
+          'attempts',
+          'length',
+        ]);
+        assert.equal(s.verified, true);
+      }
+
+      // Standalone sample generation
+      const standaloneGen = await client.sendRequest<GenerateSamplesResult>(
+        'petitparser/generateSamples',
+        { filePath: virtualGrammarPath, parserName: 'standaloneWord', count: 3, seed: 9 },
+      );
+      assert.equal(standaloneGen.targetKind, 'standalone');
+      assert.equal(standaloneGen.samples.length, 3);
+      assert.ok(standaloneGen.samples.every((s) => s.verified));
+
+      // Emit sample unit test (auto-detects package:checks in petitparser_ide_server!)
+      const emitted = await client.sendRequest<EmitSampleTestResult>(
+        'petitparser/emitSampleTest',
+        {
+          filePath: virtualGrammarPath,
+          ruleName: 'expr',
+          input: generated.samples[0].text,
+          expectedSuccess: true,
+          matchedPosition: generated.samples[0].length,
+        },
+      );
+      assertPayloadContract('emitSampleTest', emitted, [
+        'assertionStyle',
+        'suggestedTestFilePath',
+        'targetTestFilePath',
+        'targetFileExists',
+        'importUri',
+        'groupName',
+        'testName',
+        'testCode',
+        'fullFileContent',
+        'missingImports',
+        'appendEdits',
+      ]);
+      assert.equal(emitted.assertionStyle, 'checks');
+      assert.ok(emitted.fullFileContent.includes("import 'package:checks/checks.dart';"));
+      assert.ok(emitted.testCode.includes('definition.buildFrom(ref0(definition.expr))'));
+
+      // Emit sample unit test against an unsaved in-memory buffer via existingTestFileContent
+      const unsavedBuf = `import 'package:test/test.dart';\n\nvoid main() {\n  group('CalcGrammar', () {\n    test('existing', () {});\n  });\n}\n`;
+      const emittedDirty = await client.sendRequest<EmitSampleTestResult>(
+        'petitparser/emitSampleTest',
+        {
+          filePath: virtualGrammarPath,
+          ruleName: 'expr',
+          input: generated.samples[0].text,
+          expectedSuccess: true,
+          matchedPosition: generated.samples[0].length,
+          existingTestFileContent: unsavedBuf,
+        },
+      );
+      assert.equal(emittedDirty.targetFileExists, true);
+      assert.ok(emittedDirty.appendEdits.length >= 1);
+      let patched = unsavedBuf;
+      for (const e of [...emittedDirty.appendEdits].sort((a, b) => b.offset - a.offset)) {
+        patched = patched.slice(0, e.offset) + e.newText + patched.slice(e.offset + e.length);
+      }
+      assert.ok(patched.includes("test('existing'"));
+      assert.ok(patched.includes('definition.buildFrom(ref0(definition.expr))'));
+
       // Remove overlay cleanly
       await client.sendRequest('petitparser/removeOverlay', {
         filePath: virtualGrammarPath,
@@ -334,51 +626,97 @@ class Holder {
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
-      const response = await new Promise<Record<string, unknown>>(
-        (resolve, reject) => {
-          let buf = '';
-          const timer = setTimeout(() => {
-            proc.kill();
-            reject(new Error('MCP initialize timed out'));
-          }, 15000);
+      const { initResp, toolsResp } = await new Promise<{
+        initResp: Record<string, unknown>;
+        toolsResp: Record<string, unknown>;
+      }>((resolve, reject) => {
+        let buf = '';
+        let initResult: Record<string, unknown> | null = null;
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error('MCP initialize / tools/list timed out'));
+        }, 15000);
 
-          proc.stdout.on('data', (chunk: Buffer) => {
-            buf += chunk.toString('utf8');
-            const nl = buf.indexOf('\n');
-            if (nl !== -1) {
-              clearTimeout(timer);
+        proc.stdout.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          let nl = buf.indexOf('\n');
+          while (nl !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) {
               try {
-                resolve(JSON.parse(buf.slice(0, nl)) as Record<string, unknown>);
+                const msg = JSON.parse(line) as Record<string, unknown>;
+                if (msg.id === 1 && !initResult) {
+                  initResult = msg;
+                  const initializedNote = JSON.stringify({
+                    jsonrpc: '2.0',
+                    method: 'notifications/initialized',
+                  });
+                  const listToolsReq = JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 2,
+                    method: 'tools/list',
+                    params: {},
+                  });
+                  proc.stdin.write(`${initializedNote}\n${listToolsReq}\n`, 'utf8');
+                } else if (msg.id === 2 && initResult) {
+                  clearTimeout(timer);
+                  resolve({ initResp: initResult, toolsResp: msg });
+                  return;
+                }
               } catch (err) {
+                clearTimeout(timer);
                 reject(err);
+                return;
               }
             }
-          });
-          proc.on('error', (err) => {
-            clearTimeout(timer);
-            reject(err);
-          });
+            nl = buf.indexOf('\n');
+          }
+        });
+        proc.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
 
-          const initReq = JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'initialize',
-            params: {
-              protocolVersion: '2024-11-05',
-              capabilities: {},
-              clientInfo: { name: 'vscode-test', version: '0.3.0' },
-            },
-          });
-          proc.stdin.write(`${initReq}\n`, 'utf8');
-        },
-      );
+        const initReq = JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2024-11-05',
+            capabilities: {},
+            clientInfo: { name: 'vscode-test', version: '0.3.0' },
+          },
+        });
+        proc.stdin.write(`${initReq}\n`, 'utf8');
+      });
 
       proc.kill();
-      assert.equal(response.id, 1);
-      assert.ok(response.result && typeof response.result === 'object');
-      const serverInfo = (response.result as Record<string, unknown>)
+      assert.equal(initResp.id, 1);
+      assert.ok(initResp.result && typeof initResp.result === 'object');
+      const serverInfo = (initResp.result as Record<string, unknown>)
         .serverInfo as Record<string, unknown>;
       assert.equal(serverInfo.name, 'petitparser-tools');
+
+      const toolsList = (
+        (toolsResp.result as Record<string, unknown>).tools as Array<{
+          name: string;
+        }>
+      ).map((t) => t.name);
+      for (const expectedTool of [
+        'petitparser_discover_parsers',
+        'petitparser_inspect_grammar',
+        'petitparser_rule_sets',
+        'petitparser_dependency_graph',
+        'petitparser_optimizer_diff',
+        'petitparser_run_sample',
+        'petitparser_generate_samples',
+      ]) {
+        assert.ok(
+          toolsList.includes(expectedTool),
+          `Missing expected MCP tool "${expectedTool}" (got: ${toolsList.join(', ')})`,
+        );
+      }
     } finally {
       fs.rmSync(globalStorageDir, { recursive: true, force: true });
     }

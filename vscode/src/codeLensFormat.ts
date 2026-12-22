@@ -38,6 +38,12 @@ export function buildCodeLensSpecs(
         command: 'petitparser.openPlayground',
         arguments: [target],
       },
+      {
+        title: '$(sparkle) Sample',
+        command: 'petitparser.generateSample',
+        arguments: [target],
+        tooltip: 'Synthesize valid sample inputs for this parser in the Playground',
+      },
     ];
   }
 
@@ -63,6 +69,12 @@ export function buildCodeLensSpecs(
         title: '$(inspect) FIRST/FOLLOW',
         command: 'petitparser.inspectRule',
         arguments: [target],
+      },
+      {
+        title: '$(sparkle) Sample',
+        command: 'petitparser.generateSample',
+        arguments: [target],
+        tooltip: 'Synthesize valid sample inputs for this production in the Playground',
       },
     ];
 
@@ -146,6 +158,12 @@ export function buildCodeLensSpecs(
         title: '$(play) Playground',
         command: 'petitparser.openPlayground',
         arguments: [target],
+      },
+      {
+        title: '$(sparkle) Sample',
+        command: 'petitparser.generateSample',
+        arguments: [target],
+        tooltip: 'Synthesize valid sample inputs for this parser in the Playground',
       },
     ];
   }

@@ -9,6 +9,8 @@ import {
 } from './rpcTransport';
 import { PetitParserServerClient } from './serverClient';
 import {
+  EmitSampleTestResult,
+  GenerateSamplesResult,
   InspectGrammarResult,
   PlaygroundResult,
   SpanPayload,
@@ -37,6 +39,9 @@ type IncomingPlaygroundMessage =
       optimized?: boolean;
       labeledOnly?: boolean;
     }
+  | { type: 'generateSample' }
+  | { type: 'selectGeneratedSample'; index: number }
+  | { type: 'saveAsTest'; input?: string }
   | { type: 'jumpToSpan'; span: SpanPayload };
 
 export class PlaygroundPanelManager implements vscode.Disposable {
@@ -48,9 +53,16 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     input: '',
   };
   private lastInspect: InspectGrammarResult | null = null;
+  private lastResult: PlaygroundResult | null = null;
+  private lastGenerated: GenerateSamplesResult | null = null;
   private activeRunHandle: RpcRequestHandle<PlaygroundResult> | null = null;
+  private activeGenerateHandle: RpcRequestHandle<GenerateSamplesResult> | null =
+    null;
   private runCounter = 0;
+  private generateCounter = 0;
+  private sampleSeed = 42;
   private webviewReady = false;
+  private pendingGenerateAfterReady = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -68,6 +80,15 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   async open(target: VisualizerTarget): Promise<void> {
     const fileChanged =
       path.resolve(this.state.filePath || '') !== path.resolve(target.filePath);
+    const targetChanged =
+      fileChanged ||
+      this.state.grammarName !== target.grammarName ||
+      this.state.ruleName !== target.ruleName ||
+      this.state.parserName !== target.parserName;
+    if (targetChanged) {
+      this.lastResult = null;
+      this.lastGenerated = null;
+    }
     this.state = {
       ...this.state,
       filePath: target.filePath,
@@ -99,8 +120,11 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       panel.onDidDispose(() => {
         this.activeRunHandle?.cancel();
         this.activeRunHandle = null;
+        this.activeGenerateHandle?.cancel();
+        this.activeGenerateHandle = null;
         this.panel = null;
         this.webviewReady = false;
+        this.pendingGenerateAfterReady = false;
         this.serverClient.decrementActiveViews();
       });
 
@@ -117,6 +141,99 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     }
   }
 
+  async openWithGeneratedSample(target: VisualizerTarget): Promise<void> {
+    this.pendingGenerateAfterReady = true;
+    await this.open(target);
+    if (this.webviewReady && this.pendingGenerateAfterReady) {
+      this.pendingGenerateAfterReady = false;
+      await this.generateSamplesForCurrentTarget();
+    }
+  }
+
+  async saveCurrentSampleAsTest(
+    overrideStyle: 'auto' | 'checks' | 'test' = 'auto',
+  ): Promise<void> {
+    if (!this.state.filePath) {
+      void vscode.window.showInformationMessage(
+        'Open the PetitParser Playground with a grammar or parser first.',
+      );
+      return;
+    }
+    if (!this.lastResult) {
+      await this.executeRun();
+    }
+    const result = this.lastResult;
+    if (!result) {
+      void vscode.window.showWarningMessage(
+        'Cannot save unit test because the current Playground run did not complete.',
+      );
+      return;
+    }
+    if (result.fatalErrors.length > 0) {
+      void vscode.window.showWarningMessage(
+        'Cannot save unit test while fatal grammar errors (e.g. left recursion or nullable repeater) block execution.',
+      );
+      return;
+    }
+    if (result.abortedByStepBudget) {
+      void vscode.window.showWarningMessage(
+        'Cannot save unit test from a run that aborted at the step budget.',
+      );
+      return;
+    }
+
+    const requestEmit = async (
+      targetTestFilePath?: string,
+      existingTestFileContent?: string,
+    ): Promise<EmitSampleTestResult> =>
+      this.serverClient.emitSampleTest({
+        filePath: this.state.filePath,
+        input: this.state.input,
+        expectedSuccess: result.isSuccess,
+        grammarName: this.state.grammarName,
+        ruleName: this.state.ruleName,
+        parserName: this.state.parserName,
+        isFullMatch: result.isFullMatch,
+        matchedPosition: result.matchedPosition,
+        failurePosition: result.failurePosition,
+        failureMessage: result.failureMessage,
+        assertionStyle: overrideStyle,
+        targetTestFilePath,
+        existingTestFileContent,
+      });
+
+    try {
+      await this.serverClient.syncDirtyDocuments();
+      let emitted = await requestEmit();
+      let computedAgainstContent: string | undefined;
+
+      // If the destination test file is already open in VS Code (e.g. with
+      // unsaved edits), recompute surgical offsets against the live editor buffer.
+      const openDoc = vscode.workspace.textDocuments.find(
+        (d) =>
+          d.uri.scheme === 'file' &&
+          path.resolve(d.uri.fsPath) === path.resolve(emitted.targetTestFilePath),
+      );
+      if (openDoc && openDoc.isDirty) {
+        computedAgainstContent = openDoc.getText();
+        emitted = await requestEmit(
+          emitted.targetTestFilePath,
+          computedAgainstContent,
+        );
+      }
+
+      await this.promptAndApplyEmittedTest(
+        emitted,
+        computedAgainstContent,
+        requestEmit,
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `Failed to emit unit test: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   async refreshIfShowing(filePath: string): Promise<void> {
     if (!this.panel || path.resolve(this.state.filePath) !== path.resolve(filePath)) {
       return;
@@ -126,6 +243,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
 
   dispose(): void {
     this.activeRunHandle?.cancel();
+    this.activeGenerateHandle?.cancel();
     this.panel?.dispose();
     this.panel = null;
   }
@@ -139,6 +257,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       case 'run': {
         this.state.input = msg.input;
         const prevGrammar = this.state.grammarName;
+        const prevRule = this.state.ruleName;
         const prevParser = this.state.parserName;
         if (msg.grammarName !== undefined) {
           this.state.grammarName = msg.grammarName || undefined;
@@ -162,22 +281,48 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         const targetSwitched =
           this.state.grammarName !== prevGrammar ||
           this.state.parserName !== prevParser;
+        const ruleSwitched = this.state.ruleName !== prevRule;
+        if (targetSwitched || ruleSwitched) {
+          this.lastGenerated = null;
+        }
+        this.lastResult = null;
         if (this.lastInspect) {
           if (targetSwitched && !msg.ruleName) {
             this.state.ruleName = undefined;
           }
           this.reconcileTargetWithInspect(this.lastInspect);
-          if (targetSwitched && this.panel) {
+          if ((targetSwitched || ruleSwitched) && this.panel) {
             void this.panel.webview.postMessage({
               type: 'targets',
               state: this.state,
               inspect: this.lastInspect,
+              clearGenerated: true,
             });
           }
         }
         await this.executeRun();
         break;
       }
+      case 'generateSample':
+        await this.generateSamplesForCurrentTarget();
+        break;
+      case 'selectGeneratedSample': {
+        const chosen = this.lastGenerated?.samples[msg.index];
+        if (chosen) {
+          this.state.input = chosen.text;
+          this.lastResult = null;
+          await this.executeRun();
+        }
+        break;
+      }
+      case 'saveAsTest':
+        if (msg.input !== undefined && msg.input !== this.state.input) {
+          this.state.input = msg.input;
+          this.lastResult = null;
+          await this.executeRun();
+        }
+        await this.saveCurrentSampleAsTest();
+        break;
       case 'jumpToSpan':
         await revealSpan(msg.span);
         break;
@@ -197,9 +342,16 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         type: 'targets',
         state: this.state,
         inspect,
+        clearGenerated: this.lastGenerated === null,
       });
-      await this.executeRun();
+      if (this.pendingGenerateAfterReady) {
+        this.pendingGenerateAfterReady = false;
+        await this.generateSamplesForCurrentTarget();
+      } else {
+        await this.executeRun();
+      }
     } catch (err) {
+      this.pendingGenerateAfterReady = false;
       void this.panel.webview.postMessage({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -207,9 +359,213 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     }
   }
 
+  private async generateSamplesForCurrentTarget(): Promise<void> {
+    if (!this.panel || !this.state.filePath) return;
+    this.activeGenerateHandle?.cancel();
+    const genId = ++this.generateCounter;
+    const seed = this.sampleSeed;
+    this.sampleSeed += 37;
+
+    void this.panel.webview.postMessage({
+      type: 'generatingSample',
+      busy: true,
+    });
+
+    try {
+      await this.serverClient.syncDirtyDocuments();
+      const handle = await this.serverClient.generateSamplesCancelable({
+        filePath: this.state.filePath,
+        grammarName: this.state.grammarName,
+        ruleName: this.state.ruleName,
+        parserName: this.state.parserName,
+        count: 5,
+        seed,
+      });
+      this.activeGenerateHandle = handle;
+      const generated = await handle.promise;
+      if (genId !== this.generateCounter || !this.panel) return;
+      this.lastGenerated = generated;
+
+      const selectedIndex = generated.samples.length > 0 ? 0 : -1;
+      if (selectedIndex >= 0) {
+        this.state.input = generated.samples[selectedIndex].text;
+      }
+
+      void this.panel.webview.postMessage({
+        type: 'generatedSamples',
+        state: this.state,
+        result: generated,
+        selectedIndex,
+      });
+
+      if (selectedIndex >= 0) {
+        await this.executeRun();
+      }
+    } catch (err) {
+      if (err instanceof JsonRpcError && err.code === RPC_ERROR_CANCELLED) {
+        return;
+      }
+      if (genId !== this.generateCounter || !this.panel) return;
+      void this.panel.webview.postMessage({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      if (genId === this.generateCounter && this.panel) {
+        void this.panel.webview.postMessage({
+          type: 'generatingSample',
+          busy: false,
+        });
+      }
+    }
+  }
+
+  private async promptAndApplyEmittedTest(
+    emitted: EmitSampleTestResult,
+    computedAgainstContent: string | undefined,
+    requestEmit: (
+      targetTestFilePath?: string,
+      existingTestFileContent?: string,
+    ) => Promise<EmitSampleTestResult>,
+  ): Promise<void> {
+    const styleLabel =
+      emitted.assertionStyle === 'checks' ? 'package:checks' : 'package:test';
+    const altStyle: 'checks' | 'test' =
+      emitted.assertionStyle === 'checks' ? 'test' : 'checks';
+    const altStyleLabel =
+      altStyle === 'checks' ? 'package:checks' : 'package:test';
+    const displayPath = vscode.workspace.asRelativePath(
+      emitted.targetTestFilePath,
+      false,
+    );
+
+    const items: Array<vscode.QuickPickItem & { action: string }> = [
+      emitted.targetFileExists
+        ? {
+            label: `$(add) Append test to ${displayPath}`,
+            description: `${styleLabel} (surgical edit)`,
+            detail: `Inserts test('${emitted.testName}', ...) into ${displayPath}`,
+            action: 'append',
+          }
+        : {
+            label: `$(new-file) Create ${displayPath}`,
+            description: `${styleLabel}`,
+            detail: `Creates new Dart test file for ${emitted.groupName}`,
+            action: 'create',
+          },
+      {
+        label: '$(preview) Open preview in untitled Dart file',
+        description: styleLabel,
+        detail: 'Inspect or copy the generated test without modifying disk',
+        action: 'preview',
+      },
+      {
+        label: `$(sync) Switch assertion style to ${altStyleLabel}`,
+        description: `Currently using ${styleLabel}`,
+        action: 'switchStyle',
+      },
+    ];
+
+    const picked = await vscode.window.showQuickPick(items, {
+      title: `Save Sample as Unit Test (${styleLabel})`,
+      placeHolder: `Choose where to save test '${emitted.testName}'`,
+    });
+    if (!picked) return;
+
+    if (picked.action === 'switchStyle') {
+      await this.saveCurrentSampleAsTest(altStyle);
+      return;
+    }
+
+    if (picked.action === 'preview') {
+      const doc = await vscode.workspace.openTextDocument({
+        language: 'dart',
+        content: emitted.fullFileContent,
+      });
+      await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+      return;
+    }
+
+    const targetUri = vscode.Uri.file(emitted.targetTestFilePath);
+    if (picked.action === 'create') {
+      await vscode.workspace.fs.createDirectory(
+        vscode.Uri.file(path.dirname(emitted.targetTestFilePath)),
+      );
+      await vscode.workspace.fs.writeFile(
+        targetUri,
+        Buffer.from(emitted.fullFileContent, 'utf8'),
+      );
+      const doc = await vscode.workspace.openTextDocument(targetUri);
+      await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+      void vscode.window.showInformationMessage(
+        `Created ${displayPath} (${styleLabel}).`,
+      );
+      return;
+    }
+
+    if (picked.action === 'append') {
+      const doc = await vscode.workspace.openTextDocument(targetUri);
+      const wasDirty = doc.isDirty;
+      const liveText = doc.getText();
+      // Guarantee offsets match the exact live editor buffer even if the file
+      // was modified while the QuickPick was open or opened dirty.
+      const finalEmitted =
+        computedAgainstContent !== liveText
+          ? await requestEmit(emitted.targetTestFilePath, liveText)
+          : emitted;
+
+      const edit = new vscode.WorkspaceEdit();
+      // Apply edits in descending offset order so earlier offsets stay valid.
+      const sorted = [...finalEmitted.appendEdits].sort(
+        (a, b) => b.offset - a.offset,
+      );
+      for (const e of sorted) {
+        const startPos = doc.positionAt(e.offset);
+        const endPos = doc.positionAt(e.offset + e.length);
+        edit.replace(targetUri, new vscode.Range(startPos, endPos), e.newText);
+      }
+      const applied = await vscode.workspace.applyEdit(edit);
+      if (!applied) {
+        void vscode.window.showErrorMessage(
+          `Could not apply edit to ${displayPath}.`,
+        );
+        return;
+      }
+      if (!wasDirty) {
+        await doc.save();
+      }
+      const editor = await vscode.window.showTextDocument(
+        doc,
+        vscode.ViewColumn.One,
+      );
+      const lastEdit =
+        finalEmitted.appendEdits[finalEmitted.appendEdits.length - 1];
+      if (lastEdit) {
+        let shiftedOffset = lastEdit.offset;
+        for (const e of finalEmitted.appendEdits) {
+          if (e !== lastEdit && e.offset <= lastEdit.offset) {
+            shiftedOffset += e.newText.length - e.length;
+          }
+        }
+        const revealPos = doc.positionAt(shiftedOffset);
+        editor.selection = new vscode.Selection(revealPos, revealPos);
+        editor.revealRange(
+          new vscode.Range(revealPos, revealPos),
+          vscode.TextEditorRevealType.InCenter,
+        );
+      }
+      void vscode.window.showInformationMessage(
+        wasDirty
+          ? `Appended unit test to open unsaved buffer ${displayPath} (${styleLabel}).`
+          : `Appended unit test to ${displayPath} (${styleLabel}).`,
+      );
+    }
+  }
+
   private async executeRun(): Promise<void> {
     if (!this.panel || !this.state.filePath) return;
     this.activeRunHandle?.cancel();
+    this.lastResult = null;
     const runId = ++this.runCounter;
 
     void this.panel.webview.postMessage({ type: 'running' });
@@ -228,6 +584,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       this.activeRunHandle = handle;
       const result = await handle.promise;
       if (runId !== this.runCounter || !this.panel) return;
+      this.lastResult = result;
       void this.panel.webview.postMessage({
         type: 'result',
         state: this.state,
@@ -452,6 +809,12 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   <div class="pp-input-header">
     <label for="pg-input">Sample input</label>
     <div class="pp-toolbar pp-input-toolbar">
+      <button type="button" id="pg-generate" title="Synthesize valid sample inputs using min-depth DP">Generate Sample</button>
+      <span class="pp-field" id="pg-generated-wrap" hidden>
+        <label for="pg-generated">Generated</label>
+        <select id="pg-generated"></select>
+      </span>
+      <button type="button" id="pg-save-test" title="Emit a Dart unit test (auto-detecting package:checks or package:test)">Save as Unit Test</button>
       <span class="pp-field">
         <label for="pg-history">History</label>
         <select id="pg-history">

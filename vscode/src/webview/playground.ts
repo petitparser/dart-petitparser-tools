@@ -1,4 +1,5 @@
 import type {
+  GenerateSamplesResult,
   InspectGrammarResult,
   PlaygroundResult,
   PlaygroundTraceNodePayload,
@@ -42,8 +43,20 @@ interface HostTargetState {
 }
 
 type HostMessage =
-  | { type: 'targets'; state: HostTargetState; inspect: InspectGrammarResult }
+  | {
+      type: 'targets';
+      state: HostTargetState;
+      inspect: InspectGrammarResult;
+      clearGenerated?: boolean;
+    }
   | { type: 'running' }
+  | { type: 'generatingSample'; busy: boolean }
+  | {
+      type: 'generatedSamples';
+      state: HostTargetState;
+      result: GenerateSamplesResult;
+      selectedIndex: number;
+    }
   | {
       type: 'result';
       state: HostTargetState;
@@ -69,6 +82,10 @@ const chkLabeledOnly = document.getElementById(
   'pg-labeled-only',
 ) as HTMLInputElement;
 const btnRun = document.getElementById('pg-run') as HTMLButtonElement;
+const btnGenerate = document.getElementById('pg-generate') as HTMLButtonElement;
+const wrapGenerated = document.getElementById('pg-generated-wrap')!;
+const selGenerated = document.getElementById('pg-generated') as HTMLSelectElement;
+const btnSaveTest = document.getElementById('pg-save-test') as HTMLButtonElement;
 const btnClear = document.getElementById('pg-clear') as HTMLButtonElement;
 const selHistory = document.getElementById('pg-history') as HTMLSelectElement;
 const inputEl = document.getElementById('pg-input') as HTMLTextAreaElement;
@@ -90,6 +107,7 @@ let activeTab: PlaygroundTab = persisted.tab;
 let history: string[] = [...persisted.history];
 let latestResult: PlaygroundResult | null = null;
 let latestInput = '';
+let latestGenerationNote: string | null = null;
 let suppressControlEvents = false;
 let debounceTimer: number | undefined;
 
@@ -189,6 +207,7 @@ function postRun(
 }
 
 inputEl.addEventListener('input', () => {
+  latestGenerationNote = null;
   window.clearTimeout(debounceTimer);
   debounceTimer = window.setTimeout(() => postRun(false), 180);
 });
@@ -199,9 +218,27 @@ btnRun.addEventListener('click', () => {
 });
 
 btnClear.addEventListener('click', () => {
+  latestGenerationNote = null;
   inputEl.value = '';
   postRun(false);
   inputEl.focus();
+});
+
+btnGenerate.addEventListener('click', () => {
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'generateSample' });
+});
+
+selGenerated.addEventListener('change', () => {
+  const idx = Number.parseInt(selGenerated.value, 10);
+  if (Number.isInteger(idx) && idx >= 0) {
+    vscode.postMessage({ type: 'selectGeneratedSample', index: idx });
+  }
+});
+
+btnSaveTest.addEventListener('click', () => {
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'saveAsTest', input: inputEl.value });
 });
 
 selHistory.addEventListener('change', () => {
@@ -215,10 +252,16 @@ selHistory.addEventListener('change', () => {
 
 selTarget.addEventListener('change', () => {
   if (suppressControlEvents) return;
+  latestGenerationNote = null;
+  wrapGenerated.hidden = true;
+  selGenerated.replaceChildren();
   postRun(false, { resetRule: true });
 });
 selRule.addEventListener('change', () => {
   if (suppressControlEvents) return;
+  latestGenerationNote = null;
+  wrapGenerated.hidden = true;
+  selGenerated.replaceChildren();
   postRun(false);
 });
 chkOptimized.addEventListener('change', () => {
@@ -301,6 +344,9 @@ function populateSelectors(
 function updateSummaryAndBanners(r: PlaygroundResult): void {
   // Static-mode fidelity transparency banner
   const notes: string[] = [];
+  if (latestGenerationNote) {
+    notes.push(latestGenerationNote);
+  }
   if (r.hasOpaque) {
     notes.push('OpaqueParser placeholder(s) present (dynamic/custom parser code not executed)');
   }
@@ -310,7 +356,10 @@ function updateSummaryAndBanners(r: PlaygroundResult): void {
     );
   }
   if (notes.length > 0) {
-    transparencyEl.textContent = `Static Mode notice: ${notes.join(' · ')}.`;
+    transparencyEl.textContent =
+      r.hasOpaque || r.skippedActionKinds.length > 0
+        ? `Static Mode notice: ${notes.join(' · ')}.`
+        : notes.join(' · ');
     transparencyEl.hidden = false;
   } else {
     transparencyEl.hidden = true;
@@ -846,12 +895,68 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
 
   if (msg.type === 'targets') {
     errorEl.hidden = true;
+    if (msg.clearGenerated) {
+      latestGenerationNote = null;
+      wrapGenerated.hidden = true;
+      selGenerated.replaceChildren();
+    }
     populateSelectors(msg.inspect, msg.state);
     return;
   }
 
   if (msg.type === 'running') {
     summaryEl.textContent = 'Running in Static Mode...';
+    return;
+  }
+
+  if (msg.type === 'generatingSample') {
+    btnGenerate.disabled = msg.busy;
+    btnGenerate.textContent = msg.busy ? 'Generating...' : 'Generate Sample';
+    if (msg.busy) {
+      summaryEl.textContent = 'Synthesizing samples via min-depth DP...';
+    }
+    return;
+  }
+
+  if (msg.type === 'generatedSamples') {
+    const gen = msg.result;
+    selGenerated.replaceChildren();
+    if (gen.samples.length === 0) {
+      wrapGenerated.hidden = true;
+      errorEl.textContent =
+        gen.reason ?? 'Could not synthesize a valid sample for this target.';
+      errorEl.hidden = false;
+      summaryEl.textContent = gen.uninhabited
+        ? 'Uninhabited rule (no finite sample)'
+        : 'No sample synthesized';
+      return;
+    }
+
+    errorEl.hidden = true;
+    wrapGenerated.hidden = false;
+    gen.samples.forEach((sample, index) => {
+      const opt = document.createElement('option');
+      opt.value = String(index);
+      const marker = sample.verified ? '✓' : '⚠';
+      const preview =
+        sample.text.length === 0
+          ? 'ε (empty)'
+          : sample.text.replace(/\n/g, '↵');
+      const clipped = preview.length > 36 ? `${preview.slice(0, 36)}…` : preview;
+      opt.textContent = `${marker} #${index + 1}: ${clipped}`;
+      selGenerated.appendChild(opt);
+    });
+    if (msg.selectedIndex >= 0 && msg.selectedIndex < gen.samples.length) {
+      selGenerated.value = String(msg.selectedIndex);
+      inputEl.value = gen.samples[msg.selectedIndex].text;
+      latestInput = inputEl.value;
+      recordHistory(inputEl.value);
+    }
+    latestGenerationNote = gen.reason ?? null;
+    if (latestGenerationNote) {
+      transparencyEl.textContent = latestGenerationNote;
+      transparencyEl.hidden = false;
+    }
     return;
   }
 

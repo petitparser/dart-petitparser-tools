@@ -26,7 +26,14 @@ executables:
   dependencies and independent clusters, and emitting categorized
   recommendations.
 - **Cancelable worker `Isolate` (`CancelableWorkerPool`)** for Static Mode
-  Playground and Optimizer Diff jobs, immediately killable and respawnable on
-  `$/cancelRequest` or wall-clock timeout.
+  Playground, Optimizer Diff, and min-depth DP Sample Generation
+  (`petitparser/generateSamples` & `petitparser_generate_samples` MCP tool),
+  immediately killable and respawnable on `$/cancelRequest` or wall-clock
+  timeout.
+- **Unit-test emission (`petitparser/emitSampleTest`)** auto-detecting
+  `package:checks` vs. `package:test` from `pubspec.yaml` and computing
+  surgical append edits into existing `test/..._test.dart` files.
+- **Protocol compatibility handshake (`petitparser/ping`)** advertising
+  `protocolVersion` and server `capabilities`.
 - **Automatic idle shutdown (`IdleMonitor`)** pausing while Webviews, active
   editors, or in-flight requests are open.

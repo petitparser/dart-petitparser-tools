@@ -1,16 +1,41 @@
+import 'dart:io';
+
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
+import 'package:yaml/yaml.dart';
 
 import 'worker_isolate.dart';
 import 'workspace_manager.dart';
 
-/// Shared analysis, parser discovery, visualization, optimizer diff, and
-/// Static Mode Playground service layer used by **both** [PetitParserRpcServer]
-/// (VS Code / IDE JSON-RPC) and [PetitParserMcpServer] (AI agent MCP tools).
+/// Shared analysis, parser discovery, visualization, optimizer diff, sample
+/// generation, unit-test emission, and Static Mode Playground service layer
+/// used by **both** [PetitParserRpcServer] (VS Code / IDE JSON-RPC) and
+/// [PetitParserMcpServer] (AI agent MCP tools).
 final class PetitParserIdeService {
+  /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
+  /// TypeScript clients can verify wire compatibility with cached or external
+  /// IDE server snapshots.
+  static const int protocolVersion = 1;
+
+  /// Capability tokens advertised in `petitparser/ping`.
+  static const List<String> capabilities = [
+    'discoverParsers',
+    'inspectGrammar',
+    'ruleSets',
+    'railroadSvg',
+    'dependencyGraph',
+    'optimizerDiff',
+    'runPlayground',
+    'generateSamples',
+    'emitSampleTest',
+    'codeLens',
+    'diagnostics',
+  ];
+
   PetitParserIdeService({
     WorkspaceAnalysisManager? workspace,
     CancelableWorkerPool? workerPool,
@@ -635,6 +660,279 @@ final class PetitParserIdeService {
     return _serializePlaygroundResult(result, bundle);
   }
 
+  /// Synthesizes verified sample input strings using min-depth DP directly over
+  /// the evaluated parser graph inside the cancelable worker isolate.
+  Future<Map<String, Object?>> generateSamples({
+    required String filePath,
+    String? grammarName,
+    String? ruleName,
+    String? parserName,
+    int count = 5,
+    int seed = 42,
+    int maxDepth = 6,
+    int maxRepeat = 4,
+    int maxLookaheadRetries = 16,
+    int maxVerificationSteps = 50000,
+    Duration? timeout,
+    CancellationToken? cancelToken,
+  }) async {
+    final bundle = await workspace.resolveLibrary(filePath);
+    final config = SampleGenerationConfig(
+      count: count.clamp(0, 50),
+      seed: seed,
+      maxDepth: maxDepth.clamp(1, 20),
+      maxRepeat: maxRepeat.clamp(0, 20),
+      maxLookaheadRetries: maxLookaheadRetries.clamp(1, 64),
+      maxVerificationSteps: maxVerificationSteps.clamp(100, 200000),
+    );
+
+    final SampleGenerationResult result;
+    final String targetKind;
+    String? resolvedGrammarName;
+    String? resolvedRuleName;
+    String? resolvedParserName;
+
+    if (parserName != null ||
+        (grammarName == null &&
+            ruleName == null &&
+            bundle.evaluation.grammars.isEmpty &&
+            bundle.evaluation.standaloneParsers.isNotEmpty)) {
+      final standalone = _selectStandalone(bundle, parserName);
+      targetKind = 'standalone';
+      resolvedParserName = standalone.enclosingName != null
+          ? '${standalone.enclosingName}.${standalone.name}'
+          : standalone.name;
+      result = await workerPool.runStandaloneSampleGeneration(
+        standalone: standalone,
+        config: config,
+        timeout: timeout,
+        cancelToken: cancelToken,
+      );
+    } else {
+      final grammar = _selectGrammar(bundle, grammarName);
+      resolvedGrammarName = grammar.name;
+      if (ruleName != null) {
+        final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
+        if (lookup is RuleLookupParameterized) {
+          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
+        } else if (lookup is RuleLookupNotFound) {
+          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
+        }
+        targetKind = 'rule';
+        resolvedRuleName = ruleName;
+      } else {
+        targetKind = 'grammar';
+        resolvedRuleName = grammar.startRuleKey?.name;
+      }
+      result = await workerPool.runGrammarSampleGeneration(
+        grammar: grammar,
+        ruleName: ruleName,
+        config: config,
+        timeout: timeout,
+        cancelToken: cancelToken,
+      );
+    }
+
+    return {
+      'targetKind': targetKind,
+      'targetLabel': result.targetLabel,
+      'grammarName': ?resolvedGrammarName,
+      'ruleName': ?resolvedRuleName,
+      'parserName': ?resolvedParserName,
+      'hasOpaque': result.hasOpaque,
+      'skippedActionKinds': result.skippedActionKinds.toList()..sort(),
+      'uninhabited': result.uninhabited,
+      if (result.reason != null) 'reason': result.reason,
+      'samples': [
+        for (final s in result.samples)
+          {
+            'text': s.text,
+            'verified': s.verified,
+            'seed': s.seed,
+            'attempts': s.attempts,
+            'length': s.length,
+          },
+      ],
+    };
+  }
+
+  /// Emits a Dart unit test (`package:checks` or `package:test` auto-detected
+  /// from `pubspec.yaml`) for a Playground sample input, along with surgical
+  /// append edits if the destination test file already exists.
+  Future<Map<String, Object?>> emitSampleTest({
+    required String filePath,
+    required String input,
+    required bool expectedSuccess,
+    String? grammarName,
+    String? ruleName,
+    String? parserName,
+    bool isFullMatch = true,
+    int? matchedPosition,
+    int? failurePosition,
+    String? failureMessage,
+    String? testName,
+    String assertionStyle = 'auto',
+    String? targetTestFilePath,
+    String? existingTestFileContent,
+  }) async {
+    final normalizedPath = p.normalize(p.absolute(filePath));
+    final bundle = await workspace.resolveLibrary(normalizedPath);
+
+    final pkgRoot = _findNearestPackageRoot(normalizedPath, bundle.contextRoot);
+    final pubspecFile = File(p.join(pkgRoot, 'pubspec.yaml'));
+    final pubspecContent = pubspecFile.existsSync()
+        ? pubspecFile.readAsStringSync()
+        : null;
+    final packageName = _readPackageName(pubspecContent);
+
+    final style = switch (assertionStyle.toLowerCase()) {
+      'checks' => AssertionStyle.checks,
+      'test' => AssertionStyle.test,
+      'auto' => UnitTestEmitter.detectAssertionStyleFromPubspec(pubspecContent),
+      _ => throw ArgumentError.value(
+        assertionStyle,
+        'assertionStyle',
+        'Unsupported assertionStyle "$assertionStyle". Expected auto, checks, or test.',
+      ),
+    };
+
+    final suggestedTestFilePath = _suggestTestFilePath(
+      libraryPath: bundle.libraryPath,
+      packageRoot: pkgRoot,
+    );
+    final effectiveTestFilePath = targetTestFilePath != null
+        ? p.normalize(p.absolute(targetTestFilePath))
+        : suggestedTestFilePath;
+
+    final importUri = _computeImportUri(
+      libraryPath: bundle.libraryPath,
+      packageRoot: pkgRoot,
+      packageName: packageName,
+      testFilePath: effectiveTestFilePath,
+    );
+
+    final UnitTestTargetKind targetKind;
+    String? resolvedGrammarName;
+    String? resolvedRuleName;
+    String? resolvedParserName;
+    String? enclosingName;
+    var isStaticMember = true;
+
+    final isExternalLibrary =
+        p.normalize(p.absolute(effectiveTestFilePath)) !=
+        p.normalize(p.absolute(bundle.libraryPath));
+
+    if (parserName != null ||
+        (grammarName == null &&
+            ruleName == null &&
+            bundle.evaluation.grammars.isEmpty &&
+            bundle.evaluation.standaloneParsers.isNotEmpty)) {
+      final standalone = _selectStandalone(bundle, parserName);
+      final classified = _classifyStandaloneForTest(
+        bundle,
+        standalone,
+        isExternalLibrary: isExternalLibrary,
+      );
+      resolvedParserName = standalone.name;
+      enclosingName = standalone.enclosingName;
+      isStaticMember = classified.isStatic;
+      targetKind = classified.targetKind;
+    } else {
+      final grammar = _selectGrammar(bundle, grammarName);
+      if (grammar.isMixin || grammar.isAbstract) {
+        throw ArgumentError(
+          "Cannot directly instantiate ${grammar.isMixin ? 'mixin' : 'abstract class'} "
+          "'${grammar.name}' in a unit test. Select a concrete GrammarDefinition subclass.",
+        );
+      }
+      if (isExternalLibrary && grammar.name.startsWith('_')) {
+        throw ArgumentError(
+          "Cannot import library-private grammar '${grammar.name}' into "
+          'an external unit test file.',
+        );
+      }
+      resolvedGrammarName = grammar.name;
+      if (ruleName != null && ruleName != grammar.startRuleKey?.name) {
+        final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
+        if (lookup is RuleLookupParameterized) {
+          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
+        } else if (lookup is RuleLookupNotFound) {
+          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
+        }
+        if (isExternalLibrary && ruleName.startsWith('_')) {
+          throw ArgumentError(
+            "Cannot invoke library-private production '$ruleName' on "
+            "'${grammar.name}' from an external unit test file.",
+          );
+        }
+        targetKind = UnitTestTargetKind.grammarRule;
+        resolvedRuleName = ruleName;
+      } else {
+        targetKind = UnitTestTargetKind.grammarStart;
+        resolvedRuleName = grammar.startRuleKey?.name;
+      }
+    }
+
+    final existingFile = File(effectiveTestFilePath);
+    final overlayContent = workspace.getOverlayContent(effectiveTestFilePath);
+    final existingContent =
+        existingTestFileContent ??
+        overlayContent ??
+        (existingFile.existsSync() ? existingFile.readAsStringSync() : null);
+    final targetFileExists = existingContent != null;
+
+    final emitted = UnitTestEmitter.emit(
+      UnitTestSpec(
+        targetKind: targetKind,
+        grammarName: resolvedGrammarName,
+        ruleName: resolvedRuleName,
+        parserName: resolvedParserName,
+        enclosingName: enclosingName,
+        isStaticMember: isStaticMember,
+        input: input,
+        expectedSuccess: expectedSuccess,
+        isFullMatch: isFullMatch,
+        matchedPosition: matchedPosition,
+        failurePosition: failurePosition,
+        failureMessage: failureMessage,
+        testName: testName,
+        importUri: importUri,
+        assertionStyle: style,
+      ),
+      existingFileContent: existingContent,
+    );
+
+    final existingLineInfo = existingContent == null
+        ? null
+        : LineInfo.fromContent(existingContent);
+
+    return {
+      'assertionStyle': emitted.assertionStyle.name,
+      'suggestedTestFilePath': suggestedTestFilePath,
+      'targetTestFilePath': effectiveTestFilePath,
+      'targetFileExists': targetFileExists,
+      'importUri': importUri,
+      'groupName': emitted.groupName,
+      'testName': emitted.testName,
+      'testCode': emitted.testBlock,
+      'fullFileContent': emitted.fullFileContent,
+      'missingImports': emitted.missingImports,
+      'appendEdits': [
+        for (final edit in emitted.appendEdits)
+          () {
+            final loc = existingLineInfo?.getLocation(edit.offset);
+            return {
+              'offset': edit.offset,
+              'length': edit.length,
+              'newText': edit.newText,
+              if (loc != null) 'line': loc.lineNumber,
+              if (loc != null) 'column': loc.columnNumber,
+            };
+          }(),
+      ],
+    };
+  }
+
   /// Fast CodeLens metadata for [filePath]: grammars, mixins, individual
   /// production rules with lightweight nullability/cycle/macro/warning badges,
   /// and standalone parsers.
@@ -1038,5 +1336,198 @@ final class PetitParserIdeService {
       if (endLoc != null) 'endColumn': endLoc.columnNumber,
       if (span.label != null) 'label': span.label,
     };
+  }
+
+  static String _findNearestPackageRoot(String filePath, String fallbackRoot) {
+    var current = p.dirname(p.normalize(p.absolute(filePath)));
+    final limit = p.normalize(p.absolute(fallbackRoot));
+    while (true) {
+      if (File(p.join(current, 'pubspec.yaml')).existsSync()) {
+        return current;
+      }
+      if (current == limit) break;
+      final parent = p.dirname(current);
+      if (parent == current) break;
+      current = parent;
+    }
+    return limit;
+  }
+
+  static String? _readPackageName(String? pubspecContent) {
+    if (pubspecContent == null || pubspecContent.isEmpty) return null;
+    try {
+      final doc = loadYaml(pubspecContent);
+      if (doc is YamlMap && doc['name'] is String) {
+        return doc['name'] as String;
+      }
+    } catch (_) {
+      // Ignore malformed pubspec.yaml; fall back to relative import.
+    }
+    return null;
+  }
+
+  static String _suggestTestFilePath({
+    required String libraryPath,
+    required String packageRoot,
+  }) {
+    final normalizedLib = p.normalize(p.absolute(libraryPath));
+    final libDir = p.join(packageRoot, 'lib');
+    if (p.isWithin(libDir, normalizedLib)) {
+      final rel = p.relative(normalizedLib, from: libDir);
+      final withoutExt = rel.endsWith('.dart')
+          ? rel.substring(0, rel.length - 5)
+          : rel;
+      return p.normalize(
+        p.join(packageRoot, 'test', '${withoutExt}_test.dart'),
+      );
+    }
+    final base = p.basenameWithoutExtension(normalizedLib);
+    return p.normalize(p.join(packageRoot, 'test', '${base}_test.dart'));
+  }
+
+  static String _computeImportUri({
+    required String libraryPath,
+    required String packageRoot,
+    required String? packageName,
+    required String testFilePath,
+  }) {
+    final normalizedLib = p.normalize(p.absolute(libraryPath));
+    final libDir = p.join(packageRoot, 'lib');
+    if (packageName != null &&
+        packageName.isNotEmpty &&
+        p.isWithin(libDir, normalizedLib)) {
+      final rel = p.posix.joinAll(
+        p.split(p.relative(normalizedLib, from: libDir)),
+      );
+      return 'package:$packageName/$rel';
+    }
+    final rel = p.relative(normalizedLib, from: p.dirname(testFilePath));
+    return p.posix.joinAll(p.split(rel));
+  }
+
+  static ({UnitTestTargetKind targetKind, bool isStatic})
+  _classifyStandaloneForTest(
+    ResolvedGrammarBundle bundle,
+    EvaluatedStandaloneParser standalone, {
+    required bool isExternalLibrary,
+  }) {
+    if (standalone.kind == StandaloneParserKind.localVariable ||
+        standalone.kind == StandaloneParserKind.inlineInvocation ||
+        standalone.kind == StandaloneParserKind.grammarBuildCall) {
+      throw ArgumentError(
+        'Cannot emit a direct unit test for ${standalone.kind.name} '
+        "'${standalone.name}' because it is not a top-level or member declaration. "
+        'Extract it to a top-level declaration or GrammarDefinition first.',
+      );
+    }
+
+    if (isExternalLibrary) {
+      if (standalone.name.startsWith('_')) {
+        throw ArgumentError(
+          "Cannot import library-private parser '${standalone.name}' into "
+          'an external unit test file.',
+        );
+      }
+      if (standalone.enclosingName != null &&
+          standalone.enclosingName!.startsWith('_')) {
+        throw ArgumentError(
+          "Cannot access member '${standalone.name}' on library-private "
+          "declaration '${standalone.enclosingName}' from an external unit test file.",
+        );
+      }
+    }
+
+    if (standalone.kind == StandaloneParserKind.topLevelVariable) {
+      return (
+        targetKind: UnitTestTargetKind.standaloneVariable,
+        isStatic: true,
+      );
+    }
+
+    if (standalone.kind == StandaloneParserKind.topLevelFunction) {
+      for (final unit in bundle.primaryUnits) {
+        for (final decl in unit.declarations) {
+          if (decl is FunctionDeclaration &&
+              decl.name.lexeme == standalone.name) {
+            return (
+              targetKind: decl.isGetter
+                  ? UnitTestTargetKind.standaloneVariable
+                  : UnitTestTargetKind.standaloneFunction,
+              isStatic: true,
+            );
+          }
+        }
+      }
+      return (
+        targetKind: UnitTestTargetKind.standaloneFunction,
+        isStatic: true,
+      );
+    }
+
+    // classField or classMethod (inside class, mixin, or extension).
+    for (final unit in bundle.primaryUnits) {
+      for (final decl in unit.declarations) {
+        final String? ownerName;
+        final List<ClassMember>? members;
+        final bool instantiable;
+        if (decl is ClassDeclaration) {
+          ownerName = decl.namePart.typeName.lexeme;
+          final body = decl.body;
+          members = body is BlockClassBody ? body.members : null;
+          instantiable = decl.abstractKeyword == null;
+        } else if (decl is MixinDeclaration) {
+          ownerName = decl.name.lexeme;
+          members = decl.body.members;
+          instantiable = false;
+        } else if (decl is ExtensionDeclaration) {
+          ownerName = decl.name?.lexeme;
+          members = decl.body.members;
+          instantiable = false;
+        } else {
+          continue;
+        }
+        if (ownerName != standalone.enclosingName || members == null) continue;
+
+        for (final member in members) {
+          if (member is FieldDeclaration) {
+            for (final v in member.fields.variables) {
+              if (v.name.lexeme == standalone.name) {
+                if (!member.isStatic && !instantiable) {
+                  throw ArgumentError(
+                    "Cannot instantiate non-instantiable '$ownerName' to access "
+                    "instance field '${standalone.name}' in a unit test.",
+                  );
+                }
+                return (
+                  targetKind: UnitTestTargetKind.classField,
+                  isStatic: member.isStatic,
+                );
+              }
+            }
+          } else if (member is MethodDeclaration &&
+              member.name.lexeme == standalone.name) {
+            if (!member.isStatic && !instantiable) {
+              throw ArgumentError(
+                "Cannot instantiate non-instantiable '$ownerName' to access "
+                "instance member '${standalone.name}' in a unit test.",
+              );
+            }
+            return (
+              targetKind: member.isGetter
+                  ? UnitTestTargetKind.classField
+                  : UnitTestTargetKind.classMethod,
+              isStatic: member.isStatic,
+            );
+          }
+        }
+      }
+    }
+
+    return (
+      targetKind: standalone.kind == StandaloneParserKind.classMethod
+          ? UnitTestTargetKind.classMethod
+          : UnitTestTargetKind.classField,
+      isStatic: true,
+    );
   }
 }

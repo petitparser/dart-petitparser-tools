@@ -13,7 +13,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
     - `PetitParser: Configure Analyzer Lints`
     - `PetitParser: Remove from Project`
 - **Inline CodeLens:**
-  - Quick actions (`Railroad`, `Dependency Graph`, `Optimizer Diff`, `Playground`, `FIRST/FOLLOW`), incoming & outgoing reference counts (`N in · M out`, `macro (N) · M in`), and compact status badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, macros, and standalone parsers.
+  - Quick actions (`Railroad`, `Dependency Graph`, `Optimizer Diff`, `Playground`, `FIRST/FOLLOW`, `Sample`), incoming & outgoing reference counts (`N in · M out`, `macro (N) · M in`), and compact status badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, macros, and standalone parsers.
 - **Two Native Sidebar TreeViews:**
   - **Productions & Parsers:** Lists `GrammarDefinition` classes and mixins (with their productions and parameterized macros), standalone and inline discovered parsers, and a collapsible **Recommendations** node per file and per workspace scan (`PetitParser: Scan Workspace for Parsers & Recommendations`).
   - **Rule Inspector (Cursor-Synced):** Automatically updates as the cursor moves across Dart productions to display Properties (nullability, reachability, cycle chains, `OpaqueParser` fidelity), attributed **FIRST** and **FOLLOW** sets, **Callees**, and **Callers & Call Sites** with one-click navigation.
@@ -23,9 +23,10 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
   - **Optimizer Diff:** Node-count reduction metrics, before/after Railroad SVG preview, rule summaries, and clickable rewrite spans.
 - **Static Mode Playground Webview (`ViewColumn.Beside`):**
   - Safe zero-arbitrary-code-execution Static Mode powered by `petitparser_ide_server`'s cancelable worker `Isolate`, with explicit transparency banners for `OpaqueParser` / skipped runtime actions (`.where`, `.map`, `.callCC`, `.optionalWith`).
+  - **Generate Sample** (min-depth DP synthesis directly over the evaluated `Parser` graph, populating a selectable batch of verified samples in one click) and **Save Sample as Unit Test** (auto-detecting `package:checks` vs. `package:test` from `pubspec.yaml`, creating a new `test/..._test.dart`, surgically appending to an existing `group(...)`/`main()`, or opening an untitled preview).
   - Six lazy-rendered diagnostic tabs: **Result**, **Trace**, **Diagnose**, **Profile**, **Backtrack & Heatmap**, and **Progress Chart**.
 - **Read-Only Static MCP Registration (`McpServerDefinitionProvider`):**
-  - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled`).
+  - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled`), exposing `petitparser_discover_parsers`, `petitparser_inspect_grammar`, `petitparser_rule_sets`, `petitparser_dependency_graph`, `petitparser_optimizer_diff`, `petitparser_run_sample`, and `petitparser_generate_samples`.
 
 ## Settings
 

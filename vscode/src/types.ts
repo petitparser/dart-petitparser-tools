@@ -1,3 +1,11 @@
+export const EXPECTED_IDE_PROTOCOL_VERSION = 1;
+
+export interface PingResult {
+  ok: boolean;
+  protocolVersion?: number;
+  capabilities?: string[];
+}
+
 export interface SpanPayload {
   filePath: string;
   offset: number;
@@ -364,6 +372,49 @@ export interface CodeLensItemPayload {
 export interface CodeLensResult {
   filePath: string;
   lenses: CodeLensItemPayload[];
+}
+
+export interface GeneratedSamplePayload {
+  text: string;
+  verified: boolean;
+  seed: number;
+  attempts: number;
+  length: number;
+}
+
+export interface GenerateSamplesResult {
+  targetKind: 'grammar' | 'rule' | 'standalone';
+  targetLabel: string;
+  grammarName?: string;
+  ruleName?: string;
+  parserName?: string;
+  hasOpaque: boolean;
+  skippedActionKinds: string[];
+  uninhabited: boolean;
+  reason?: string;
+  samples: GeneratedSamplePayload[];
+}
+
+export interface SurgicalEditPayload {
+  offset: number;
+  length: number;
+  newText: string;
+  line?: number;
+  column?: number;
+}
+
+export interface EmitSampleTestResult {
+  assertionStyle: 'checks' | 'test';
+  suggestedTestFilePath: string;
+  targetTestFilePath: string;
+  targetFileExists: boolean;
+  importUri: string;
+  groupName: string;
+  testName: string;
+  testCode: string;
+  fullFileContent: string;
+  missingImports: string[];
+  appendEdits: SurgicalEditPayload[];
 }
 
 export interface VisualizerTarget {
