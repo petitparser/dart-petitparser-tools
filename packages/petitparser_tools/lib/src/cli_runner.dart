@@ -24,7 +24,6 @@ Future<int> runPetitParserTools(
   List<String> args, {
   CliOutput? output,
   String? dartVersionOverride,
-  String? flutterVersionOverride,
 }) async {
   final io = output ?? CliOutput();
   final runner =
@@ -34,11 +33,7 @@ Future<int> runPetitParserTools(
         )
         ..addCommand(_InitCommand(io, dartVersionOverride: dartVersionOverride))
         ..addCommand(
-          _DoctorCommand(
-            io,
-            dartVersionOverride: dartVersionOverride,
-            flutterVersionOverride: flutterVersionOverride,
-          ),
+          _DoctorCommand(io, dartVersionOverride: dartVersionOverride),
         )
         ..addCommand(_RemoveCommand(io));
 
@@ -253,11 +248,7 @@ class _InitCommand extends Command<int> {
 }
 
 class _DoctorCommand extends Command<int> {
-  _DoctorCommand(
-    this.io, {
-    this.dartVersionOverride,
-    this.flutterVersionOverride,
-  }) {
+  _DoctorCommand(this.io, {this.dartVersionOverride}) {
     argParser.addOption(
       'path',
       help: 'Target directory (defaults to current working directory).',
@@ -266,7 +257,6 @@ class _DoctorCommand extends Command<int> {
 
   final CliOutput io;
   final String? dartVersionOverride;
-  final String? flutterVersionOverride;
 
   @override
   String get name => 'doctor';
@@ -283,7 +273,6 @@ class _DoctorCommand extends Command<int> {
     final report = Doctor.run(
       startDir,
       dartVersionOutput: dartVersionOverride,
-      flutterVersionOutput: flutterVersionOverride,
       checkEditorCli: dartVersionOverride == null,
     );
     io.out.write(report.format());

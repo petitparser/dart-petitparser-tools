@@ -24,6 +24,16 @@ import 'rules/ast/missing_end_on_start.dart';
 import 'rules/ast/prefer_typed_ref.dart';
 import 'rules/ast/prefer_typed_sequence.dart';
 import 'rules/ast/unoptimized_flatten.dart';
+import 'rules/graph/left_recursion.dart';
+import 'rules/graph/nullable_limit.dart';
+import 'rules/graph/nullable_lookahead.dart';
+import 'rules/graph/nullable_repeater.dart';
+import 'rules/graph/repeated_choice.dart';
+import 'rules/graph/shadowed_choice.dart';
+import 'rules/graph/unnecessary_resolvable.dart';
+import 'rules/graph/unreachable_choice.dart';
+import 'rules/graph/unreachable_optional.dart';
+import 'rules/graph/unresolved_settable.dart';
 
 /// First-party Dart `analysis_server_plugin` for PetitParser grammars.
 class PetitParserPlugin extends Plugin {
@@ -38,7 +48,18 @@ class PetitParserPlugin extends Plugin {
       ..registerWarningRule(InvalidRepeatBoundsRule())
       ..registerWarningRule(InvalidPickOrPermuteIndexRule())
       ..registerWarningRule(DirectCallInGrammarRule())
-      ..registerWarningRule(ExpressionBuilderMisuseRule());
+      ..registerWarningRule(ExpressionBuilderMisuseRule())
+      // Tier 2 symbolic-graph warning rules (enabled by default).
+      ..registerWarningRule(LeftRecursionRule())
+      ..registerWarningRule(NullableRepeaterRule())
+      ..registerWarningRule(UnresolvedSettableRule())
+      ..registerWarningRule(UnnecessaryResolvableRule())
+      ..registerWarningRule(UnreachableChoiceRule())
+      ..registerWarningRule(ShadowedChoiceRule())
+      ..registerWarningRule(RepeatedChoiceRule())
+      ..registerWarningRule(NullableLimitRule())
+      ..registerWarningRule(NullableLookaheadRule())
+      ..registerWarningRule(UnreachableOptionalRule());
 
     // Tier 1 lint rules (opt-in under plugins.petitparser_analyzer_plugin.diagnostics).
     registry

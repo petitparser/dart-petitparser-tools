@@ -14,7 +14,25 @@ const int unbounded = 9007199254740991;
 
 abstract class Parser<R> {
   const Parser();
+  Object parse(String input) => throw UnimplementedError();
+  bool accept(String input) => throw UnimplementedError();
 }
+
+abstract interface class ResolvableParser<R> implements Parser<R> {
+  Parser<R> resolve();
+}
+
+class SettableParser<R> extends Parser<R> implements ResolvableParser<R> {
+  SettableParser(Parser<R> delegate);
+  void set(Parser<R> parser) {}
+  @override
+  Parser<R> resolve() => throw UnimplementedError();
+}
+
+SettableParser<R> undefined<R>({String message = 'undefined parser'}) =>
+    throw UnimplementedError();
+
+Parser<R> resolve<R>(Parser<R> parser) => throw UnimplementedError();
 
 abstract class GrammarDefinition<R> {
   const GrammarDefinition();
@@ -61,8 +79,10 @@ class Token<R> {
 }
 
 typedef FailureJoiner = Object Function(Object first, Object second);
+Object selectFirst(Object a, Object b) => a;
 Object selectLast(Object a, Object b) => b;
 Object selectFarthest(Object a, Object b) => b;
+Object selectFarthestJoined(Object a, Object b) => b;
 
 // Character & string primitives
 Parser<String> any({String? message, bool unicode = false}) =>
@@ -119,6 +139,18 @@ Parser<String> string(
 Parser<void> endOfInput({String? message}) => throw UnimplementedError();
 Parser<void> epsilon() => throw UnimplementedError();
 Parser<R> epsilonWith<R>(R result) => throw UnimplementedError();
+Parser<R> failure<R>({String message = 'failure'}) => throw UnimplementedError();
+Parser<String> newline({String? message}) => throw UnimplementedError();
+Parser<int> position() => throw UnimplementedError();
+
+extension StringParserExtension on String {
+  Parser<String> toParser({
+    bool isPattern = false,
+    bool ignoreCase = false,
+    bool unicode = false,
+    String? message,
+  }) => throw UnimplementedError();
+}
 
 // References
 @Deprecated('Use ref0, ref1, ... instead.')
@@ -286,10 +318,13 @@ extension ActionParserExtension<R> on Parser<R> {
       throw UnimplementedError();
   Parser<R> and() => throw UnimplementedError();
   Parser<void> not([String? message]) => throw UnimplementedError();
+  Parser<String> neg([String? message]) => throw UnimplementedError();
+  SettableParser<R> settable() => throw UnimplementedError();
   Parser<S> map<S>(S Function(R value) callback, {bool hasSideEffects = false}) =>
       throw UnimplementedError();
   Parser<R> where(bool Function(R value) predicate, {String? message}) =>
       throw UnimplementedError();
+  Parser<R> callCC(Function callback) => throw UnimplementedError();
   Parser<R> labeled(String label) => throw UnimplementedError();
   Parser<S> cast<S>() => throw UnimplementedError();
   Parser<List<S>> castList<S>() => throw UnimplementedError();

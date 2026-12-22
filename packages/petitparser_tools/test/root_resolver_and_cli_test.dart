@@ -146,35 +146,42 @@ dependencies:
         .isFalse;
   });
 
-  test(
-    'SDK floor check rejects Dart < 3.14 and warns on Flutter < 3.38',
-    () async {
-      File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
+  test('SDK floor check rejects Dart < 3.14 and accepts >= 3.14', () async {
+    File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: sample
 dependencies:
   petitparser: ^7.3.0
 ''');
 
-      final out = StringBuffer();
-      final err = StringBuffer();
-      final exit = await runPetitParserTools(
-        ['init', '--path', tempDir.path],
-        output: CliOutput(out: out, err: err),
-        dartVersionOverride: '3.13.2',
-      );
-      check(exit).equals(1);
-      check(err.toString()).contains('3.14.0');
+    final out = StringBuffer();
+    final err = StringBuffer();
+    final exit = await runPetitParserTools(
+      ['init', '--path', tempDir.path],
+      output: CliOutput(out: out, err: err),
+      dartVersionOverride: '3.13.2',
+    );
+    check(exit).equals(1);
+    check(err.toString()).contains('3.14.0');
 
-      final report = Doctor.run(
-        tempDir,
-        dartVersionOutput: '3.14.0',
-        flutterVersionOutput: 'Flutter 3.35.0',
-        checkEditorCli: false,
-      );
-      check(report.hasWarnings).isTrue;
-      check(report.format()).contains('3.38.0');
-    },
-  );
+    final failingReport = Doctor.run(
+      tempDir,
+      dartVersionOutput: '3.13.2',
+      checkEditorCli: false,
+    );
+    check(failingReport.checks.first.title).equals('Dart SDK');
+    check(failingReport.checks.first.status).equals(CheckStatus.error);
+    check(failingReport.checks.first.detail).contains('3.14.0');
+
+    final passingReport = Doctor.run(
+      tempDir,
+      dartVersionOutput: '3.14.0',
+      checkEditorCli: false,
+    );
+    check(passingReport.checks.first.title).equals('Dart SDK');
+    check(passingReport.checks.first.status).equals(CheckStatus.ok);
+    check(passingReport.format()).contains('Dart SDK: 3.14.0');
+    check(passingReport.format().contains('Flutter SDK')).isFalse;
+  });
 
   test(
     'vscode extensions.json merge/prune and clean remove including runner dir',

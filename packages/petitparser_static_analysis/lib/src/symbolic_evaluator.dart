@@ -1,0 +1,3806 @@
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:petitparser/petitparser.dart';
+import 'package:petitparser/reflection.dart';
+
+import 'constant_eval.dart';
+import 'opaque_parser.dart';
+import 'parser_origin_map.dart';
+import 'type_checker.dart';
+
+/// Hard evaluation budgets preventing pathological compile-time blowups on
+/// adversarial or huge grammars.
+abstract final class EvaluationBudgets {
+  /// Maximum nested expansion depth for parameterized `ref1`..`ref9` macros.
+  static const int maxMacroDepth = 32;
+
+  /// Maximum elements unrolled from constant lists or collection-`for` loops.
+  static const int maxCollectionUnroll = 256;
+
+  /// Maximum freshly allocated [Parser] nodes per grammar or standalone root
+  /// before degrading further allocations to [OpaqueParser].
+  static const int maxNodesPerGrammar = 5000;
+}
+
+/// An evaluated `GrammarDefinition` subclass or `mixin ... on GrammarDefinition`.
+final class EvaluatedGrammar {
+  EvaluatedGrammar({
+    required this.name,
+    required this.filePath,
+    required this.isMixin,
+    required this.declarationSpan,
+    required this.rules,
+    required this.startRuleKey,
+    required this.unresolvedUserSettables,
+    required this.skippedActionKinds,
+    required this.origins,
+  });
+
+  /// Class or mixin name.
+  final String name;
+
+  /// Declaring file path.
+  final String filePath;
+
+  /// `true` for `mixin ... on GrammarDefinition`, `false` for concrete/abstract
+  /// classes extending `GrammarDefinition`.
+  final bool isMixin;
+
+  /// Source span of the class or mixin name token.
+  final AstSpan declarationSpan;
+
+  /// Evaluated non-parameterized productions mapped to their [LabeledParser]
+  /// boundary wrappers.
+  final Map<RuleKey, LabeledParser<dynamic>> rules;
+
+  /// Key of the `start` production, or `null` if absent (e.g., mixins or
+  /// abstract base classes).
+  final RuleKey? startRuleKey;
+
+  /// User-written `undefined()` [SettableParser]s that were never `.set(...)`
+  /// prior to `GrammarDefinition` placeholder resolution.
+  final List<SettableParser<dynamic>> unresolvedUserSettables;
+
+  /// Action/opaque kinds encountered during evaluation (`.map`, `.where`,
+  /// `.callCC`, `.optionalWith`, `opaque`).
+  final Set<String> skippedActionKinds;
+
+  /// Shared origin map for this compilation unit.
+  final ParserOriginMap origins;
+
+  /// The root `start` production wrapper, if present.
+  LabeledParser<dynamic>? get startParser =>
+      startRuleKey == null ? null : rules[startRuleKey];
+}
+
+/// An evaluated standalone `Parser` root outside `GrammarDefinition`.
+final class EvaluatedStandaloneParser {
+  EvaluatedStandaloneParser({
+    required this.name,
+    required this.filePath,
+    required this.origin,
+    required this.parser,
+    required this.skipUnnecessaryResolvable,
+    this.ignoredUnnecessaryResolvables = const {},
+    required this.unresolvedUserSettables,
+    required this.skippedActionKinds,
+  });
+
+  /// Variable, function, or call label for reporting.
+  final String name;
+
+  /// Declaring file path.
+  final String filePath;
+
+  /// Source span of the declaration or expression root.
+  final AstSpan origin;
+
+  /// Evaluated root [Parser] instance.
+  final Parser<dynamic> parser;
+
+  /// `true` when `unnecessary_resolvable` should be skipped for this root
+  /// (e.g., a factory returning `SettableParser` by design or a top-level
+  /// recursive function resolved via `resolve(ref0(...))` elsewhere in the
+  /// library).
+  final bool skipUnnecessaryResolvable;
+
+  /// Specific [ResolvableParser]s skipped by `unnecessary_resolvable` (such as
+  /// direct self-cycles where `resolve(...)` was called and threw `StateError`).
+  final Set<ResolvableParser<dynamic>> ignoredUnnecessaryResolvables;
+
+  /// User-written `undefined()` [SettableParser]s observed as unset before any
+  /// `resolve(...)` call stripped them.
+  final List<SettableParser<dynamic>> unresolvedUserSettables;
+
+  /// Action/opaque kinds encountered during evaluation.
+  final Set<String> skippedActionKinds;
+}
+
+/// Result of symbolically evaluating all PetitParser grammars and standalone
+/// parsers in a Dart library/unit.
+final class SymbolicEvaluationResult {
+  SymbolicEvaluationResult({
+    required this.grammars,
+    required this.standaloneParsers,
+    required this.origins,
+  });
+
+  /// All `GrammarDefinition` classes and mixins discovered in the evaluated
+  /// units.
+  final List<EvaluatedGrammar> grammars;
+
+  /// All standalone `Parser` declarations and `.parse()` roots outside
+  /// `GrammarDefinition`.
+  final List<EvaluatedStandaloneParser> standaloneParsers;
+
+  /// Shared collision-free origin map across all evaluated graphs.
+  final ParserOriginMap origins;
+}
+
+/// Symbolically evaluates resolved Dart PetitParser ASTs directly into live
+/// `package:petitparser` [Parser] graphs plus a collision-free
+/// [ParserOriginMap].
+final class SymbolicParserEvaluator {
+  /// Evaluates [unit] (and optional sibling [allUnits] from `RuleContext` so
+  /// `part` files and same-library mixins resolve completely).
+  static SymbolicEvaluationResult evaluate(
+    CompilationUnit unit, {
+    Iterable<CompilationUnit>? allUnits,
+  }) {
+    final units = allUnits == null ? [unit] : allUnits.toList(growable: false);
+    final index = _LibraryAstIndex.build(units);
+    final runner = _EvaluatorSession(index);
+    return runner.evaluateAll();
+  }
+}
+
+/// Indexed AST declarations across all units of a library (defining unit +
+/// `part` files).
+final class _LibraryAstIndex {
+  _LibraryAstIndex._({
+    required this.units,
+    required this.unitPaths,
+    required this.classes,
+    required this.mixins,
+    required this.methods,
+    required this.methodFilePaths,
+    required this.topLevelFunctions,
+    required this.topLevelFunctionPaths,
+    required this.topLevelVariables,
+    required this.topLevelVariablePaths,
+    required this.fields,
+    required this.fieldPaths,
+    required this.resolvedElements,
+    required this.resolvedRefFunctions,
+    required this.mutatedOrEscapedSettables,
+  });
+
+  final List<CompilationUnit> units;
+  final Map<CompilationUnit, String> unitPaths;
+  final Map<ClassElement, ClassDeclaration> classes;
+  final Map<MixinElement, MixinDeclaration> mixins;
+  final Map<MethodElement, MethodDeclaration> methods;
+  final Map<MethodElement, String> methodFilePaths;
+  final Map<TopLevelFunctionElement, FunctionDeclaration> topLevelFunctions;
+  final Map<TopLevelFunctionElement, String> topLevelFunctionPaths;
+  final Map<TopLevelVariableElement, VariableDeclaration> topLevelVariables;
+  final Map<TopLevelVariableElement, String> topLevelVariablePaths;
+  final Map<FieldElement, VariableDeclaration> fields;
+  final Map<FieldElement, String> fieldPaths;
+
+  /// Elements explicitly passed to `resolve(...)` or `buildFrom(...)` anywhere
+  /// in the library (used to avoid flagging intermediate variables).
+  final Set<Element> resolvedElements;
+
+  /// Top-level functions referenced via `ref0`..`ref9` inside `resolve(...)` /
+  /// `buildFrom(...)` (including transitive `refN` callees), so standalone
+  /// recursive function definitions don't trigger false `unnecessary_resolvable`.
+  final Set<TopLevelFunctionElement> resolvedRefFunctions;
+
+  /// Top-level variables or class fields whose `.set(...)` is called or that
+  /// escape into an un-evaluated call anywhere in the library.
+  final Set<Element> mutatedOrEscapedSettables;
+
+  static _LibraryAstIndex build(List<CompilationUnit> units) {
+    final unitPaths = <CompilationUnit, String>{};
+    final classes = <ClassElement, ClassDeclaration>{};
+    final mixins = <MixinElement, MixinDeclaration>{};
+    final methods = <MethodElement, MethodDeclaration>{};
+    final methodFilePaths = <MethodElement, String>{};
+    final topLevelFunctions = <TopLevelFunctionElement, FunctionDeclaration>{};
+    final topLevelFunctionPaths = <TopLevelFunctionElement, String>{};
+    final topLevelVariables = <TopLevelVariableElement, VariableDeclaration>{};
+    final topLevelVariablePaths = <TopLevelVariableElement, String>{};
+    final fields = <FieldElement, VariableDeclaration>{};
+    final fieldPaths = <FieldElement, String>{};
+    final resolvedElements = <Element>{};
+    final resolvedRefFunctions = <TopLevelFunctionElement>{};
+    final mutatedOrEscapedSettables = <Element>{};
+
+    for (final unit in units) {
+      final path = unit.declaredFragment?.source.fullName ?? '';
+      unitPaths[unit] = path;
+      unit.accept(
+        _ResolveArgCollector(
+          resolvedElements: resolvedElements,
+          resolvedRefFunctions: resolvedRefFunctions,
+          mutatedOrEscapedSettables: mutatedOrEscapedSettables,
+        ),
+      );
+
+      for (final decl in unit.declarations) {
+        if (decl is ClassDeclaration) {
+          final classElement = decl.declaredFragment?.element;
+          if (classElement != null) {
+            classes[classElement] = decl;
+          }
+          final body = decl.body;
+          if (body is BlockClassBody) {
+            _indexMembers(
+              body.members,
+              path,
+              methods,
+              methodFilePaths,
+              fields,
+              fieldPaths,
+            );
+          }
+        } else if (decl is MixinDeclaration) {
+          final mixinElement = decl.declaredFragment?.element;
+          if (mixinElement != null) {
+            mixins[mixinElement] = decl;
+          }
+          _indexMembers(
+            decl.body.members,
+            path,
+            methods,
+            methodFilePaths,
+            fields,
+            fieldPaths,
+          );
+        } else if (decl is FunctionDeclaration) {
+          final fnElement = decl.declaredFragment?.element;
+          if (fnElement is TopLevelFunctionElement) {
+            topLevelFunctions[fnElement] = decl;
+            topLevelFunctionPaths[fnElement] = path;
+          }
+        } else if (decl is TopLevelVariableDeclaration) {
+          for (final variable in decl.variables.variables) {
+            final varElement = variable.declaredFragment?.element;
+            if (varElement is TopLevelVariableElement) {
+              topLevelVariables[varElement] = variable;
+              topLevelVariablePaths[varElement] = path;
+            }
+          }
+        }
+      }
+    }
+
+    // Expand `resolvedRefFunctions` transitively through `ref0`..`ref9` edges
+    // between top-level functions in this library.
+    final queue = <TopLevelFunctionElement>[...resolvedRefFunctions];
+    for (var i = 0; i < queue.length; i++) {
+      final decl = topLevelFunctions[queue[i]];
+      if (decl == null) continue;
+      final discovered = <TopLevelFunctionElement>{};
+      decl.functionExpression.body.accept(_TopLevelRefCollector(discovered));
+      for (final callee in discovered) {
+        if (resolvedRefFunctions.add(callee)) {
+          queue.add(callee);
+        }
+      }
+    }
+
+    return _LibraryAstIndex._(
+      units: units,
+      unitPaths: unitPaths,
+      classes: classes,
+      mixins: mixins,
+      methods: methods,
+      methodFilePaths: methodFilePaths,
+      topLevelFunctions: topLevelFunctions,
+      topLevelFunctionPaths: topLevelFunctionPaths,
+      topLevelVariables: topLevelVariables,
+      topLevelVariablePaths: topLevelVariablePaths,
+      fields: fields,
+      fieldPaths: fieldPaths,
+      resolvedElements: resolvedElements,
+      resolvedRefFunctions: resolvedRefFunctions,
+      mutatedOrEscapedSettables: mutatedOrEscapedSettables,
+    );
+  }
+
+  static void _indexMembers(
+    NodeList<ClassMember> members,
+    String path,
+    Map<MethodElement, MethodDeclaration> methods,
+    Map<MethodElement, String> methodFilePaths,
+    Map<FieldElement, VariableDeclaration> fields,
+    Map<FieldElement, String> fieldPaths,
+  ) {
+    for (final member in members) {
+      if (member is MethodDeclaration) {
+        final element = member.declaredFragment?.element;
+        if (element is MethodElement) {
+          methods[element] = member;
+          methodFilePaths[element] = path;
+        }
+      } else if (member is FieldDeclaration) {
+        for (final variable in member.fields.variables) {
+          final element = variable.declaredFragment?.element;
+          if (element is FieldElement) {
+            fields[element] = variable;
+            fieldPaths[element] = path;
+          }
+        }
+      }
+    }
+  }
+}
+
+final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
+  _ResolveArgCollector({
+    required this.resolvedElements,
+    this.resolvedRefFunctions,
+    this.mutatedOrEscapedSettables,
+  });
+
+  final Set<Element> resolvedElements;
+  final Set<TopLevelFunctionElement>? resolvedRefFunctions;
+  final Set<Element>? mutatedOrEscapedSettables;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final element = node.methodName.element;
+    if (PetitParserTypeChecker.isTopLevelFunction(element, 'resolve') ||
+        PetitParserTypeChecker.isPetitParserMethod(
+          element,
+          name: 'buildFrom',
+          enclosingName: 'GrammarDefinition',
+        )) {
+      for (final arg in PetitParserTypeChecker.positionalArguments(
+        node.argumentList,
+      )) {
+        _collectIdentifierElement(arg, resolvedElements);
+        if (resolvedRefFunctions != null) {
+          arg.accept(_TopLevelRefCollector(resolvedRefFunctions!));
+        }
+      }
+    } else if (mutatedOrEscapedSettables != null) {
+      if (PetitParserTypeChecker.isPetitParserMethod(
+        element,
+        name: 'set',
+        enclosingName: 'SettableParser',
+      )) {
+        final target = node.realTarget;
+        if (target != null) {
+          _collectIdentifierElement(target, mutatedOrEscapedSettables!);
+        }
+      } else if (!PetitParserTypeChecker.isPetitParserLibrary(
+        element?.library,
+      )) {
+        for (final arg in node.argumentList.arguments) {
+          final expr = arg is NamedArgument
+              ? arg.argumentExpression
+              : (arg is Expression ? arg : null);
+          if (expr != null &&
+              PetitParserTypeChecker.isResolvableParserType(expr.staticType)) {
+            _collectIdentifierElement(expr, mutatedOrEscapedSettables!);
+          }
+        }
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  static void _collectIdentifierElement(Expression expr, Set<Element> out) {
+    var unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    while (unwrapped is CascadeExpression) {
+      unwrapped = PetitParserTypeChecker.unwrapParentheses(unwrapped.target);
+    }
+    final element = switch (unwrapped) {
+      SimpleIdentifier(:final element) => element,
+      PrefixedIdentifier(:final element) => element,
+      PropertyAccess(:final propertyName) => propertyName.element,
+      _ => null,
+    };
+    if (element != null) {
+      out.add(element);
+      if (element is PropertyAccessorElement) {
+        out.add(element.variable);
+      }
+    }
+  }
+}
+
+final class _TopLevelRefCollector extends RecursiveAstVisitor<void> {
+  _TopLevelRefCollector(this.output);
+
+  final Set<TopLevelFunctionElement> output;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final element = node.methodName.element;
+    if (element is TopLevelFunctionElement &&
+        PetitParserTypeChecker.isPetitParserLibrary(element.library) &&
+        (element.name == 'ref' ||
+            PetitParserTypeChecker.typedRefFunctions.contains(element.name))) {
+      final args = PetitParserTypeChecker.positionalArguments(
+        node.argumentList,
+      );
+      if (args.isNotEmpty) {
+        final target = PetitParserTypeChecker.unwrapParentheses(args.first);
+        final targetEl = switch (target) {
+          SimpleIdentifier(:final element) => element,
+          PrefixedIdentifier(:final element) => element,
+          FunctionReference(:final function) => switch (function) {
+            SimpleIdentifier(:final element) => element,
+            PrefixedIdentifier(:final element) => element,
+            _ => null,
+          },
+          _ => null,
+        };
+        if (targetEl is TopLevelFunctionElement) {
+          output.add(targetEl);
+        }
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// Tagged value tracked in local evaluation scopes.
+sealed class _EvalValue {
+  const _EvalValue();
+}
+
+final class _ParserValue extends _EvalValue {
+  const _ParserValue(this.parser);
+  final Parser<dynamic> parser;
+}
+
+final class _ConstantValue extends _EvalValue {
+  const _ConstantValue(this.value);
+  final Object? value;
+}
+
+final class _BuilderValue extends _EvalValue {
+  _BuilderValue(this.builder);
+  final ExpressionBuilder<Object?> builder;
+}
+
+final class _GroupValue extends _EvalValue {
+  _GroupValue(this.group);
+  final ExpressionGroup<Object?> group;
+}
+
+/// Active `GrammarDefinition` / mixin context during symbolic evaluation.
+final class _GrammarContext {
+  _GrammarContext({
+    required this.name,
+    required this.interfaceElement,
+    required this.effectiveMethods,
+    required this.ruleKeys,
+    required this.placeholders,
+    required this.internalPlaceholders,
+  });
+
+  final String name;
+  final InterfaceElement interfaceElement;
+  final Map<String, MethodElement> effectiveMethods;
+  final Map<MethodElement, RuleKey> ruleKeys;
+  final Map<MethodElement, SettableParser<Object?>> placeholders;
+  final Set<SettableParser<dynamic>> internalPlaceholders;
+  final Map<MethodElement, List<_MacroInstance>> macroCache = {};
+  final Set<MethodElement> evaluatedMethods = {};
+}
+
+final class _MacroInstance {
+  _MacroInstance(this.args, this.placeholder);
+  final List<_EvalValue> args;
+  final SettableParser<Object?> placeholder;
+}
+
+final class _EvaluatorSession {
+  _EvaluatorSession(this.index);
+
+  final _LibraryAstIndex index;
+  final ParserOriginMap origins = ParserOriginMap();
+
+  // Per-root mutable state reset before evaluating each grammar / standalone
+  // parser.
+  int _nodeCount = 0;
+  int _macroDepth = 0;
+  Set<String> _skippedActions = {};
+  List<SettableParser<dynamic>> _userSettables = [];
+  Set<ResolvableParser<dynamic>> _failedResolveResolvables = Set.identity();
+  Map<Parser<dynamic>, List<SettableParser<dynamic>>>
+  _resolvedRootUnsetSettables = Map.identity();
+  final Set<Element> _evaluatingVariables = {};
+  Map<Element, Parser<dynamic>> _rootVariableCache = {};
+  Map<Element, Parser<dynamic>> _standaloneFunctionPlaceholders = {};
+  Set<Element> _evaluatedStandaloneFunctions = {};
+  Set<Element>? _readScopeElements;
+
+  // Per-session AST-node-keyed synthetic callbacks and sentinels so distinct
+  // call sites never collide even under compiler closure canonicalization,
+  // while re-evaluating the exact same AST node preserves equality.
+  final Map<AstNode, bool Function(dynamic)> _whereCallbacks = Map.identity();
+  final Map<AstNode, Object? Function(dynamic)> _mapCallbacks = Map.identity();
+  final Map<AstNode, ContinuationHandler<dynamic, Object?>> _callCcHandlers =
+      Map.identity();
+  final Map<AstNode, bool Function(String)> _predicateCallbacks =
+      Map.identity();
+  final Map<AstNode, _OpaqueConstant> _opaqueConstants = Map.identity();
+
+  SymbolicEvaluationResult evaluateAll() {
+    final grammars = <EvaluatedGrammar>[];
+    final standaloneParsers = <EvaluatedStandaloneParser>[];
+
+    for (final unit in index.units) {
+      final path = index.unitPaths[unit] ?? '';
+      for (final decl in unit.declarations) {
+        if (decl is ClassDeclaration) {
+          final classElement = decl.declaredFragment?.element;
+          if (classElement != null &&
+              PetitParserTypeChecker.isGrammarDefinitionSubtype(classElement)) {
+            grammars.add(_evaluateClassGrammar(decl, classElement, path));
+          } else {
+            _evaluateNonGrammarClass(decl, path, standaloneParsers);
+          }
+        } else if (decl is MixinDeclaration) {
+          final mixinElement = decl.declaredFragment?.element;
+          if (mixinElement != null &&
+              PetitParserTypeChecker.isGrammarDefinitionSubtype(mixinElement)) {
+            grammars.add(_evaluateMixinGrammar(decl, mixinElement, path));
+          } else {
+            _evaluateNonGrammarMixin(decl, path, standaloneParsers);
+          }
+        } else if (decl is TopLevelVariableDeclaration) {
+          for (final variable in decl.variables.variables) {
+            _evaluateStandaloneVariable(variable, path, standaloneParsers);
+          }
+        } else if (decl is FunctionDeclaration) {
+          _evaluateStandaloneFunction(decl, path, standaloneParsers);
+        }
+      }
+    }
+
+    return SymbolicEvaluationResult(
+      grammars: grammars,
+      standaloneParsers: standaloneParsers,
+      origins: origins,
+    );
+  }
+
+  void _resetRootState() {
+    _nodeCount = 0;
+    _macroDepth = 0;
+    _skippedActions = {};
+    _userSettables = [];
+    _failedResolveResolvables = Set.identity();
+    _resolvedRootUnsetSettables = Map.identity();
+    _rootVariableCache = {};
+    _standaloneFunctionPlaceholders = {};
+    _evaluatedStandaloneFunctions = {};
+    _readScopeElements = null;
+  }
+
+  EvaluatedGrammar _evaluateClassGrammar(
+    ClassDeclaration decl,
+    ClassElement classElement,
+    String filePath,
+  ) {
+    _resetRootState();
+    final effective = _collectEffectiveProductions(classElement);
+    final context = _createGrammarContext(
+      name: decl.namePart.typeName.lexeme,
+      interfaceElement: classElement,
+      effective: effective,
+      fallbackFilePath: filePath,
+    );
+
+    final rules = <RuleKey, LabeledParser<dynamic>>{};
+    RuleKey? startRuleKey;
+
+    for (final method in effective.values) {
+      if (_isParameterized(method)) continue;
+      final key = context.ruleKeys[method]!;
+      final wrapper = _evaluateGrammarProduction(method, key, context);
+      rules[key] = wrapper;
+      if (method.name == 'start') {
+        startRuleKey = key;
+      }
+    }
+
+    // Snapshot user-written unset `undefined()` settables BEFORE resolving
+    // internal `ref0`..`ref9` placeholders.
+    final unresolvedUser = _collectUnresolvedUserSettables(
+      context.internalPlaceholders,
+    );
+
+    // Resolve internal rule placeholders across start() first, then any
+    // unreachable rules (using a shared `resolvedSet` to avoid O(R * N)).
+    final resolvedSet = Set<Parser<dynamic>>.identity();
+    if (startRuleKey != null) {
+      final startWrapper = rules[startRuleKey]!;
+      _resolveInternalPlaceholders(
+        startWrapper,
+        context.internalPlaceholders,
+        resolvedSet,
+      );
+    }
+    for (final wrapper in rules.values) {
+      if (!resolvedSet.contains(wrapper)) {
+        _resolveInternalPlaceholders(
+          wrapper,
+          context.internalPlaceholders,
+          resolvedSet,
+        );
+      }
+    }
+
+    return EvaluatedGrammar(
+      name: decl.namePart.typeName.lexeme,
+      filePath: filePath,
+      isMixin: false,
+      declarationSpan: AstSpan.fromEntity(filePath, decl.namePart.typeName),
+      rules: rules,
+      startRuleKey: startRuleKey,
+      unresolvedUserSettables: unresolvedUser,
+      skippedActionKinds: {..._skippedActions},
+      origins: origins,
+    );
+  }
+
+  EvaluatedGrammar _evaluateMixinGrammar(
+    MixinDeclaration decl,
+    MixinElement mixinElement,
+    String filePath,
+  ) {
+    _resetRootState();
+    final effective = _collectEffectiveProductions(mixinElement);
+    final context = _createGrammarContext(
+      name: decl.name.lexeme,
+      interfaceElement: mixinElement,
+      effective: effective,
+      fallbackFilePath: filePath,
+    );
+
+    final rules = <RuleKey, LabeledParser<dynamic>>{};
+    RuleKey? startRuleKey;
+
+    for (final method in effective.values) {
+      if (_isParameterized(method)) continue;
+      // Only create top-level analyzed rules for methods declared on this mixin
+      // (inherited constraint methods are still available in `effective` for
+      // `ref0(...)` calls).
+      if (method.enclosingElement != mixinElement) continue;
+      final key = context.ruleKeys[method]!;
+      final wrapper = _evaluateGrammarProduction(method, key, context);
+      rules[key] = wrapper;
+      if (method.name == 'start') {
+        startRuleKey = key;
+      }
+    }
+
+    // Ensure any referenced constraint methods also get populated.
+    for (final method in effective.values) {
+      if (_isParameterized(method)) continue;
+      if (context.evaluatedMethods.contains(method)) continue;
+      final key = context.ruleKeys[method]!;
+      _evaluateGrammarProduction(method, key, context);
+    }
+
+    final unresolvedUser = _collectUnresolvedUserSettables(
+      context.internalPlaceholders,
+    );
+
+    final resolvedSet = Set<Parser<dynamic>>.identity();
+    for (final wrapper in rules.values) {
+      if (!resolvedSet.contains(wrapper)) {
+        _resolveInternalPlaceholders(
+          wrapper,
+          context.internalPlaceholders,
+          resolvedSet,
+        );
+      }
+    }
+
+    return EvaluatedGrammar(
+      name: decl.name.lexeme,
+      filePath: filePath,
+      isMixin: true,
+      declarationSpan: AstSpan.fromEntity(filePath, decl.name),
+      rules: rules,
+      startRuleKey: startRuleKey,
+      unresolvedUserSettables: unresolvedUser,
+      skippedActionKinds: {..._skippedActions},
+      origins: origins,
+    );
+  }
+
+  _GrammarContext _createGrammarContext({
+    required String name,
+    required InterfaceElement interfaceElement,
+    required Map<String, MethodElement> effective,
+    required String fallbackFilePath,
+  }) {
+    final ruleKeys = <MethodElement, RuleKey>{};
+    final placeholders = <MethodElement, SettableParser<Object?>>{};
+    final internalPlaceholders = Set<SettableParser<dynamic>>.identity();
+
+    for (final method in effective.values) {
+      final methodPath = index.methodFilePaths[method] ?? fallbackFilePath;
+      final key = RuleKey(
+        name: method.name ?? '<unnamed>',
+        enclosingName: name,
+        filePath: methodPath,
+      );
+      ruleKeys[method] = key;
+      if (!_isParameterized(method)) {
+        final placeholder = undefined<Object?>(
+          message: 'Unresolved production ${key.displayName}',
+        );
+        placeholders[method] = placeholder;
+        internalPlaceholders.add(placeholder);
+      }
+    }
+
+    return _GrammarContext(
+      name: name,
+      interfaceElement: interfaceElement,
+      effectiveMethods: effective,
+      ruleKeys: ruleKeys,
+      placeholders: placeholders,
+      internalPlaceholders: internalPlaceholders,
+    );
+  }
+
+  LabeledParser<dynamic> _evaluateGrammarProduction(
+    MethodElement method,
+    RuleKey key,
+    _GrammarContext grammarContext,
+  ) {
+    final existing = origins.labeledRules[key];
+    if (existing != null && grammarContext.evaluatedMethods.contains(method)) {
+      return existing;
+    }
+    grammarContext.evaluatedMethods.add(method);
+
+    final decl = index.methods[method];
+    final methodPath = index.methodFilePaths[method] ?? key.filePath ?? '';
+    final defSpan = decl != null
+        ? AstSpan.fromEntity(methodPath, decl.name, label: key.displayName)
+        : AstSpan(filePath: methodPath, offset: 0, length: 0, label: key.name);
+
+    final Parser<dynamic> body;
+    if (decl == null || decl.body is EmptyFunctionBody) {
+      // Imported mixin/superclass production or abstract method: degrade
+      // cleanly to OpaqueParser (zero I/O, zero false positives).
+      body = _makeOpaque('external:${key.displayName}', defSpan);
+    } else {
+      body = _evalFunctionBody(
+        decl.body,
+        filePath: methodPath,
+        scope: {},
+        grammarContext: grammarContext,
+      );
+    }
+
+    final wrapper = LabelParser<dynamic>(body, key.name);
+    origins.registerRuleWrapper(key, wrapper, defSpan);
+    grammarContext.placeholders[method]?.set(wrapper);
+    return wrapper;
+  }
+
+  Map<String, MethodElement> _collectEffectiveProductions(
+    InterfaceElement element,
+  ) {
+    final methods = <String, MethodElement>{};
+
+    void addFrom(InterfaceElement source) {
+      if (PetitParserTypeChecker.isGrammarDefinitionClass(source)) return;
+      for (final method in source.methods) {
+        if (method.isStatic || method.isOperator) continue;
+        final name = method.name;
+        if (name == null) continue;
+        if (!PetitParserTypeChecker.isParserType(method.returnType)) continue;
+        methods[name] = method;
+      }
+    }
+
+    // Apply in Dart linearization order (superclass chain, then mixins, then
+    // the declaring class/mixin itself so overrides win cleanly).
+    if (element is ClassElement) {
+      final chain = <InterfaceElement>[];
+      InterfaceElement? current = element.supertype?.element;
+      while (current != null &&
+          !PetitParserTypeChecker.isGrammarDefinitionClass(current) &&
+          current.name != 'Object') {
+        chain.add(current);
+        current = current is ClassElement ? current.supertype?.element : null;
+      }
+      for (final sup in chain.reversed) {
+        if (sup is ClassElement) {
+          addFrom(sup);
+          for (final m in sup.mixins) {
+            addFrom(m.element);
+          }
+        }
+      }
+      for (final m in element.mixins) {
+        addFrom(m.element);
+      }
+      addFrom(element);
+    } else if (element is MixinElement) {
+      for (final constraint in element.superclassConstraints) {
+        addFrom(constraint.element);
+      }
+      addFrom(element);
+    }
+
+    return methods;
+  }
+
+  static bool _isParameterized(MethodElement method) =>
+      method.formalParameters.isNotEmpty;
+
+  void _evaluateNonGrammarClass(
+    ClassDeclaration decl,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    final body = decl.body;
+    if (body is! BlockClassBody) return;
+    for (final member in body.members) {
+      if (member is FieldDeclaration) {
+        for (final variable in member.fields.variables) {
+          _evaluateStandaloneVariable(variable, filePath, output);
+        }
+      } else if (member is MethodDeclaration) {
+        _evaluateStandaloneMethod(member, filePath, output);
+      }
+    }
+  }
+
+  void _evaluateNonGrammarMixin(
+    MixinDeclaration decl,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    for (final member in decl.body.members) {
+      if (member is FieldDeclaration) {
+        for (final variable in member.fields.variables) {
+          _evaluateStandaloneVariable(variable, filePath, output);
+        }
+      } else if (member is MethodDeclaration) {
+        _evaluateStandaloneMethod(member, filePath, output);
+      }
+    }
+  }
+
+  void _evaluateStandaloneVariable(
+    VariableDeclaration variable,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    final initializer = variable.initializer;
+    if (initializer == null) return;
+    if (!PetitParserTypeChecker.isParserType(initializer.staticType)) return;
+
+    final element = variable.declaredFragment?.element;
+    // Skip intermediate variables that are explicitly resolved elsewhere via
+    // `resolve(v)` or `buildFrom(v)` (they are analyzed via the resolved root).
+    if (element != null && index.resolvedElements.contains(element)) {
+      return;
+    }
+
+    _resetRootState();
+    final span = AstSpan.fromEntity(filePath, variable.name);
+    final parser = _evalParser(
+      initializer,
+      filePath: filePath,
+      scope: {},
+      grammarContext: null,
+    );
+    // If this top-level/field `SettableParser` is wired via `.set(...)` or
+    // escaped elsewhere in the library, avoid emitting a false
+    // `unresolved_settable` when analyzing its declaration in isolation.
+    if (element != null &&
+        index.mutatedOrEscapedSettables.contains(element) &&
+        parser is SettableParser &&
+        parser.delegate is FailureParser) {
+      parser.set(_makeOpaque('external_set:${variable.name.lexeme}', span));
+    }
+
+    final unresolvedUser = _collectUnresolvedUserSettables(const {});
+    final declaredType = element is VariableElement
+        ? element.type
+        : initializer.staticType;
+    output.add(
+      EvaluatedStandaloneParser(
+        name: variable.name.lexeme,
+        filePath: filePath,
+        origin: span,
+        parser: parser,
+        skipUnnecessaryResolvable:
+            PetitParserTypeChecker.isResolvableParserType(declaredType),
+        ignoredUnnecessaryResolvables: Set.identity()
+          ..addAll(_failedResolveResolvables),
+        unresolvedUserSettables: unresolvedUser,
+        skippedActionKinds: {..._skippedActions},
+      ),
+    );
+  }
+
+  void _evaluateStandaloneFunction(
+    FunctionDeclaration decl,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    final fnElement = decl.declaredFragment?.element;
+    final body = decl.functionExpression.body;
+    if (body is EmptyFunctionBody) return;
+
+    final returnsParser =
+        fnElement is ExecutableElement &&
+        PetitParserTypeChecker.isParserType(fnElement.returnType);
+    final hasParams =
+        (decl.functionExpression.parameters?.parameters.isNotEmpty ?? false);
+
+    if (returnsParser && !hasParams) {
+      _resetRootState();
+      final parser = _evalFunctionBody(
+        body,
+        filePath: filePath,
+        scope: {},
+        grammarContext: null,
+      );
+      final unresolvedUser = _collectUnresolvedUserSettables(const {});
+      final skipResolvable =
+          PetitParserTypeChecker.isResolvableParserType(fnElement.returnType) ||
+          (fnElement is TopLevelFunctionElement &&
+              index.resolvedRefFunctions.contains(fnElement));
+      output.add(
+        EvaluatedStandaloneParser(
+          name: decl.name.lexeme,
+          filePath: filePath,
+          origin: AstSpan.fromEntity(filePath, decl.name),
+          parser: parser,
+          skipUnnecessaryResolvable: skipResolvable,
+          ignoredUnnecessaryResolvables: Set.identity()
+            ..addAll(_failedResolveResolvables),
+          unresolvedUserSettables: unresolvedUser,
+          skippedActionKinds: {..._skippedActions},
+        ),
+      );
+    } else if (body is BlockFunctionBody) {
+      _evaluateImperativeBlock(
+        body.block,
+        name: decl.name.lexeme,
+        filePath: filePath,
+        output: output,
+      );
+    }
+  }
+
+  void _evaluateStandaloneMethod(
+    MethodDeclaration decl,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    final element = decl.declaredFragment?.element;
+    final body = decl.body;
+    if (body is EmptyFunctionBody) return;
+
+    final returnsParser =
+        element != null &&
+        PetitParserTypeChecker.isParserType(element.returnType);
+    final hasParams = (decl.parameters?.parameters.isNotEmpty ?? false);
+
+    if (returnsParser && !hasParams) {
+      _resetRootState();
+      final parser = _evalFunctionBody(
+        body,
+        filePath: filePath,
+        scope: {},
+        grammarContext: null,
+      );
+      final unresolvedUser = _collectUnresolvedUserSettables(const {});
+      output.add(
+        EvaluatedStandaloneParser(
+          name: decl.name.lexeme,
+          filePath: filePath,
+          origin: AstSpan.fromEntity(filePath, decl.name),
+          parser: parser,
+          skipUnnecessaryResolvable:
+              PetitParserTypeChecker.isResolvableParserType(element.returnType),
+          ignoredUnnecessaryResolvables: Set.identity()
+            ..addAll(_failedResolveResolvables),
+          unresolvedUserSettables: unresolvedUser,
+          skippedActionKinds: {..._skippedActions},
+        ),
+      );
+    } else if (body is BlockFunctionBody) {
+      _evaluateImperativeBlock(
+        body.block,
+        name: decl.name.lexeme,
+        filePath: filePath,
+        output: output,
+      );
+    }
+  }
+
+  /// Evaluates a non-parser-returning block (such as `void main()` or test
+  /// helpers) to catch graph bugs in local `Parser` variables and `.parse(...)`
+  /// invocations.
+  void _evaluateImperativeBlock(
+    Block block, {
+    required String name,
+    required String filePath,
+    required List<EvaluatedStandaloneParser> output,
+  }) {
+    _resetRootState();
+    final scope = <Element, _EvalValue>{};
+    final localParsers = <(Element?, String, AstSpan, Parser<dynamic>)>[];
+    final referencedAsChild = <Element>{};
+
+    // Pre-scan which local elements are passed to `resolve(...)` or used as
+    // building blocks inside other parser expressions in this block.
+    final blockResolved = <Element>{};
+    block.accept(_ResolveArgCollector(resolvedElements: blockResolved));
+
+    for (final statement in block.statements) {
+      if (statement is VariableDeclarationStatement) {
+        for (final variable in statement.variables.variables) {
+          final init = variable.initializer;
+          if (init == null) continue;
+          final element = variable.declaredFragment?.element;
+          final prevRead = _readScopeElements;
+          final reads = <Element>{};
+          _readScopeElements = reads;
+          final value = _evalExpressionValue(
+            init,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: null,
+          );
+          _readScopeElements = prevRead;
+
+          for (final readEl in reads) {
+            if (readEl != element) {
+              referencedAsChild.add(readEl);
+            }
+          }
+
+          if (value != null && element != null) {
+            scope[element] = value;
+          }
+          if (value is _ParserValue) {
+            localParsers.add((
+              element,
+              variable.name.lexeme,
+              AstSpan.fromEntity(filePath, variable.name),
+              value.parser,
+            ));
+          }
+        }
+      } else if (statement is ExpressionStatement) {
+        final expr = statement.expression;
+        // Track `.parse(...)` / `.accept(...)` calls on inline parser
+        // expressions (or local variables).
+        if (expr is MethodInvocation &&
+            expr.realTarget != null &&
+            PetitParserTypeChecker.isPetitParserMethod(
+              expr.methodName.element,
+            ) &&
+            const {
+              'parse',
+              'accept',
+              'fastParseOn',
+              'allMatches',
+            }.contains(expr.methodName.name)) {
+          final target = expr.realTarget!;
+          final targetElement = target is SimpleIdentifier
+              ? target.element
+              : null;
+          if (targetElement == null) {
+            final prevRead = _readScopeElements;
+            final reads = <Element>{};
+            _readScopeElements = reads;
+            final parser = _evalParser(
+              target,
+              filePath: filePath,
+              scope: scope,
+              grammarContext: null,
+            );
+            _readScopeElements = prevRead;
+            referencedAsChild.addAll(reads);
+            localParsers.add((
+              null,
+              name,
+              AstSpan.fromEntity(filePath, target),
+              parser,
+            ));
+          }
+        } else {
+          _execStatement(
+            statement,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: null,
+          );
+        }
+      } else {
+        _execStatement(
+          statement,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: null,
+        );
+      }
+    }
+
+    // Also identify any local parser variables embedded into another local
+    // parser via graph reachability (e.g., mutated via `.set(...)` later).
+    for (var i = 0; i < localParsers.length; i++) {
+      final (elI, _, _, parserI) = localParsers[i];
+      if (elI == null) continue;
+      for (var j = i + 1; j < localParsers.length; j++) {
+        final (_, _, _, parserJ) = localParsers[j];
+        if (!identical(parserI, parserJ) &&
+            allParser(parserJ).any((p) => identical(p, parserI))) {
+          referencedAsChild.add(elI);
+          break;
+        }
+      }
+    }
+
+    final unresolvedUser = _collectUnresolvedUserSettables(const {});
+    for (final (element, varName, span, parser) in localParsers) {
+      if (element != null && blockResolved.contains(element)) continue;
+      if (element != null && referencedAsChild.contains(element)) continue;
+      // Attach both currently reachable unset settables AND any unset settables
+      // snapshotted before `resolve(...)` replaced them inside this root.
+      final reachable = Set<Parser<dynamic>>.identity()
+        ..addAll(allParser(parser));
+      final rootUnresolved = <SettableParser<dynamic>>[];
+      final seenUnresolved = Set<SettableParser<dynamic>>.identity();
+      for (final s in unresolvedUser) {
+        if ((reachable.contains(s) || identical(s, parser)) &&
+            seenUnresolved.add(s)) {
+          rootUnresolved.add(s);
+        }
+      }
+      final preResolved = _resolvedRootUnsetSettables[parser];
+      if (preResolved != null) {
+        for (final s in preResolved) {
+          if (seenUnresolved.add(s)) {
+            rootUnresolved.add(s);
+          }
+        }
+      }
+      output.add(
+        EvaluatedStandaloneParser(
+          name: varName,
+          filePath: filePath,
+          origin: span,
+          parser: parser,
+          skipUnnecessaryResolvable: false,
+          ignoredUnnecessaryResolvables: Set.identity()
+            ..addAll(_failedResolveResolvables),
+          unresolvedUserSettables: rootUnresolved,
+          skippedActionKinds: {..._skippedActions},
+        ),
+      );
+    }
+  }
+
+  Parser<dynamic> _evalFunctionBody(
+    FunctionBody body, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (body is ExpressionFunctionBody) {
+      return _evalParser(
+        body.expression,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+    if (body is BlockFunctionBody) {
+      final localScope = Map<Element, _EvalValue>.of(scope);
+      Parser<dynamic>? returned;
+      for (final statement in body.block.statements) {
+        if (statement is ReturnStatement) {
+          final expr = statement.expression;
+          if (expr != null) {
+            returned = _evalParser(
+              expr,
+              filePath: filePath,
+              scope: localScope,
+              grammarContext: grammarContext,
+            );
+          }
+          break;
+        }
+        _execStatement(
+          statement,
+          filePath: filePath,
+          scope: localScope,
+          grammarContext: grammarContext,
+        );
+      }
+      return returned ??
+          _makeOpaque('block', AstSpan.fromEntity(filePath, body));
+    }
+    return _makeOpaque('body', AstSpan.fromEntity(filePath, body));
+  }
+
+  void _execStatement(
+    Statement statement, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (statement is Block) {
+      for (final inner in statement.statements) {
+        _execStatement(
+          inner,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+    } else if (statement is VariableDeclarationStatement) {
+      for (final variable in statement.variables.variables) {
+        final init = variable.initializer;
+        if (init == null) continue;
+        final value = _evalExpressionValue(
+          init,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        final element = variable.declaredFragment?.element;
+        if (value != null && element != null) {
+          scope[element] = value;
+        }
+      }
+    } else if (statement is ExpressionStatement) {
+      _evalExpressionValue(
+        statement.expression,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    } else if (statement is IfStatement) {
+      final cond = _evalBool(statement.expression, scope);
+      if (cond == true) {
+        _execStatement(
+          statement.thenStatement,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      } else if (cond == false) {
+        final elseStmt = statement.elseStatement;
+        if (elseStmt != null) {
+          _execStatement(
+            elseStmt,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+      } else {
+        // Dynamic condition: conservatively mark any tracked `SettableParser`
+        // mutated via `.set(...)` inside either branch as opaque so we never
+        // emit false `unresolved_settable` diagnostics.
+        _markConditionalSettables(statement, filePath, scope);
+      }
+    } else if (statement is SwitchStatement ||
+        statement is ForStatement ||
+        statement is WhileStatement ||
+        statement is DoStatement ||
+        statement is TryStatement ||
+        statement is FunctionDeclarationStatement) {
+      _markConditionalSettables(statement, filePath, scope);
+    }
+  }
+
+  void _markConditionalSettables(
+    AstNode node,
+    String filePath,
+    Map<Element, _EvalValue> scope,
+  ) {
+    node.accept(
+      _ConditionalSetCollector((targetElement, callNode) {
+        final bound = scope[targetElement];
+        if (bound is _ParserValue &&
+            bound.parser is SettableParser &&
+            (bound.parser as SettableParser).delegate is FailureParser) {
+          (bound.parser as SettableParser).set(
+            _makeOpaque(
+              'conditional_set',
+              AstSpan.fromEntity(filePath, callNode),
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  /// Conservatively marks any tracked unset `SettableParser` referenced inside
+  /// [node] (e.g., passed as an argument to an un-evaluated helper function or
+  /// stored in an external container) as opaque so we never emit false
+  /// `unresolved_settable` diagnostics.
+  void _markEscapingSettables(
+    AstNode node,
+    String filePath,
+    Map<Element, _EvalValue> scope,
+  ) {
+    node.accept(
+      _EscapingSettableCollector((element, idNode) {
+        final bound = scope[element];
+        if (bound is _ParserValue &&
+            bound.parser is SettableParser &&
+            (bound.parser as SettableParser).delegate is FailureParser) {
+          (bound.parser as SettableParser).set(
+            _makeOpaque(
+              'escaped_settable',
+              AstSpan.fromEntity(filePath, idNode),
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  _EvalValue? _evalExpressionValue(
+    Expression expression, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final expr = PetitParserTypeChecker.unwrapParentheses(expression);
+
+    // `ExpressionBuilder()` constructor.
+    if (expr is InstanceCreationExpression &&
+        PetitParserTypeChecker.isExpressionBuilderType(expr.staticType)) {
+      return _BuilderValue(ExpressionBuilder<Object?>());
+    }
+
+    // Cascade expression (`builder..primitive(...)`, `builder.group()..left(...)`,
+    // `builder..group().prefix(...)`, `undefined()..set(...)`).
+    if (expr is CascadeExpression) {
+      final targetValue = _evalExpressionValue(
+        expr.target,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      if (targetValue != null) {
+        for (final section in expr.cascadeSections) {
+          _evalCascadeSection(
+            section,
+            targetValue,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+      }
+      return targetValue;
+    }
+
+    // Method calls on `ExpressionBuilder`, `ExpressionGroup`, or `SettableParser.set`.
+    if (expr is MethodInvocation && expr.realTarget != null) {
+      final targetExpr = expr.realTarget!;
+      if (PetitParserTypeChecker.isExpressionBuilderType(
+        targetExpr.staticType,
+      )) {
+        final targetVal = _evalExpressionValue(
+          targetExpr,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        if (targetVal is _BuilderValue) {
+          return _invokeBuilderMethod(
+            targetVal.builder,
+            expr,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+      }
+      if (PetitParserTypeChecker.isExpressionGroupType(targetExpr.staticType)) {
+        final targetVal = _evalExpressionValue(
+          targetExpr,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        if (targetVal is _GroupValue) {
+          _invokeGroupMethod(
+            targetVal.group,
+            expr,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          return null;
+        }
+      }
+      if (PetitParserTypeChecker.isPetitParserMethod(
+        expr.methodName.element,
+        name: 'set',
+        enclosingName: 'SettableParser',
+      )) {
+        final targetVal = _evalExpressionValue(
+          targetExpr,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        final args = PetitParserTypeChecker.positionalArguments(
+          expr.argumentList,
+        );
+        if (targetVal is _ParserValue &&
+            targetVal.parser is SettableParser &&
+            args.isNotEmpty) {
+          final delegate = _evalParser(
+            args.first,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          (targetVal.parser as SettableParser).set(delegate);
+        }
+        return null;
+      }
+    }
+
+    // Local scope lookup for builder/group/parser/constant variables.
+    if (expr is SimpleIdentifier && expr.element != null) {
+      final bound = scope[expr.element];
+      if (bound != null) {
+        _readScopeElements?.add(expr.element!);
+        return bound;
+      }
+    }
+
+    if (PetitParserTypeChecker.isParserType(expr.staticType)) {
+      return _ParserValue(
+        _evalParser(
+          expr,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        ),
+      );
+    }
+
+    // Constant primitive fallback (String / int / bool / List<int>).
+    final str = _evalString(expr, scope);
+    if (str != null) return _ConstantValue(str);
+    final intVal = _evalInt(expr, scope);
+    if (intVal != null) return _ConstantValue(intVal);
+    final boolVal = _evalBool(expr, scope);
+    if (boolVal != null) return _ConstantValue(boolVal);
+    final intList = ConstantEval.evalIntList(expr);
+    if (intList != null) return _ConstantValue(intList);
+
+    // Un-evaluated expression (e.g., `helper(p)`, `list.add(p)`, assignment):
+    // conservatively mark any unset local `SettableParser` passed into it as
+    // opaque so we never emit false `unresolved_settable`.
+    if (expr is MethodInvocation ||
+        expr is FunctionExpressionInvocation ||
+        expr is InstanceCreationExpression ||
+        expr is AssignmentExpression) {
+      _markEscapingSettables(expr, filePath, scope);
+    }
+
+    return null;
+  }
+
+  _EvalValue? _evalCascadeSection(
+    Expression section,
+    _EvalValue cascadeTarget, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (section is CascadeExpression) {
+      final innerTarget = _evalCascadeSection(
+        section.target,
+        cascadeTarget,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      if (innerTarget != null) {
+        for (final inner in section.cascadeSections) {
+          _evalCascadeSection(
+            inner,
+            innerTarget,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+      }
+      return innerTarget;
+    }
+
+    if (section is MethodInvocation) {
+      final _EvalValue? receiver;
+      if (section.target == null) {
+        receiver = cascadeTarget;
+      } else {
+        receiver = _evalCascadeSection(
+          section.target!,
+          cascadeTarget,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+      if (receiver == null) return null;
+      return _applyCascadedCall(
+        receiver,
+        section,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    return null;
+  }
+
+  _EvalValue? _applyCascadedCall(
+    _EvalValue target,
+    MethodInvocation section, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (target is _BuilderValue) {
+      return _invokeBuilderMethod(
+        target.builder,
+        section,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+    if (target is _GroupValue) {
+      _invokeGroupMethod(
+        target.group,
+        section,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      return null;
+    }
+    if (target is _ParserValue &&
+        target.parser is SettableParser &&
+        section.methodName.name == 'set') {
+      final args = PetitParserTypeChecker.positionalArguments(
+        section.argumentList,
+      );
+      if (args.isNotEmpty) {
+        final delegate = _evalParser(
+          args.first,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        (target.parser as SettableParser).set(delegate);
+      }
+    }
+    return null;
+  }
+
+  _EvalValue? _invokeBuilderMethod(
+    ExpressionBuilder<Object?> builder,
+    MethodInvocation call, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final name = call.methodName.name;
+    final args = PetitParserTypeChecker.positionalArguments(call.argumentList);
+    switch (name) {
+      case 'primitive':
+        if (args.isNotEmpty) {
+          final p = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          builder.primitive(p);
+        }
+        return null;
+      case 'wrapper':
+        if (args.length >= 2) {
+          final left = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final right = _evalParser(
+            args[1],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          builder.wrapper(left, right, (_, value, _) => value);
+        }
+        return null;
+      case 'group':
+        return _GroupValue(builder.group());
+      case 'build':
+        try {
+          final built = builder.build();
+          final span = AstSpan.fromEntity(filePath, call);
+          origins.recordNode(built, span);
+          return _ParserValue(built);
+        } on Object {
+          return _ParserValue(
+            _makeOpaque(
+              'ExpressionBuilder.build()',
+              AstSpan.fromEntity(filePath, call),
+            ),
+          );
+        }
+      default:
+        return null;
+    }
+  }
+
+  void _invokeGroupMethod(
+    ExpressionGroup<Object?> group,
+    MethodInvocation call, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final name = call.methodName.name;
+    final args = PetitParserTypeChecker.positionalArguments(call.argumentList);
+    switch (name) {
+      case 'wrapper':
+        if (args.length >= 2) {
+          final left = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final right = _evalParser(
+            args[1],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          // ignore: deprecated_member_use
+          group.wrapper(left, right, (_, value, _) => value);
+        }
+      case 'prefix':
+        if (args.isNotEmpty) {
+          final op = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          group.prefix(op, (_, value) => value);
+        }
+      case 'postfix':
+        if (args.isNotEmpty) {
+          final op = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          group.postfix(op, (value, _) => value);
+        }
+      case 'left':
+        if (args.isNotEmpty) {
+          final op = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          group.left(op, (left, _, _) => left);
+        }
+      case 'right':
+        if (args.isNotEmpty) {
+          final op = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          group.right(op, (left, _, _) => left);
+        }
+      case 'optional':
+        try {
+          group.optional(null);
+        } on AssertionError {
+          // Duplicate `.optional(...)` on the same group; ignore cleanly.
+        }
+    }
+  }
+
+  Parser<dynamic> _evalParser(
+    Expression expression, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final expr = PetitParserTypeChecker.unwrapParentheses(expression);
+    final span = AstSpan.fromEntity(filePath, expr);
+
+    if (++_nodeCount > EvaluationBudgets.maxNodesPerGrammar) {
+      return _makeOpaque('budget_exceeded', span);
+    }
+
+    // 1. Binary operators (`a | b`, `a & b`).
+    if (expr is BinaryExpression) {
+      return _evalBinary(
+        expr,
+        span: span,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    // 1b. Conditional expression with constant condition (`kFlag ? a : b`).
+    if (expr is ConditionalExpression) {
+      final cond = _evalBool(expr.condition, scope);
+      if (cond == true) {
+        return _evalParser(
+          expr.thenExpression,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+      if (cond == false) {
+        return _evalParser(
+          expr.elseExpression,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+      return _makeOpaque('conditional', span);
+    }
+
+    // 2. Cascade (`undefined()..set(...)`).
+    if (expr is CascadeExpression) {
+      final result = _evalExpressionValue(
+        expr,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      if (result is _ParserValue) return result.parser;
+      return _makeOpaque('cascade', span);
+    }
+
+    // 3. Property access (`builder.loopback`, static/instance field references).
+    if (expr is PropertyAccess) {
+      if (expr.propertyName.name == 'loopback' &&
+          PetitParserTypeChecker.isExpressionBuilderType(
+            expr.realTarget.staticType,
+          )) {
+        final targetVal = _evalExpressionValue(
+          expr.realTarget,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        if (targetVal is _BuilderValue) {
+          final loopback = targetVal.builder.loopback;
+          origins.recordNode(loopback, span);
+          return loopback;
+        }
+      }
+      return _evalVariableOrFieldReference(
+        expr.propertyName.element,
+        span: span,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    if (expr is PrefixedIdentifier) {
+      if (expr.identifier.name == 'loopback' &&
+          PetitParserTypeChecker.isExpressionBuilderType(
+            expr.prefix.staticType,
+          )) {
+        final targetVal = _evalExpressionValue(
+          expr.prefix,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        if (targetVal is _BuilderValue) {
+          final loopback = targetVal.builder.loopback;
+          origins.recordNode(loopback, span);
+          return loopback;
+        }
+      }
+      return _evalVariableOrFieldReference(
+        expr.element,
+        span: span,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    // 4. Local/field/top-level identifier.
+    if (expr is SimpleIdentifier) {
+      return _evalVariableOrFieldReference(
+        expr.element,
+        span: span,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    // 5. Method / top-level function invocations.
+    if (expr is MethodInvocation) {
+      return _evalMethodInvocation(
+        expr,
+        span: span,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    return _makeOpaque(expr.runtimeType.toString(), span);
+  }
+
+  Parser<dynamic> _evalVariableOrFieldReference(
+    Element? element, {
+    required AstSpan span,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (element == null) return _makeOpaque('unresolved_id', span);
+
+    final direct = scope[element];
+    if (direct is _ParserValue) {
+      _readScopeElements?.add(element);
+      return direct.parser;
+    }
+
+    final variableElement = element is PropertyAccessorElement
+        ? element.variable
+        : element;
+    final fromVar = scope[variableElement];
+    if (fromVar is _ParserValue) {
+      _readScopeElements?.add(variableElement);
+      return fromVar.parser;
+    }
+
+    // Reuse previously evaluated top-level/field parsers within the same root
+    // so mutations like `_p.set(char('a')); return _p.end();` operate on the
+    // same `SettableParser` instance.
+    final cached = _rootVariableCache[variableElement];
+    if (cached != null) return cached;
+
+    // Resolve same-library top-level or class field initializers (guarded
+    // against circular references).
+    if (variableElement is TopLevelVariableElement) {
+      final decl = index.topLevelVariables[variableElement];
+      final init = decl?.initializer;
+      if (init != null && _evaluatingVariables.add(variableElement)) {
+        try {
+          final evaluated = _evalParser(
+            init,
+            filePath: index.topLevelVariablePaths[variableElement] ?? '',
+            scope: {},
+            grammarContext: null,
+          );
+          _rootVariableCache[variableElement] = evaluated;
+          return evaluated;
+        } finally {
+          _evaluatingVariables.remove(variableElement);
+        }
+      }
+    } else if (variableElement is FieldElement) {
+      final decl = index.fields[variableElement];
+      final init = decl?.initializer;
+      if (init != null && _evaluatingVariables.add(variableElement)) {
+        try {
+          final evaluated = _evalParser(
+            init,
+            filePath: index.fieldPaths[variableElement] ?? '',
+            scope: {},
+            grammarContext: grammarContext,
+          );
+          _rootVariableCache[variableElement] = evaluated;
+          return evaluated;
+        } finally {
+          _evaluatingVariables.remove(variableElement);
+        }
+      }
+    }
+
+    return _makeOpaque(element.name ?? 'var', span);
+  }
+
+  Parser<dynamic> _evalBinary(
+    BinaryExpression expr, {
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final opType = expr.operator.type;
+    if (opType == TokenType.BAR &&
+        PetitParserTypeChecker.isPetitParserMethod(expr.element, name: '|')) {
+      final left = _evalParser(
+        expr.leftOperand,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      final right = _evalParser(
+        expr.rightOperand,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      return _buildOrChoice(
+        left: left,
+        leftExpr: expr.leftOperand,
+        right: right,
+        rightExpr: expr.rightOperand,
+        span: span,
+        filePath: filePath,
+      );
+    }
+
+    if (opType == TokenType.AMPERSAND &&
+        PetitParserTypeChecker.isPetitParserMethod(expr.element, name: '&')) {
+      final left = _evalParser(
+        expr.leftOperand,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      final right = _evalParser(
+        expr.rightOperand,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      return _buildSeqPair(
+        left: left,
+        leftExpr: expr.leftOperand,
+        right: right,
+        rightExpr: expr.rightOperand,
+        span: span,
+        filePath: filePath,
+      );
+    }
+
+    return _makeOpaque('binary:${expr.operator.lexeme}', span);
+  }
+
+  ChoiceParser<dynamic> _buildOrChoice({
+    required Parser<dynamic> left,
+    required Expression leftExpr,
+    required Parser<dynamic> right,
+    required Expression rightExpr,
+    required AstSpan span,
+    required String filePath,
+    FailureJoiner? failureJoiner,
+  }) {
+    final result = left.or(right, failureJoiner: failureJoiner);
+    origins.recordNode(result, span);
+    if (left is ChoiceParser) {
+      origins.copyChildren(left, result);
+      origins.recordChild(
+        result,
+        left.children.length,
+        AstSpan.fromEntity(filePath, rightExpr),
+      );
+    } else {
+      origins.recordChild(result, 0, AstSpan.fromEntity(filePath, leftExpr));
+      origins.recordChild(result, 1, AstSpan.fromEntity(filePath, rightExpr));
+    }
+    return result;
+  }
+
+  Parser<dynamic> _buildSeqPair({
+    required Parser<dynamic> left,
+    required Expression leftExpr,
+    required Parser<dynamic> right,
+    required Expression rightExpr,
+    required AstSpan span,
+    required String filePath,
+  }) {
+    final result = left.seq(right);
+    origins.recordNode(result, span);
+    if (left is SequenceParser) {
+      origins.copyChildren(left, result);
+      origins.recordChild(
+        result,
+        left.children.length,
+        AstSpan.fromEntity(filePath, rightExpr),
+      );
+    } else {
+      origins.recordChild(result, 0, AstSpan.fromEntity(filePath, leftExpr));
+      origins.recordChild(result, 1, AstSpan.fromEntity(filePath, rightExpr));
+    }
+    return result;
+  }
+
+  Parser<dynamic> _evalMethodInvocation(
+    MethodInvocation call, {
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final element = call.methodName.element;
+    final methodName = call.methodName.name;
+
+    // 1. Top-level PetitParser factories & functions.
+    if (element is TopLevelFunctionElement &&
+        PetitParserTypeChecker.isPetitParserLibrary(element.library)) {
+      return _evalTopLevelPetitParserCall(
+        call,
+        name: methodName,
+        span: span,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    // 2. `ExpressionBuilder.build()`.
+    if (call.realTarget != null &&
+        PetitParserTypeChecker.isExpressionBuilderType(
+          call.realTarget!.staticType,
+        )) {
+      final targetVal = _evalExpressionValue(
+        call.realTarget!,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      if (targetVal is _BuilderValue) {
+        final result = _invokeBuilderMethod(
+          targetVal.builder,
+          call,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+        if (result is _ParserValue) return result.parser;
+      }
+      return _makeOpaque('ExpressionBuilder.$methodName', span);
+    }
+
+    // 3. `GrammarDefinition.build()` / `GrammarDefinition.buildFrom(...)`.
+    if (PetitParserTypeChecker.isPetitParserMethod(
+          element,
+          name: 'build',
+          enclosingName: 'GrammarDefinition',
+        ) ||
+        PetitParserTypeChecker.isPetitParserMethod(
+          element,
+          name: 'buildFrom',
+          enclosingName: 'GrammarDefinition',
+        )) {
+      return _makeOpaque('GrammarDefinition.$methodName', span);
+    }
+
+    // 4. Extension methods on `Iterable<Parser>` / `Record` / `String`.
+    if (call.realTarget != null &&
+        PetitParserTypeChecker.isPetitParserMethod(element)) {
+      final enclosing = element?.enclosingElement?.name;
+      if (methodName == 'toChoiceParser' &&
+          enclosing == 'ChoiceIterableExtension') {
+        return _evalIterableCombinator(
+          call,
+          isChoice: true,
+          span: span,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+      if (methodName == 'toSequenceParser') {
+        if (enclosing == 'SequenceIterableExtension') {
+          return _evalIterableCombinator(
+            call,
+            isChoice: false,
+            span: span,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+        if (enclosing != null &&
+            enclosing.startsWith('RecordOfParsersExtension')) {
+          return _evalRecordToSequenceParser(
+            call,
+            span: span,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        }
+      }
+      if (methodName == 'toParser') {
+        return _evalStringToParser(call, span: span, scope: scope);
+      }
+
+      // 5. Combinators / actions / repeaters on `Parser`.
+      if (PetitParserTypeChecker.isParserType(call.realTarget!.staticType)) {
+        return _evalParserMethodCall(
+          call,
+          methodName: methodName,
+          span: span,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        );
+      }
+    }
+
+    // 6. Direct call to a same-library helper method/function returning Parser
+    // (outside `refN`, e.g., private helper or direct call).
+    if (element is MethodElement &&
+        grammarContext != null &&
+        index.methods.containsKey(element) &&
+        call.argumentList.arguments.isEmpty) {
+      // Avoid infinite recursion if user made a direct recursive call (Tier 1
+      // `direct_call_in_grammar` already catches it).
+      final placeholder = grammarContext.placeholders[element];
+      if (placeholder != null) {
+        return placeholder;
+      }
+    }
+
+    // Conservatively mark any unset local `SettableParser` passed into an
+    // un-evaluated helper call as opaque so we never emit false
+    // `unresolved_settable`.
+    _markEscapingSettables(call.argumentList, filePath, scope);
+    return _makeOpaque('call:$methodName', span);
+  }
+
+  Parser<dynamic> _evalTopLevelPetitParserCall(
+    MethodInvocation call, {
+    required String name,
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final args = PetitParserTypeChecker.positionalArguments(call.argumentList);
+
+    String? namedString(String argName) {
+      final named = PetitParserTypeChecker.namedArgument(
+        call.argumentList,
+        argName,
+      );
+      return named == null
+          ? null
+          : _evalString(named.argumentExpression, scope);
+    }
+
+    bool? namedBool(String argName, {bool defaultValue = false}) {
+      final named = PetitParserTypeChecker.namedArgument(
+        call.argumentList,
+        argName,
+      );
+      if (named == null) return defaultValue;
+      return _evalBool(named.argumentExpression, scope);
+    }
+
+    Parser<dynamic> record(Parser<dynamic> p) {
+      origins.recordNode(p, span);
+      return p;
+    }
+
+    try {
+      switch (name) {
+        case 'any':
+          final unicode = namedBool('unicode');
+          if (unicode == null) return _makeOpaque('any', span);
+          final msg = namedString('message');
+          return record(
+            msg == null
+                ? any(unicode: unicode)
+                : any(message: msg, unicode: unicode),
+          );
+        case 'digit':
+          final msg = namedString('message');
+          return record(msg == null ? digit() : digit(message: msg));
+        case 'letter':
+          final msg = namedString('message');
+          return record(msg == null ? letter() : letter(message: msg));
+        case 'lowercase':
+          final msg = namedString('message');
+          return record(msg == null ? lowercase() : lowercase(message: msg));
+        case 'uppercase':
+          final msg = namedString('message');
+          return record(msg == null ? uppercase() : uppercase(message: msg));
+        case 'whitespace':
+          final msg = namedString('message');
+          return record(msg == null ? whitespace() : whitespace(message: msg));
+        case 'word':
+          final msg = namedString('message');
+          return record(msg == null ? word() : word(message: msg));
+        case 'char':
+          if (args.isEmpty) return _makeOpaque('char', span);
+          final value = _evalString(args[0], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          final unicode = namedBool('unicode');
+          if (value == null || ignoreCase == null || unicode == null) {
+            return _makeOpaque('char', span);
+          }
+          return record(
+            char(
+              value,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+              unicode: unicode,
+            ),
+          );
+        case 'anyOf':
+          if (args.isEmpty) return _makeOpaque('anyOf', span);
+          final chars = _evalString(args[0], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          final unicode = namedBool('unicode');
+          if (chars == null || ignoreCase == null || unicode == null) {
+            return _makeOpaque('anyOf', span);
+          }
+          return record(
+            anyOf(
+              chars,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+              unicode: unicode,
+            ),
+          );
+        case 'noneOf':
+          if (args.isEmpty) return _makeOpaque('noneOf', span);
+          final chars = _evalString(args[0], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          final unicode = namedBool('unicode');
+          if (chars == null || ignoreCase == null || unicode == null) {
+            return _makeOpaque('noneOf', span);
+          }
+          return record(
+            noneOf(
+              chars,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+              unicode: unicode,
+            ),
+          );
+        case 'pattern':
+          if (args.isEmpty) return _makeOpaque('pattern', span);
+          final pat = _evalString(args[0], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          final unicode = namedBool('unicode');
+          if (pat == null || ignoreCase == null || unicode == null) {
+            return _makeOpaque('pattern', span);
+          }
+          return record(
+            pattern(
+              pat,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+              unicode: unicode,
+            ),
+          );
+        case 'range':
+          if (args.length < 2) return _makeOpaque('range', span);
+          final start = _evalString(args[0], scope);
+          final stop = _evalString(args[1], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          final unicode = namedBool('unicode');
+          if (start == null ||
+              stop == null ||
+              ignoreCase == null ||
+              unicode == null) {
+            return _makeOpaque('range', span);
+          }
+          return record(
+            range(
+              start,
+              stop,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+              unicode: unicode,
+            ),
+          );
+        case 'string':
+          if (args.isEmpty) return _makeOpaque('string', span);
+          final literal = _evalString(args[0], scope);
+          final ignoreCase = namedBool('ignoreCase');
+          if (literal == null || ignoreCase == null) {
+            return _makeOpaque('string', span);
+          }
+          return record(
+            string(
+              literal,
+              message: namedString('message'),
+              ignoreCase: ignoreCase,
+            ),
+          );
+        case 'newline':
+          final msg = namedString('message');
+          return record(msg == null ? newline() : newline(message: msg));
+        case 'endOfInput':
+          final msg = namedString('message');
+          return record(msg == null ? endOfInput() : endOfInput(message: msg));
+        case 'epsilon':
+          return record(epsilon());
+        case 'epsilonWith':
+          return record(epsilonWith<Object?>(null));
+        case 'failure':
+          return record(
+            failure<Object?>(message: namedString('message') ?? 'failure'),
+          );
+        case 'position':
+          return record(position());
+        case 'predicate':
+          if (args.length < 3) return _makeOpaque('predicate', span);
+          final len = _evalInt(args[0], scope);
+          final msg = _evalString(args[2], scope) ?? 'predicate';
+          if (len == null || len <= 0) return _makeOpaque('predicate', span);
+          return record(predicate(len, _predicateCallbackFor(call), msg));
+        case 'undefined':
+          final p = undefined<Object?>(
+            message: namedString('message') ?? 'undefined parser',
+          );
+          _userSettables.add(p);
+          origins.settableOrigins[p] = span;
+          origins.resolvableOrigins[p] = span;
+          origins.recordNode(p, span);
+          return p;
+        case 'resolve':
+          if (args.isEmpty) return _makeOpaque('resolve', span);
+          final inner = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          // Capture any unset user settables before `resolve()` replaces them
+          // with `FailureParser`.
+          final unsetInInner = <SettableParser<dynamic>>[];
+          for (final node in allParser(inner)) {
+            if (node is SettableParser && node.delegate is FailureParser) {
+              unsetInInner.add(node);
+              if (!_userSettables.any((s) => identical(s, node))) {
+                _userSettables.add(node);
+              }
+            }
+          }
+          try {
+            final resolved = resolve(inner);
+            if (unsetInInner.isNotEmpty) {
+              _resolvedRootUnsetSettables[resolved] = unsetInInner;
+            }
+            return resolved;
+          } on StateError {
+            // Direct self-cycle `p.set(p)` — keep unresolved so `left_recursion`
+            // reports cleanly without crashing evaluation, and suppress
+            // redundant `unnecessary_resolvable` since `resolve(...)` WAS called.
+            for (final node in allParser(inner)) {
+              if (node is ResolvableParser) {
+                _failedResolveResolvables.add(node);
+              }
+            }
+            return inner;
+          }
+        case 'seq2':
+        case 'seq3':
+        case 'seq4':
+        case 'seq5':
+        case 'seq6':
+        case 'seq7':
+        case 'seq8':
+        case 'seq9':
+          return _evalTypedSeq(
+            name,
+            args,
+            span: span,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        case 'ref':
+        case 'ref0':
+        case 'ref1':
+        case 'ref2':
+        case 'ref3':
+        case 'ref4':
+        case 'ref5':
+        case 'ref6':
+        case 'ref7':
+        case 'ref8':
+        case 'ref9':
+          return _evalRefCall(
+            call,
+            args: args,
+            span: span,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+        default:
+          return _makeOpaque(name, span);
+      }
+    } on ArgumentError {
+      // Invalid constant arguments (e.g., `pattern('z-a')`, invalid char
+      // lengths) are handled by Tier 1 rules; degrade cleanly in Tier 2.
+      return _makeOpaque(name, span);
+    } on AssertionError {
+      // PetitParser assertions (e.g., `range('z', 'a')`) are handled by Tier 1
+      // rules; degrade cleanly in Tier 2 without crashing analysis.
+      return _makeOpaque(name, span);
+    }
+  }
+
+  Parser<dynamic> _evalTypedSeq(
+    String name,
+    List<Expression> args, {
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final expected = int.parse(name.substring(3));
+    if (args.length != expected) return _makeOpaque(name, span);
+    final children = [
+      for (final arg in args)
+        _evalParser(
+          arg,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: grammarContext,
+        ),
+    ];
+    final Parser<dynamic> result = switch (expected) {
+      2 => seq2(children[0], children[1]),
+      3 => seq3(children[0], children[1], children[2]),
+      4 => seq4(children[0], children[1], children[2], children[3]),
+      5 => seq5(
+        children[0],
+        children[1],
+        children[2],
+        children[3],
+        children[4],
+      ),
+      6 => seq6(
+        children[0],
+        children[1],
+        children[2],
+        children[3],
+        children[4],
+        children[5],
+      ),
+      7 => seq7(
+        children[0],
+        children[1],
+        children[2],
+        children[3],
+        children[4],
+        children[5],
+        children[6],
+      ),
+      8 => seq8(
+        children[0],
+        children[1],
+        children[2],
+        children[3],
+        children[4],
+        children[5],
+        children[6],
+        children[7],
+      ),
+      9 => seq9(
+        children[0],
+        children[1],
+        children[2],
+        children[3],
+        children[4],
+        children[5],
+        children[6],
+        children[7],
+        children[8],
+      ),
+      _ => _makeOpaque(name, span),
+    };
+    origins.recordNode(result, span);
+    for (var i = 0; i < args.length; i++) {
+      origins.recordChild(result, i, AstSpan.fromEntity(filePath, args[i]));
+    }
+    return result;
+  }
+
+  Parser<dynamic> _evalRefCall(
+    MethodInvocation call, {
+    required List<Expression> args,
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    if (args.isEmpty) return _makeOpaque('ref', span);
+
+    final targetExpr = PetitParserTypeChecker.unwrapParentheses(args.first);
+    final bool isSuperRef =
+        targetExpr is PropertyAccess && targetExpr.target is SuperExpression;
+
+    final Element? targetElement = switch (targetExpr) {
+      SimpleIdentifier(:final element) => element,
+      PrefixedIdentifier(:final element) => element,
+      PropertyAccess(:final propertyName) => propertyName.element,
+      FunctionReference(:final function) => switch (function) {
+        SimpleIdentifier(:final element) => element,
+        PrefixedIdentifier(:final element) => element,
+        PropertyAccess(:final propertyName) => propertyName.element,
+        _ => null,
+      },
+      _ => null,
+    };
+
+    // Inside a `GrammarDefinition` or mixin.
+    if (grammarContext != null && targetElement is MethodElement) {
+      final methodName = targetElement.name;
+      final resolvedMethod = isSuperRef
+          ? targetElement
+          : (methodName != null
+                ? grammarContext.effectiveMethods[methodName] ?? targetElement
+                : targetElement);
+
+      final ruleKey = grammarContext.ruleKeys[resolvedMethod];
+      if (ruleKey != null) {
+        origins.recordRefCallSite(ruleKey, span);
+      }
+
+      // Non-parameterized rule reference (`ref0(rule)` or `ref0(super.rule)`).
+      if (args.length == 1 && !_isParameterized(resolvedMethod)) {
+        final placeholder = grammarContext.placeholders[resolvedMethod];
+        if (placeholder != null) {
+          return placeholder;
+        }
+        // Lazily evaluate an overridden superclass production targeted via
+        // `ref0(super.rule)`.
+        if (isSuperRef && index.methods.containsKey(resolvedMethod)) {
+          final superPath = index.methodFilePaths[resolvedMethod] ?? filePath;
+          final superKey = RuleKey(
+            name: resolvedMethod.name ?? '<unnamed>',
+            enclosingName:
+                resolvedMethod.enclosingElement?.name ?? grammarContext.name,
+            filePath: superPath,
+          );
+          final superPlaceholder = undefined<Object?>(
+            message: 'Unresolved super production ${superKey.displayName}',
+          );
+          grammarContext.ruleKeys[resolvedMethod] = superKey;
+          grammarContext.placeholders[resolvedMethod] = superPlaceholder;
+          grammarContext.internalPlaceholders.add(superPlaceholder);
+          _evaluateGrammarProduction(resolvedMethod, superKey, grammarContext);
+          return superPlaceholder;
+        }
+        return _makeOpaque('ref:${resolvedMethod.name}', span);
+      }
+
+      // Parameterized macro reference (`ref1`..`ref9`).
+      final macroArgs = args.sublist(1);
+      return _expandParameterizedProduction(
+        resolvedMethod,
+        macroArgs,
+        span: span,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+    }
+
+    // Standalone `ref0`..`ref9` targeting a top-level function outside
+    // `GrammarDefinition`.
+    if (targetElement is TopLevelFunctionElement && args.length == 1) {
+      final existing = _standaloneFunctionPlaceholders[targetElement];
+      if (existing != null) {
+        return existing;
+      }
+      final placeholder = undefined<Object?>(
+        message: 'Unresolved ref ${targetElement.name}',
+      );
+      origins.resolvableOrigins[placeholder] = span;
+      origins.recordNode(placeholder, span);
+      _standaloneFunctionPlaceholders[targetElement] = placeholder;
+
+      final fnDecl = index.topLevelFunctions[targetElement];
+      if (fnDecl != null &&
+          _evaluatedStandaloneFunctions.add(targetElement) &&
+          fnDecl.functionExpression.body is! EmptyFunctionBody) {
+        final body = _evalFunctionBody(
+          fnDecl.functionExpression.body,
+          filePath: index.topLevelFunctionPaths[targetElement] ?? filePath,
+          scope: {},
+          grammarContext: null,
+        );
+        placeholder.set(body);
+      } else {
+        placeholder.set(_makeOpaque('external:${targetElement.name}', span));
+      }
+      return placeholder;
+    }
+
+    return _makeOpaque('ref', span);
+  }
+
+  Parser<dynamic> _expandParameterizedProduction(
+    MethodElement method,
+    List<Expression> argExprs, {
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext grammarContext,
+  }) {
+    if (_macroDepth >= EvaluationBudgets.maxMacroDepth) {
+      return _makeOpaque('macro_depth:${method.name}', span);
+    }
+
+    final decl = index.methods[method];
+    if (decl == null || decl.body is EmptyFunctionBody) {
+      return _makeOpaque('external_macro:${method.name}', span);
+    }
+
+    final formalParams = decl.parameters?.parameters ?? const [];
+    final evaluatedArgs = <_EvalValue>[];
+    for (final argExpr in argExprs) {
+      final value = _evalExpressionValue(
+        argExpr,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
+      if (value != null) {
+        evaluatedArgs.add(value);
+      } else {
+        evaluatedArgs.add(
+          _ParserValue(
+            _makeOpaque('macro_arg', AstSpan.fromEntity(filePath, argExpr)),
+          ),
+        );
+      }
+    }
+
+    final instances = grammarContext.macroCache[method] ??= [];
+    for (final instance in instances) {
+      if (_evalArgListsEqual(instance.args, evaluatedArgs)) {
+        return instance.placeholder;
+      }
+    }
+
+    final placeholder = undefined<Object?>(message: 'Macro ${method.name}');
+    grammarContext.internalPlaceholders.add(placeholder);
+    instances.add(_MacroInstance(evaluatedArgs, placeholder));
+
+    final macroScope = <Element, _EvalValue>{};
+    for (var i = 0; i < formalParams.length && i < evaluatedArgs.length; i++) {
+      final paramElement = formalParams[i].declaredFragment?.element;
+      if (paramElement is Element) {
+        macroScope[paramElement] = evaluatedArgs[i];
+      }
+    }
+
+    _macroDepth++;
+    try {
+      final expanded = _evalFunctionBody(
+        decl.body,
+        filePath: index.methodFilePaths[method] ?? filePath,
+        scope: macroScope,
+        grammarContext: grammarContext,
+      );
+      placeholder.set(expanded);
+    } finally {
+      _macroDepth--;
+    }
+
+    return placeholder;
+  }
+
+  static bool _evalArgListsEqual(List<_EvalValue> a, List<_EvalValue> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final va = a[i];
+      final vb = b[i];
+      if (va is _ParserValue && vb is _ParserValue) {
+        if (!identical(va.parser, vb.parser) &&
+            !va.parser.isEqualTo(vb.parser)) {
+          return false;
+        }
+      } else if (va is _ConstantValue && vb is _ConstantValue) {
+        if (va.value != vb.value) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Parser<dynamic> _evalIterableCombinator(
+    MethodInvocation call, {
+    required bool isChoice,
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final target = PetitParserTypeChecker.unwrapParentheses(call.realTarget!);
+    final evaluated = _evalParserListExpression(
+      target,
+      filePath: filePath,
+      scope: scope,
+      grammarContext: grammarContext,
+    );
+    if (evaluated == null || evaluated.isEmpty) {
+      return _makeOpaque(
+        isChoice ? 'toChoiceParser' : 'toSequenceParser',
+        span,
+      );
+    }
+
+    final parsers = [for (final item in evaluated) item.$1];
+    final Parser<dynamic> result;
+    if (isChoice) {
+      final joiner = _evalFailureJoiner(call.argumentList);
+      result = parsers.toChoiceParser(failureJoiner: joiner);
+    } else {
+      result = parsers.toSequenceParser();
+    }
+
+    origins.recordNode(result, span);
+    for (var i = 0; i < evaluated.length; i++) {
+      final childSpan = evaluated[i].$2;
+      if (childSpan != null) {
+        origins.recordChild(result, i, childSpan);
+      }
+    }
+    return result;
+  }
+
+  /// Evaluates a list of parsers from a [ListLiteral] (including constant
+  /// collection-`for` / `if` up to [EvaluationBudgets.maxCollectionUnroll]) or a
+  /// constant `Iterable.map(string|char)` expression. Returns `null` if the
+  /// list order or membership is dynamically computed (e.g., sorted with a
+  /// custom comparator).
+  List<(Parser<dynamic>, AstSpan?)>? _evalParserListExpression(
+    Expression expr, {
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+
+    if (unwrapped is ListLiteral) {
+      final items = <(Parser<dynamic>, AstSpan?)>[];
+      for (final element in unwrapped.elements) {
+        if (items.length >= EvaluationBudgets.maxCollectionUnroll) {
+          return null;
+        }
+        if (element is Expression) {
+          final p = _evalParser(
+            element,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          items.add((p, AstSpan.fromEntity(filePath, element)));
+        } else if (element is IfElement) {
+          final cond = _evalBool(element.expression, scope);
+          if (cond == null) return null;
+          final branch = cond ? element.thenElement : element.elseElement;
+          if (branch is Expression) {
+            final p = _evalParser(
+              branch,
+              filePath: filePath,
+              scope: scope,
+              grammarContext: grammarContext,
+            );
+            items.add((p, AstSpan.fromEntity(filePath, branch)));
+          } else if (branch != null) {
+            return null;
+          }
+        } else if (element is ForElement) {
+          final unrolled = _unrollForElement(
+            element,
+            remainingBudget:
+                EvaluationBudgets.maxCollectionUnroll - items.length,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          if (unrolled == null) return null;
+          items.addAll(unrolled);
+        } else {
+          // Spread or non-trivial collection element: degrade soundly.
+          return null;
+        }
+      }
+      return items;
+    }
+
+    // Handle `['a', 'b'].map(string)` / `const ['a', 'b'].map(char)` (only
+    // when the source list is an explicit literal with known deterministic
+    // order, never after an opaque `.sort(...)`).
+    if (unwrapped is MethodInvocation &&
+        unwrapped.methodName.name == 'map' &&
+        unwrapped.realTarget != null) {
+      final target = PetitParserTypeChecker.unwrapParentheses(
+        unwrapped.realTarget!,
+      );
+      final mapArgs = PetitParserTypeChecker.positionalArguments(
+        unwrapped.argumentList,
+      );
+      if (mapArgs.length != 1) return null;
+      final mapperExpr = PetitParserTypeChecker.unwrapParentheses(
+        mapArgs.first,
+      );
+      final mapperElement = switch (mapperExpr) {
+        SimpleIdentifier(:final element) => element,
+        PrefixedIdentifier(:final element) => element,
+        _ => null,
+      };
+      final isStringMapper = PetitParserTypeChecker.isTopLevelFunction(
+        mapperElement,
+        'string',
+      );
+      final isCharMapper = PetitParserTypeChecker.isTopLevelFunction(
+        mapperElement,
+        'char',
+      );
+      if (!isStringMapper && !isCharMapper) return null;
+
+      final literals = _evalConstantStringList(target, filePath, scope);
+      if (literals == null ||
+          literals.length > EvaluationBudgets.maxCollectionUnroll) {
+        return null;
+      }
+      final items = <(Parser<dynamic>, AstSpan?)>[];
+      for (final (str, itemSpan) in literals) {
+        try {
+          final p = isStringMapper ? string(str) : char(str);
+          if (itemSpan != null) origins.recordNode(p, itemSpan);
+          items.add((p, itemSpan));
+        } on ArgumentError {
+          return null;
+        } on AssertionError {
+          return null;
+        }
+      }
+      return items;
+    }
+
+    return null;
+  }
+
+  List<(Parser<dynamic>, AstSpan?)>? _unrollForElement(
+    ForElement element, {
+    required int remainingBudget,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final parts = element.forLoopParts;
+    if (parts is! ForEachPartsWithDeclaration) return null;
+    final body = element.body;
+    if (body is! Expression) return null;
+    final loopVar = parts.loopVariable.declaredFragment?.element;
+    if (loopVar == null) return null;
+
+    final strValues = _evalConstantStringList(parts.iterable, filePath, scope);
+    if (strValues != null) {
+      if (strValues.length > remainingBudget) return null;
+      final items = <(Parser<dynamic>, AstSpan?)>[];
+      for (final (str, itemSpan) in strValues) {
+        final iterScope = Map<Element, _EvalValue>.of(scope)
+          ..[loopVar] = _ConstantValue(str);
+        final p = _evalParser(
+          body,
+          filePath: filePath,
+          scope: iterScope,
+          grammarContext: grammarContext,
+        );
+        items.add((p, itemSpan ?? AstSpan.fromEntity(filePath, body)));
+      }
+      return items;
+    }
+
+    final intValues = ConstantEval.evalIntList(parts.iterable);
+    if (intValues != null) {
+      if (intValues.length > remainingBudget) return null;
+      final items = <(Parser<dynamic>, AstSpan?)>[];
+      for (final val in intValues) {
+        final iterScope = Map<Element, _EvalValue>.of(scope)
+          ..[loopVar] = _ConstantValue(val);
+        final p = _evalParser(
+          body,
+          filePath: filePath,
+          scope: iterScope,
+          grammarContext: grammarContext,
+        );
+        items.add((p, AstSpan.fromEntity(filePath, body)));
+      }
+      return items;
+    }
+
+    return null;
+  }
+
+  List<(String, AstSpan?)>? _evalConstantStringList(
+    Expression expr,
+    String filePath,
+    Map<Element, _EvalValue> scope,
+  ) {
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    if (unwrapped is ListLiteral) {
+      final result = <(String, AstSpan?)>[];
+      for (final element in unwrapped.elements) {
+        if (element is! Expression) return null;
+        final value = _evalString(element, scope);
+        if (value == null) return null;
+        result.add((value, AstSpan.fromEntity(filePath, element)));
+      }
+      return result;
+    }
+    final constantStrings = ConstantEval.evalStringList(unwrapped);
+    if (constantStrings != null) {
+      final listSpan = AstSpan.fromEntity(filePath, unwrapped);
+      return [for (final s in constantStrings) (s, listSpan)];
+    }
+    return null;
+  }
+
+  Parser<dynamic> _evalRecordToSequenceParser(
+    MethodInvocation call, {
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final target = PetitParserTypeChecker.unwrapParentheses(call.realTarget!);
+    if (target is! RecordLiteral) {
+      return _makeOpaque('record.toSequenceParser', span);
+    }
+    final fields = <Expression>[
+      for (final f in target.fields)
+        if (f is Expression) f,
+    ];
+    if (fields.length < 2 || fields.length > 9) {
+      return _makeOpaque('record.toSequenceParser', span);
+    }
+    return _evalTypedSeq(
+      'seq${fields.length}',
+      fields,
+      span: span,
+      filePath: filePath,
+      scope: scope,
+      grammarContext: grammarContext,
+    );
+  }
+
+  Parser<dynamic> _evalStringToParser(
+    MethodInvocation call, {
+    required AstSpan span,
+    required Map<Element, _EvalValue> scope,
+  }) {
+    final literal = _evalString(call.realTarget, scope);
+    if (literal == null) return _makeOpaque('toParser', span);
+
+    bool? namedBool(String name) {
+      final arg = PetitParserTypeChecker.namedArgument(call.argumentList, name);
+      if (arg == null) return false;
+      return _evalBool(arg.argumentExpression, scope);
+    }
+
+    final isPattern = namedBool('isPattern');
+    final ignoreCaseArg =
+        PetitParserTypeChecker.namedArgument(call.argumentList, 'ignoreCase') ??
+        PetitParserTypeChecker.namedArgument(
+          call.argumentList,
+          'caseInsensitive',
+        );
+    final ignoreCase = ignoreCaseArg == null
+        ? false
+        : _evalBool(ignoreCaseArg.argumentExpression, scope);
+    final unicode = namedBool('unicode');
+    if (isPattern == null || ignoreCase == null || unicode == null) {
+      return _makeOpaque('toParser', span);
+    }
+    final msgArg = PetitParserTypeChecker.namedArgument(
+      call.argumentList,
+      'message',
+    );
+    final message = msgArg == null
+        ? null
+        : _evalString(msgArg.argumentExpression, scope);
+
+    try {
+      final p = literal.toParser(
+        isPattern: isPattern,
+        ignoreCase: ignoreCase,
+        unicode: unicode,
+        message: message,
+      );
+      origins.recordNode(p, span);
+      return p;
+    } on ArgumentError {
+      return _makeOpaque('toParser', span);
+    } on AssertionError {
+      return _makeOpaque('toParser', span);
+    }
+  }
+
+  Parser<dynamic> _evalParserMethodCall(
+    MethodInvocation call, {
+    required String methodName,
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final targetExpr = call.realTarget!;
+    final target = _evalParser(
+      targetExpr,
+      filePath: filePath,
+      scope: scope,
+      grammarContext: grammarContext,
+    );
+    final args = PetitParserTypeChecker.positionalArguments(call.argumentList);
+
+    String? namedString(String name) {
+      final arg = PetitParserTypeChecker.namedArgument(call.argumentList, name);
+      return arg == null ? null : _evalString(arg.argumentExpression, scope);
+    }
+
+    Parser<dynamic> record(Parser<dynamic> p) {
+      origins.recordNode(p, span);
+      return p;
+    }
+
+    try {
+      switch (methodName) {
+        case 'or':
+          if (args.isEmpty) return _makeOpaque('or', span);
+          final other = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          return _buildOrChoice(
+            left: target,
+            leftExpr: targetExpr,
+            right: other,
+            rightExpr: args[0],
+            span: span,
+            filePath: filePath,
+            failureJoiner: _evalFailureJoiner(call.argumentList),
+          );
+        case 'seq':
+          if (args.isEmpty) return _makeOpaque('seq', span);
+          final other = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          return _buildSeqPair(
+            left: target,
+            leftExpr: targetExpr,
+            right: other,
+            rightExpr: args[0],
+            span: span,
+            filePath: filePath,
+          );
+        case 'then':
+          if (args.isEmpty) return _makeOpaque('then', span);
+          final other = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final result = _replayThen(target, other);
+          if (result == null) return _makeOpaque('then', span);
+          origins.recordNode(result, span);
+          if (_flattensOnThen(target)) {
+            origins.copyChildren(target, result);
+            origins.recordChild(
+              result,
+              target.children.length,
+              AstSpan.fromEntity(filePath, args[0]),
+            );
+          } else {
+            origins.recordChild(
+              result,
+              0,
+              AstSpan.fromEntity(filePath, targetExpr),
+            );
+            origins.recordChild(
+              result,
+              1,
+              AstSpan.fromEntity(filePath, args[0]),
+            );
+          }
+          return result;
+        case 'optional':
+          final p = target.optional();
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'optionalWith':
+          _skippedActions.add('.optionalWith');
+          final p = target.optionalWith(null);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'and':
+          final p = target.and();
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'not':
+          final msg = args.isNotEmpty
+              ? _evalString(args[0], scope)
+              : namedString('message');
+          final p = target.not(message: msg ?? 'success not expected');
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'neg':
+          final msg = args.isNotEmpty
+              ? _evalString(args[0], scope)
+              : namedString('message');
+          final p = target.neg(message: msg ?? 'input not expected');
+          for (final child in p.children) {
+            if (child is NotParser) {
+              origins.recordNode(child, span);
+              origins.recordChild(
+                child,
+                0,
+                AstSpan.fromEntity(filePath, targetExpr),
+              );
+              break;
+            }
+          }
+          return record(p);
+        case 'end':
+          final msg = args.isNotEmpty
+              ? _evalString(args[0], scope)
+              : namedString('message');
+          return record(target.end(message: msg ?? 'end of input expected'));
+        case 'skip':
+          final beforeArg = PetitParserTypeChecker.namedArgument(
+            call.argumentList,
+            'before',
+          );
+          final afterArg = PetitParserTypeChecker.namedArgument(
+            call.argumentList,
+            'after',
+          );
+          final before = beforeArg == null
+              ? null
+              : _evalParser(
+                  beforeArg.argumentExpression,
+                  filePath: filePath,
+                  scope: scope,
+                  grammarContext: grammarContext,
+                );
+          final after = afterArg == null
+              ? null
+              : _evalParser(
+                  afterArg.argumentExpression,
+                  filePath: filePath,
+                  scope: scope,
+                  grammarContext: grammarContext,
+                );
+          return record(target.skip(before: before, after: after));
+        case 'trim':
+          final left = args.isNotEmpty
+              ? _evalParser(
+                  args[0],
+                  filePath: filePath,
+                  scope: scope,
+                  grammarContext: grammarContext,
+                )
+              : null;
+          final right = args.length >= 2
+              ? _evalParser(
+                  args[1],
+                  filePath: filePath,
+                  scope: scope,
+                  grammarContext: grammarContext,
+                )
+              : null;
+          final p = target.trim(left, right);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          if (args.isNotEmpty) {
+            final leftSpan = AstSpan.fromEntity(filePath, args[0]);
+            origins.recordChild(p, 1, leftSpan);
+            origins.recordChild(
+              p,
+              2,
+              args.length >= 2
+                  ? AstSpan.fromEntity(filePath, args[1])
+                  : leftSpan,
+            );
+          }
+          return record(p);
+        case 'star':
+          final p = target.star();
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'plus':
+          final p = target.plus();
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'times':
+          if (args.isEmpty) return _makeOpaque('times', span);
+          final count = _evalInt(args[0], scope);
+          if (count == null) return _makeOpaque('times', span);
+          final p = target.times(count);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'repeat':
+          if (args.isEmpty) return _makeOpaque('repeat', span);
+          final min = _evalInt(args[0], scope);
+          if (min == null) return _makeOpaque('repeat', span);
+          int? max;
+          if (args.length >= 2) {
+            if (ConstantEval.isNullConstant(args[1])) {
+              max = null;
+            } else {
+              max = _evalInt(args[1], scope);
+              if (max == null) return _makeOpaque('repeat', span);
+            }
+          }
+          final p = max == null ? target.repeat(min) : target.repeat(min, max);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          return record(p);
+        case 'starString':
+          final strTarget = target is Parser<String>
+              ? target
+              : target.cast<String>();
+          return _recordStringRepeater(
+            strTarget.starString(message: namedString('message')),
+            span: span,
+            targetSpan: AstSpan.fromEntity(filePath, targetExpr),
+          );
+        case 'plusString':
+          final strTarget = target is Parser<String>
+              ? target
+              : target.cast<String>();
+          return _recordStringRepeater(
+            strTarget.plusString(message: namedString('message')),
+            span: span,
+            targetSpan: AstSpan.fromEntity(filePath, targetExpr),
+          );
+        case 'timesString':
+          if (args.isEmpty) return _makeOpaque('timesString', span);
+          final count = _evalInt(args[0], scope);
+          if (count == null) return _makeOpaque('timesString', span);
+          final strTarget = target is Parser<String>
+              ? target
+              : target.cast<String>();
+          return _recordStringRepeater(
+            strTarget.timesString(count, message: namedString('message')),
+            span: span,
+            targetSpan: AstSpan.fromEntity(filePath, targetExpr),
+          );
+        case 'repeatString':
+          if (args.length < 2) return _makeOpaque('repeatString', span);
+          final min = _evalInt(args[0], scope);
+          final max = _evalInt(args[1], scope);
+          if (min == null || max == null) {
+            return _makeOpaque('repeatString', span);
+          }
+          final strTarget = target is Parser<String>
+              ? target
+              : target.cast<String>();
+          return _recordStringRepeater(
+            strTarget.repeatString(min, max, message: namedString('message')),
+            span: span,
+            targetSpan: AstSpan.fromEntity(filePath, targetExpr),
+          );
+        case 'starLazy':
+          if (args.isEmpty) return _makeOpaque('starLazy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.starLazy(limit);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'plusLazy':
+          if (args.isEmpty) return _makeOpaque('plusLazy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.plusLazy(limit);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'repeatLazy':
+          if (args.length < 3) return _makeOpaque('repeatLazy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final min = _evalInt(args[1], scope);
+          final max = _evalInt(args[2], scope);
+          if (min == null || max == null) {
+            return _makeOpaque('repeatLazy', span);
+          }
+          final p = target.repeatLazy(limit, min, max);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'starGreedy':
+          if (args.isEmpty) return _makeOpaque('starGreedy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.starGreedy(limit);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'plusGreedy':
+          if (args.isEmpty) return _makeOpaque('plusGreedy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.plusGreedy(limit);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'repeatGreedy':
+          if (args.length < 3) return _makeOpaque('repeatGreedy', span);
+          final limit = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final min = _evalInt(args[1], scope);
+          final max = _evalInt(args[2], scope);
+          if (min == null || max == null) {
+            return _makeOpaque('repeatGreedy', span);
+          }
+          final p = target.repeatGreedy(limit, min, max);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'starSeparated':
+          if (args.isEmpty) return _makeOpaque('starSeparated', span);
+          final sep = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.starSeparated(sep);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'plusSeparated':
+          if (args.isEmpty) return _makeOpaque('plusSeparated', span);
+          final sep = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final p = target.plusSeparated(sep);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'timesSeparated':
+          if (args.length < 2) return _makeOpaque('timesSeparated', span);
+          final sep = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final count = _evalInt(args[1], scope);
+          if (count == null) return _makeOpaque('timesSeparated', span);
+          final p = target.timesSeparated(sep, count);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'repeatSeparated':
+          if (args.length < 3) return _makeOpaque('repeatSeparated', span);
+          final sep = _evalParser(
+            args[0],
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          final min = _evalInt(args[1], scope);
+          final max = _evalInt(args[2], scope);
+          if (min == null || max == null) {
+            return _makeOpaque('repeatSeparated', span);
+          }
+          final p = target.repeatSeparated(sep, min, max);
+          origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
+          return record(p);
+        case 'flatten':
+          return record(target.flatten(message: namedString('message')));
+        case 'token':
+          return record(target.token());
+        case 'pick':
+          if (args.isEmpty) return _makeOpaque('pick', span);
+          final idx = _evalInt(args[0], scope);
+          if (idx == null) return _makeOpaque('pick', span);
+          final listTarget = target is Parser<List<dynamic>>
+              ? target
+              : target.castList<Object?>();
+          return record(listTarget.pick(idx));
+        case 'permute':
+          if (args.isEmpty) return _makeOpaque('permute', span);
+          final indices = ConstantEval.evalIntList(args[0]);
+          if (indices == null) return _makeOpaque('permute', span);
+          final listTarget = target is Parser<List<dynamic>>
+              ? target
+              : target.castList<Object?>();
+          return record(listTarget.permute(indices));
+        case 'map':
+        case 'map2':
+        case 'map3':
+        case 'map4':
+        case 'map5':
+        case 'map6':
+        case 'map7':
+        case 'map8':
+        case 'map9':
+          _skippedActions.add('.map');
+          final sideEffectsArg = PetitParserTypeChecker.namedArgument(
+            call.argumentList,
+            'hasSideEffects',
+          );
+          final hasSideEffects = sideEffectsArg == null
+              ? false
+              : (_evalBool(sideEffectsArg.argumentExpression, scope) ?? false);
+          return record(
+            target.map<Object?>(
+              _mapCallbackFor(call),
+              hasSideEffects: hasSideEffects,
+            ),
+          );
+        case 'where':
+          _skippedActions.add('.where');
+          return record(target.where(_whereCallbackFor(call)));
+        case 'callCC':
+          _skippedActions.add('.callCC');
+          return record(target.callCC(_callCcHandlerFor(call)));
+        case 'cast':
+          return record(target.cast<Object?>());
+        case 'castList':
+          return record(target.castList<Object?>());
+        case 'constant':
+          final constantVal = args.isEmpty
+              ? null
+              : _evalConstantOutput(args[0], call, scope);
+          return record(target.constant<Object?>(constantVal));
+        case 'labeled':
+          final label = args.isNotEmpty
+              ? (_evalString(args[0], scope) ?? 'labeled')
+              : 'labeled';
+          // Deliberately NOT registered in `origins.ruleWrappers` so user
+          // `.labeled(...)` calls never hijack production ownership.
+          return record(target.labeled(label));
+        case 'settable':
+          final p = target.settable();
+          _userSettables.add(p);
+          origins.settableOrigins[p] = span;
+          origins.resolvableOrigins[p] = span;
+          return record(p);
+        default:
+          return _makeOpaque('method:$methodName', span);
+      }
+    } on ArgumentError {
+      return _makeOpaque('method:$methodName', span);
+    } on AssertionError {
+      return _makeOpaque('method:$methodName', span);
+    }
+  }
+
+  Parser<dynamic> _recordStringRepeater(
+    Parser<dynamic> parser, {
+    required AstSpan span,
+    required AstSpan targetSpan,
+  }) {
+    origins.recordNode(parser, span);
+    if (parser is FlattenParser &&
+        parser.delegate is PossessiveRepeatingParser) {
+      origins.recordNode(parser.delegate, span);
+      origins.recordChild(parser.delegate, 0, targetSpan);
+    }
+    return parser;
+  }
+
+  static bool _flattensOnThen(Parser<dynamic> target) =>
+      target is SequenceParser2 ||
+      target is SequenceParser3 ||
+      target is SequenceParser4 ||
+      target is SequenceParser5 ||
+      target is SequenceParser6 ||
+      target is SequenceParser7 ||
+      target is SequenceParser8;
+
+  bool Function(dynamic) _whereCallbackFor(AstNode node) =>
+      _whereCallbacks.putIfAbsent(node, () {
+        final Object key = node;
+        return (_) => key.hashCode != -1;
+      });
+
+  Object? Function(dynamic) _mapCallbackFor(AstNode node) =>
+      _mapCallbacks.putIfAbsent(node, () {
+        final Object key = node;
+        return (value) => key.hashCode == -1 ? null : value;
+      });
+
+  ContinuationHandler<dynamic, Object?> _callCcHandlerFor(AstNode node) =>
+      _callCcHandlers.putIfAbsent(node, () {
+        final Object key = node;
+        return (continuation, ctx) =>
+            key.hashCode == -1 ? ctx.failure('unreachable') : continuation(ctx);
+      });
+
+  bool Function(String) _predicateCallbackFor(AstNode node) =>
+      _predicateCallbacks.putIfAbsent(node, () {
+        final Object key = node;
+        return (_) => key.hashCode == -1;
+      });
+
+  Object? _evalConstantOutput(
+    Expression expr,
+    AstNode callNode,
+    Map<Element, _EvalValue> scope,
+  ) {
+    if (ConstantEval.isNullConstant(expr)) return null;
+    final s = _evalString(expr, scope);
+    if (s != null) return s;
+    final i = _evalInt(expr, scope);
+    if (i != null) return i;
+    final b = _evalBool(expr, scope);
+    if (b != null) return b;
+    final d = ConstantEval.evalDouble(expr);
+    if (d != null) return d;
+    return _opaqueConstants.putIfAbsent(callNode, _OpaqueConstant.new);
+  }
+
+  static Parser<dynamic>? _replayThen(
+    Parser<dynamic> target,
+    Parser<dynamic> other,
+  ) {
+    if (target is SequenceParser2) return target.then(other);
+    if (target is SequenceParser3) return target.then(other);
+    if (target is SequenceParser4) return target.then(other);
+    if (target is SequenceParser5) return target.then(other);
+    if (target is SequenceParser6) return target.then(other);
+    if (target is SequenceParser7) return target.then(other);
+    if (target is SequenceParser8) return target.then(other);
+    return target.then(other);
+  }
+
+  FailureJoiner? _evalFailureJoiner(ArgumentList args) {
+    final named = PetitParserTypeChecker.namedArgument(args, 'failureJoiner');
+    if (named == null) return null;
+    final expr = PetitParserTypeChecker.unwrapParentheses(
+      named.argumentExpression,
+    );
+    final name = switch (expr) {
+      SimpleIdentifier(:final name) => name,
+      PrefixedIdentifier(:final identifier) => identifier.name,
+      _ => null,
+    };
+    return switch (name) {
+      'selectFirst' => selectFirst,
+      'selectLast' => selectLast,
+      'selectFarthest' => selectFarthest,
+      'selectFarthestJoined' => selectFarthestJoined,
+      _ => null,
+    };
+  }
+
+  String? _evalString(Expression? expr, Map<Element, _EvalValue> scope) {
+    if (expr == null) return null;
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
+      final bound = scope[unwrapped.element];
+      if (bound is _ConstantValue && bound.value is String) {
+        return bound.value as String;
+      }
+    }
+    return ConstantEval.evalString(unwrapped);
+  }
+
+  int? _evalInt(Expression? expr, Map<Element, _EvalValue> scope) {
+    if (expr == null) return null;
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
+      final bound = scope[unwrapped.element];
+      if (bound is _ConstantValue && bound.value is int) {
+        return bound.value as int;
+      }
+    }
+    if (unwrapped is SimpleIdentifier &&
+        unwrapped.element?.name == 'unbounded' &&
+        PetitParserTypeChecker.isPetitParserLibrary(
+          unwrapped.element?.library,
+        )) {
+      return unbounded;
+    }
+    return ConstantEval.evalInt(unwrapped);
+  }
+
+  bool? _evalBool(Expression? expr, Map<Element, _EvalValue> scope) {
+    if (expr == null) return null;
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
+      final bound = scope[unwrapped.element];
+      if (bound is _ConstantValue && bound.value is bool) {
+        return bound.value as bool;
+      }
+    }
+    return ConstantEval.evalBool(unwrapped);
+  }
+
+  OpaqueParser _makeOpaque(String description, AstSpan span) {
+    _skippedActions.add('opaque');
+    final opaque = OpaqueParser(description: description);
+    origins.recordNode(opaque, span);
+    return opaque;
+  }
+
+  List<SettableParser<dynamic>> _collectUnresolvedUserSettables(
+    Set<SettableParser<dynamic>> internalPlaceholders,
+  ) => [
+    for (final settable in _userSettables)
+      if (!internalPlaceholders.contains(settable) &&
+          settable.delegate is FailureParser)
+        settable,
+  ];
+
+  /// Replaces only evaluator-created internal placeholders (from `ref0`..`ref9`
+  /// inside `GrammarDefinition`) in place, tracking [resolvedSet] so analyzing
+  /// unreachable rules never re-walks already-resolved subgraphs.
+  static void _resolveInternalPlaceholders(
+    Parser<dynamic> root,
+    Set<SettableParser<dynamic>> internalPlaceholders,
+    Set<Parser<dynamic>> resolvedSet,
+  ) {
+    if (internalPlaceholders.isEmpty) {
+      resolvedSet.addAll(allParser(root));
+      return;
+    }
+
+    Parser<dynamic> dereference(SettableParser<dynamic> placeholder) {
+      Parser<dynamic> current = placeholder;
+      final seen = Set<Parser<dynamic>>.identity();
+      while (current is SettableParser &&
+          internalPlaceholders.contains(current) &&
+          seen.add(current)) {
+        current = current.delegate;
+      }
+      return current;
+    }
+
+    final todo = <Parser<dynamic>>[root];
+    final replacements =
+        <(Parser<dynamic>, Parser<dynamic>, Parser<dynamic>)>[];
+    if (!resolvedSet.add(root)) return;
+
+    while (todo.isNotEmpty) {
+      final parent = todo.removeLast();
+      for (var child in parent.children) {
+        if (child is SettableParser && internalPlaceholders.contains(child)) {
+          final target = dereference(child);
+          if (!identical(target, child)) {
+            replacements.add((parent, child, target));
+            child = target;
+          }
+        }
+        if (resolvedSet.add(child)) {
+          todo.add(child);
+        }
+      }
+    }
+
+    for (final (parent, source, target) in replacements) {
+      parent.replace(source, target);
+    }
+  }
+}
+
+final class _ConditionalSetCollector extends RecursiveAstVisitor<void> {
+  _ConditionalSetCollector(this.onSet);
+
+  final void Function(Element targetElement, MethodInvocation callNode) onSet;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (PetitParserTypeChecker.isPetitParserMethod(
+      node.methodName.element,
+      name: 'set',
+      enclosingName: 'SettableParser',
+    )) {
+      final target = node.realTarget;
+      final unwrapped = target == null
+          ? null
+          : PetitParserTypeChecker.unwrapParentheses(target);
+      if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
+        onSet(unwrapped.element!, node);
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+final class _EscapingSettableCollector extends RecursiveAstVisitor<void> {
+  _EscapingSettableCollector(this.onEscape);
+
+  final void Function(Element element, SimpleIdentifier node) onEscape;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final element = node.element;
+    if (element != null) {
+      onEscape(element, node);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+/// Unique sentinel object used for non-constant `.constant(expr)` outputs so
+/// two distinct call sites never compare equal in `RepeatedChoice`.
+final class _OpaqueConstant {}

@@ -52,8 +52,7 @@ typedef SemVer = (int, int, int);
 
 /// Environment health diagnostics for PetitParser analyzer plugin and IDE setup.
 abstract final class Doctor {
-  /// Parses a semantic version triple from a `dart --version` or
-  /// `flutter --version` output string.
+  /// Parses a semantic version triple from a `dart --version` output string.
   static SemVer? parseVersion(String output) {
     final match = RegExp(r'(\d+)\.(\d+)\.(\d+)').firstMatch(output);
     if (match == null) return null;
@@ -79,24 +78,10 @@ abstract final class Doctor {
   static SemVer? detectDartSdkVersion({String? versionOutput}) =>
       parseVersion(versionOutput ?? Platform.version);
 
-  /// Detects the Flutter SDK version on `PATH`, or `null` if Flutter is not
-  /// installed.
-  static SemVer? detectFlutterSdkVersion({String? versionOutput}) {
-    if (versionOutput != null) return parseVersion(versionOutput);
-    try {
-      final result = Process.runSync('flutter', ['--version']);
-      if (result.exitCode != 0) return null;
-      return parseVersion('${result.stdout}');
-    } on ProcessException {
-      return null;
-    }
-  }
-
   /// Runs all diagnostic checks for [startDir].
   static DoctorReport run(
     Directory startDir, {
     String? dartVersionOutput,
-    String? flutterVersionOutput,
     bool checkEditorCli = true,
   }) {
     final checks = <DoctorCheck>[];
@@ -133,35 +118,7 @@ abstract final class Doctor {
       );
     }
 
-    // 2. Optional Flutter SDK floor check.
-    final flutterVersion = detectFlutterSdkVersion(
-      versionOutput: flutterVersionOutput,
-    );
-    if (flutterVersion != null) {
-      if (meetsMinimum(flutterVersion, ToolConstants.minFlutterSdk)) {
-        checks.add(
-          DoctorCheck(
-            status: CheckStatus.ok,
-            title: 'Flutter SDK',
-            detail:
-                '${formatVersion(flutterVersion)} (>= ${formatVersion(ToolConstants.minFlutterSdk)} required)',
-          ),
-        );
-      } else {
-        checks.add(
-          DoctorCheck(
-            status: CheckStatus.warning,
-            title: 'Flutter SDK',
-            detail:
-                '${formatVersion(flutterVersion)} is below '
-                '${formatVersion(ToolConstants.minFlutterSdk)}; upgrade '
-                'Flutter to enable analyzer plugins under flutter analyze.',
-          ),
-        );
-      }
-    }
-
-    // 3. Target root discovery.
+    // 2. Target root discovery.
     final targets = RootResolver.resolveTargets(startDir);
     if (targets.isEmpty) {
       checks.add(

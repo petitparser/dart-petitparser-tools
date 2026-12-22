@@ -150,6 +150,71 @@ abstract final class ConstantEval {
     return result;
   }
 
+  /// Evaluates [expression] to a constant `List<String>`, or `null` if any
+  /// element is non-constant or the list uses control flow / spreads.
+  static List<String>? evalStringList(Expression? expression) {
+    if (expression == null) return null;
+    if (expression is ParenthesizedExpression) {
+      return evalStringList(expression.expression);
+    }
+    if (expression is ListLiteral) {
+      final result = <String>[];
+      for (final element in expression.elements) {
+        if (element is! Expression) return null;
+        final value = evalString(element);
+        if (value == null) return null;
+        result.add(value);
+      }
+      return result;
+    }
+    final constant = switch (expression) {
+      SimpleIdentifier(:final element) => _computeVariableConstant(element),
+      PrefixedIdentifier(:final element) => _computeVariableConstant(element),
+      PropertyAccess(:final propertyName) => _computeVariableConstant(
+        propertyName.element,
+      ),
+      _ => null,
+    };
+    final list = constant?.toListValue();
+    if (list == null) return null;
+    final result = <String>[];
+    for (final item in list) {
+      final value = item.toStringValue();
+      if (value == null) return null;
+      result.add(value);
+    }
+    return result;
+  }
+
+  /// Evaluates [expression] to a constant [double], or `null` if unknown.
+  static double? evalDouble(Expression? expression) {
+    if (expression == null) return null;
+    return switch (expression) {
+      ParenthesizedExpression(:final expression) => evalDouble(expression),
+      DoubleLiteral(:final value) => value,
+      PrefixExpression(
+        operator: Token(type: TokenType.MINUS),
+        :final operand,
+      ) =>
+        switch (evalDouble(operand)) {
+          final double v => -v,
+          null => null,
+        },
+      PrefixExpression(operator: Token(type: TokenType.PLUS), :final operand) =>
+        evalDouble(operand),
+      SimpleIdentifier(:final element) => _computeVariableConstant(
+        element,
+      )?.toDoubleValue(),
+      PrefixedIdentifier(:final element) => _computeVariableConstant(
+        element,
+      )?.toDoubleValue(),
+      PropertyAccess(:final propertyName) => _computeVariableConstant(
+        propertyName.element,
+      )?.toDoubleValue(),
+      _ => null,
+    };
+  }
+
   static String? _evalAdjacentStrings(NodeList<StringLiteral> strings) {
     final buffer = StringBuffer();
     for (final part in strings) {

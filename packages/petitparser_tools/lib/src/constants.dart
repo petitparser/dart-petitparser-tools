@@ -12,9 +12,6 @@ abstract final class ToolConstants {
   /// Minimum Dart SDK version supported by `petitparser_analyzer_plugin`.
   static const (int, int, int) minDartSdk = (3, 14, 0);
 
-  /// Minimum Flutter SDK version bundling Dart 3.10+.
-  static const (int, int, int) minFlutterSdk = (3, 38, 0);
-
   /// Curated opt-in performance and idiomatic lint rules enabled by
   /// `petitparser_tools init --recommended`.
   static const List<String> recommendedLintRules = [

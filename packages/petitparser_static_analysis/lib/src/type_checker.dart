@@ -167,6 +167,22 @@ abstract final class PetitParserTypeChecker {
       element.name == 'ExpressionGroup' &&
       isPetitParserLibrary(element.library);
 
+  /// Returns `true` if [element] is `ResolvableParser` or `SettableParser`
+  /// from `package:petitparser`.
+  static bool isResolvableParserClass(InterfaceElement? element) =>
+      element != null &&
+      (element.name == 'ResolvableParser' ||
+          element.name == 'SettableParser') &&
+      isPetitParserLibrary(element.library);
+
+  /// Returns `true` if [type] is `ResolvableParser<T>`, `SettableParser<T>`,
+  /// or a subtype from `package:petitparser`.
+  static bool isResolvableParserType(DartType? type) {
+    if (type is! InterfaceType) return false;
+    if (isResolvableParserClass(type.element)) return true;
+    return type.allSupertypes.any((s) => isResolvableParserClass(s.element));
+  }
+
   /// Returns `true` if [type] is `Parser<T>` or a subtype of `Parser<T>` from
   /// `package:petitparser`.
   static bool isParserType(DartType? type) => asParserType(type) != null;
