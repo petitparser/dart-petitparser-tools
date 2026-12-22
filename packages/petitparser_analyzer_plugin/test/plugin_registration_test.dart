@@ -15,21 +15,21 @@ void main() {
     registeredAssistGenerators.producerGenerators.clear();
   });
 
-  test('PetitParserPlugin registers all Milestone 1 & 2 rules, fixes, and '
+  test('PetitParserPlugin registers all Tier 1 & 2 rules, fixes, and '
       'assists into PluginRegistryImpl', () {
     final registry = PluginRegistryImpl(plugin.name);
     plugin.register(registry);
 
     check(plugin.name).equals('petitparser_analyzer_plugin');
-    check(registry.warningRules).length.equals(15);
-    check(registry.lintRules).length.equals(7);
-    check(registry.fixKinds).length.equals(7);
-    check(registry.assistKinds).length.equals(19);
+    check(registry.warningRules).length.equals(16);
+    check(registry.lintRules).length.equals(15);
+    check(registry.fixKinds).length.equals(18);
+    check(registry.assistKinds).length.equals(24);
 
     // Every registered warning and lint code is present in codeMap and omits
     // the redundant `petitparser_` prefix (analysis_server_plugin namespaces
     // codes under `petitparser_analyzer_plugin/<rule>`).
-    check(registry.codeMap).length.equals(22);
+    check(registry.codeMap).length.equals(31);
     for (final codeName in registry.codeMap.keys) {
       check(codeName.startsWith('petitparser_')).isFalse;
     }

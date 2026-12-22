@@ -14,8 +14,15 @@ Shared pure-Dart static analysis core for PetitParser tooling. Zero `analysis_se
 - `ParserOriginMap`: Collision-free side-table attributing evaluated `Parser` nodes, evaluator-owned production `LabelParser` boundary wrappers (checked by object identity so user `.labeled(...)` calls never hijack attribution), `refN(...)` call sites, and parent→child argument edges back to exact UTF-16 `AstSpan`s.
 - `SymbolicParserEvaluator`: Direct replay of resolved Dart ASTs (`GrammarDefinition` subclasses, same-file & `part`-file mixins, `ref0`..`ref9` including `ref0(super.rule)` and depth-capped parameterized macros, `ExpressionBuilder` replay, and standalone `undefined()`/`.set()`/`resolve()` parsers) onto live `package:petitparser` `Parser` instances under hard evaluation budgets (`EvaluationBudgets`).
 - `GrammarGraphAnalysis`: Single-`Analyzer` wrapper over `start()` with on-demand scoped `Analyzer`s for unreachable/mixin rules and boundary-aware `owningRuleOf`.
-- `GraphCorrectnessLinter`: All 10 Tier 2 correctness checks emitting structured `GraphIssue`s with exact primary spans and clickable secondary `GraphRelatedLocation`s.
-- `UnitGraphCache`: `Expando<UnitGraphCache>` keyed on the library's defining `CompilationUnit` so all Tier 2 rules and `part` files share one evaluation and `Analyzer` pass per edit.
+- `GraphCorrectnessLinter`: All 11 default-on Tier 2 graph warnings (including `unused_production`), 6 fast opt-in graph lints, and 2 lazy opt-in graph lints (`duplicate_parser`, `overlapping_choice`) emitting structured `GraphIssue`s with exact primary spans and clickable secondary `GraphRelatedLocation`s.
+- `DuplicateParserBucketIndex` & `FastRemoveDuplicate`: Shallow structural bucket grouping cached per `Analyzer` via `Expando`, giving `O(N)` duplicate detection and optimization (~15–20× speedup on large grammars) with exact `isEqualTo` equivalence.
+- `UnitGraphCache`: `Expando<UnitGraphCache>` keyed on the library's defining `CompilationUnit` so all Tier 2 rules and `part` files share one evaluation and `Analyzer` pass per edit, with lazy on-demand computation for opt-in and expensive lint tiers.
+
+### Visual & Introspection Engines (Direct-from-`Parser`, Theme-Aware)
+- `RuleAnalysis`: Tiered lazy rule inspector separating lightweight CodeLens/TreeView queries (`isRuleNullable`, `isReachableFromStart`, `isCyclic`, `directCallees`, `directCallers`, `hasOpaque`) from on-demand attributed `firstSet`/`followSet` computation, with explicit structured errors for parameterized macros and missing rule names.
+- `OptimizerDiff`: Label-preserving optimization diff on a cloned parser graph using `FastRemoveDuplicate` and behavioral probing of `allOptimizerRules` (zero `runtimeType.toString()`), reporting node-count deltas, per-rule summaries, and rewrites with Dart `AstSpan`s.
+- `RailroadSvgRenderer`: Direct-from-`Parser` compositional Railroad SVG renderer stopping at identity-checked production boundaries (`data-rule`, `data-origin-id`), deduplicated `<style>`, and zero inline hex colors (`--pp-*` CSS variables with light fallbacks).
+- `DependencyGraphModel` & `FastLayeredLayout`: Rule dependency graph with Tarjan SCC cycle detection (`package:more/graph.dart`), `±1`/`±2`/All neighborhood focus scoping, scalable `FastLayeredLayout` (`maxDummyNodes = 2000`, `6`/`12` barycenter sweeps, `overlapRemovalCutoff = 150`) alongside `stress`/`tree`/`radial` layouts, theme-aware SVGs with namespaced `<marker>` IDs, plus Graphviz DOT and Mermaid exporters.
 
 ## Structured Graph Checks over `Analyzer`: Why & How to Update
 

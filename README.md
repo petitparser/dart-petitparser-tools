@@ -8,8 +8,8 @@ See [DESIGN.md](DESIGN.md) for the full technical architecture and roadmap.
 
 | Package | Description |
 | :--- | :--- |
-| [`packages/petitparser_static_analysis`](packages/petitparser_static_analysis/README.md) | Shared pure-Dart static analysis core (`PetitParserTypeChecker`, `ConstantEval`, `PatternValidator`, `OpaqueParser`, `ParserOriginMap`, `SymbolicParserEvaluator`, `GraphCorrectnessLinter`, `UnitGraphCache`). Zero `analysis_server_plugin` or IDE dependencies. |
-| [`packages/petitparser_analyzer_plugin`](packages/petitparser_analyzer_plugin/README.md) | First-party Dart `analysis_server_plugin` delivering Tier 1 AST + Tier 2 symbolic-graph warnings (with clickable `contextMessages`), opt-in lints, quick fixes ("Fix" & "Fix all in file"), and context-menu assists across IDEs, CI (`dart analyze` / `flutter analyze`), and `dart mcp-server`. |
+| [`packages/petitparser_static_analysis`](packages/petitparser_static_analysis/README.md) | Shared pure-Dart static analysis & visualization core (`PetitParserTypeChecker`, `ConstantEval`, `PatternValidator`, `OpaqueParser`, `ParserOriginMap`, `SymbolicParserEvaluator`, `GraphCorrectnessLinter`, `DuplicateParserBucketIndex`, `UnitGraphCache`, lazy `RuleAnalysis`, `OptimizerDiff`, `RailroadSvgRenderer`, `DependencyGraphModel` + `FastLayeredLayout`). Zero `analysis_server_plugin` or IDE dependencies. |
+| [`packages/petitparser_analyzer_plugin`](packages/petitparser_analyzer_plugin/README.md) | First-party Dart `analysis_server_plugin` delivering Tier 1 AST + Tier 2 symbolic-graph warnings (with clickable `contextMessages`), opt-in performance/graph lints, quick fixes ("Fix" & "Fix all in file"), and combinator/production assists across IDEs, CI (`dart analyze`), and `dart mcp-server`. |
 | [`packages/petitparser_tools`](packages/petitparser_tools/README.md) | Zero-analyzer-dependency CLI (`init`, `doctor`, `remove`) for comment-preserving `analysis_options.yaml` setup, Pub Workspace root discovery, and shadowing nested options detection. |
 
 ## Development

@@ -4,13 +4,28 @@ import 'package:analysis_server_plugin/registry.dart';
 import 'assists/convert_choice_style.dart';
 import 'assists/convert_sequence_style.dart';
 import 'assists/convert_string_repeater.dart';
+import 'assists/extract_production.dart';
+import 'assists/inline_production.dart';
+import 'assists/move_choice_branch.dart';
+import 'assists/wrap_in_grammar_definition.dart';
 import 'assists/wrap_unwrap_combinator.dart';
 import 'fixes/add_end_to_start.dart';
 import 'fixes/add_flatten_message.dart';
+import 'fixes/collapse_string_sequence.dart';
+import 'fixes/delete_unused_production.dart';
+import 'fixes/flatten_nested_choice.dart';
+import 'fixes/merge_character_choice_branches.dart';
+import 'fixes/remove_nullable_lookahead.dart';
+import 'fixes/remove_redundant_skip_or_trim.dart';
+import 'fixes/remove_repeated_choice_branch.dart';
+import 'fixes/remove_unnecessary_flatten.dart';
+import 'fixes/remove_unreachable_choice_branches.dart';
+import 'fixes/remove_unreachable_optional.dart';
 import 'fixes/replace_ref_with_typed_ref.dart';
 import 'fixes/replace_string_with_char.dart';
 import 'fixes/replace_with_string_repeater.dart';
 import 'fixes/replace_with_typed_sequence.dart';
+import 'fixes/swap_shadowed_choice_branches.dart';
 import 'fixes/wrap_with_ref.dart';
 import 'rules/ast/avoid_dynamic_parser_type.dart';
 import 'rules/ast/avoid_single_char_string.dart';
@@ -24,16 +39,25 @@ import 'rules/ast/missing_end_on_start.dart';
 import 'rules/ast/prefer_typed_ref.dart';
 import 'rules/ast/prefer_typed_sequence.dart';
 import 'rules/ast/unoptimized_flatten.dart';
+import 'rules/graph/duplicate_parser.dart';
 import 'rules/graph/left_recursion.dart';
+import 'rules/graph/merge_string_sequence.dart';
+import 'rules/graph/nested_choice.dart';
 import 'rules/graph/nullable_limit.dart';
 import 'rules/graph/nullable_lookahead.dart';
 import 'rules/graph/nullable_repeater.dart';
+import 'rules/graph/overlapping_choice.dart';
+import 'rules/graph/redundant_skip_or_trim.dart';
 import 'rules/graph/repeated_choice.dart';
 import 'rules/graph/shadowed_choice.dart';
+import 'rules/graph/unmerged_character_choice.dart';
+import 'rules/graph/unnecessary_flatten.dart';
 import 'rules/graph/unnecessary_resolvable.dart';
 import 'rules/graph/unreachable_choice.dart';
 import 'rules/graph/unreachable_optional.dart';
 import 'rules/graph/unresolved_settable.dart';
+import 'rules/graph/unused_production.dart';
+import 'rules/graph/unused_result.dart';
 
 /// First-party Dart `analysis_server_plugin` for PetitParser grammars.
 class PetitParserPlugin extends Plugin {
@@ -59,9 +83,11 @@ class PetitParserPlugin extends Plugin {
       ..registerWarningRule(RepeatedChoiceRule())
       ..registerWarningRule(NullableLimitRule())
       ..registerWarningRule(NullableLookaheadRule())
-      ..registerWarningRule(UnreachableOptionalRule());
+      ..registerWarningRule(UnreachableOptionalRule())
+      ..registerWarningRule(UnusedProductionRule());
 
-    // Tier 1 lint rules (opt-in under plugins.petitparser_analyzer_plugin.diagnostics).
+    // Tier 1 & Tier 2 lint rules (opt-in under
+    // plugins.petitparser_analyzer_plugin.diagnostics).
     registry
       ..registerLintRule(PreferTypedRefRule())
       ..registerLintRule(PreferTypedSequenceRule())
@@ -69,9 +95,17 @@ class PetitParserPlugin extends Plugin {
       ..registerLintRule(UnoptimizedFlattenRule())
       ..registerLintRule(MissingEndOnStartRule())
       ..registerLintRule(AvoidDynamicParserTypeRule())
-      ..registerLintRule(CharacterRepeaterRule());
+      ..registerLintRule(CharacterRepeaterRule())
+      ..registerLintRule(UnnecessaryFlattenRule())
+      ..registerLintRule(NestedChoiceRule())
+      ..registerLintRule(UnmergedCharacterChoiceRule())
+      ..registerLintRule(MergeStringSequenceRule())
+      ..registerLintRule(UnusedResultRule())
+      ..registerLintRule(RedundantSkipOrTrimRule())
+      ..registerLintRule(DuplicateParserRule())
+      ..registerLintRule(OverlappingChoiceRule());
 
-    // Quick fixes.
+    // Quick fixes (Tier 1 & Tier 2).
     registry
       ..registerFixForRule(
         CharacterRepeaterRule.code,
@@ -88,9 +122,50 @@ class PetitParserPlugin extends Plugin {
         AvoidSingleCharStringRule.code,
         ReplaceStringWithChar.new,
       )
-      ..registerFixForRule(MissingEndOnStartRule.code, AddEndToStart.new);
+      ..registerFixForRule(MissingEndOnStartRule.code, AddEndToStart.new)
+      ..registerFixForRule(
+        UnnecessaryFlattenRule.code,
+        RemoveUnnecessaryFlatten.new,
+      )
+      ..registerFixForRule(
+        ShadowedChoiceRule.code,
+        SwapShadowedChoiceBranches.new,
+      )
+      ..registerFixForRule(
+        RepeatedChoiceRule.code,
+        RemoveRepeatedChoiceBranch.new,
+      )
+      ..registerFixForRule(
+        UnreachableChoiceRule.code,
+        RemoveUnreachableChoiceBranches.new,
+      )
+      ..registerFixForRule(
+        UnreachableOptionalRule.code,
+        RemoveUnreachableOptional.new,
+      )
+      ..registerFixForRule(NestedChoiceRule.code, FlattenNestedChoice.new)
+      ..registerFixForRule(
+        UnmergedCharacterChoiceRule.code,
+        MergeCharacterChoiceBranches.new,
+      )
+      ..registerFixForRule(
+        UnusedProductionRule.code,
+        DeleteUnusedProduction.new,
+      )
+      ..registerFixForRule(
+        NullableLookaheadRule.code,
+        RemoveNullableLookahead.new,
+      )
+      ..registerFixForRule(
+        MergeStringSequenceRule.code,
+        CollapseStringSequence.new,
+      )
+      ..registerFixForRule(
+        RedundantSkipOrTrimRule.code,
+        RemoveRedundantSkipOrTrim.new,
+      );
 
-    // High-frequency quick assists.
+    // Quick assists (combinator & production refactorings).
     registry
       ..registerAssist(ConvertListSequenceToTypedSequence.new)
       ..registerAssist(ConvertTypedSequenceToListSequence.new)
@@ -110,6 +185,11 @@ class PetitParserPlugin extends Plugin {
       ..registerAssist(WrapWithAnd.new)
       ..registerAssist(WrapWithNot.new)
       ..registerAssist(WrapWithSkip.new)
-      ..registerAssist(UnwrapCombinator.new);
+      ..registerAssist(UnwrapCombinator.new)
+      ..registerAssist(ExtractProductionAssist.new)
+      ..registerAssist(InlineProductionAssist.new)
+      ..registerAssist(MoveChoiceBranchUpAssist.new)
+      ..registerAssist(MoveChoiceBranchDownAssist.new)
+      ..registerAssist(WrapInGrammarDefinitionAssist.new);
   }
 }

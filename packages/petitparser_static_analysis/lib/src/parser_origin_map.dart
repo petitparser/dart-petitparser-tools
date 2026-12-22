@@ -133,6 +133,21 @@ final class ParserOriginMap {
   final Map<ResolvableParser<dynamic>, AstSpan> resolvableOrigins =
       Map.identity();
 
+  /// Evaluator-synthesized adapter parsers (such as internal `.cast<String>()`
+  /// or `.castList<Object?>()` wrappers) that were not explicitly written in
+  /// user Dart code and should be excluded from diagnostics like
+  /// `unused_result`.
+  final Set<Parser<dynamic>> syntheticNodes = Set.identity();
+
+  /// Marks [parser] as an evaluator-synthesized adapter node.
+  T markSynthetic<T extends Parser<dynamic>>(T parser) {
+    syntheticNodes.add(parser);
+    return parser;
+  }
+
+  /// Returns `true` if [parser] was synthesized internally by the evaluator.
+  bool isSynthetic(Parser<dynamic> parser) => syntheticNodes.contains(parser);
+
   /// Records the construction span for [parser].
   void recordNode(Parser<dynamic> parser, AstSpan span) {
     nodeOrigins[parser] = span;

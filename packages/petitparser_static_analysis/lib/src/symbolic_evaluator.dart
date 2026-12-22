@@ -30,9 +30,16 @@ final class EvaluatedGrammar {
     required this.name,
     required this.filePath,
     required this.isMixin,
+    this.isAbstract = false,
+    this.hasExternalMixin = false,
     required this.declarationSpan,
     required this.rules,
     required this.startRuleKey,
+    this.declaredRuleKeys = const {},
+    this.overriddenRuleKeys = const {},
+    this.externallyReferencedRuleKeys = const {},
+    this.astReachableRuleKeys = const {},
+    this.parameterizedRules = const {},
     required this.unresolvedUserSettables,
     required this.skippedActionKinds,
     required this.origins,
@@ -48,6 +55,13 @@ final class EvaluatedGrammar {
   /// classes extending `GrammarDefinition`.
   final bool isMixin;
 
+  /// `true` when this grammar class is declared `abstract`.
+  final bool isAbstract;
+
+  /// `true` when at least one effective production (including `start()`) comes
+  /// from an external library outside the evaluated compilation units.
+  final bool hasExternalMixin;
+
   /// Source span of the class or mixin name token.
   final AstSpan declarationSpan;
 
@@ -58,6 +72,29 @@ final class EvaluatedGrammar {
   /// Key of the `start` production, or `null` if absent (e.g., mixins or
   /// abstract base classes).
   final RuleKey? startRuleKey;
+
+  /// Non-parameterized productions declared directly on this class or mixin
+  /// (as opposed to inherited from a superclass or mixin).
+  final Set<RuleKey> declaredRuleKeys;
+
+  /// Productions marked with `@override` or overriding a superclass/mixin
+  /// member.
+  final Set<RuleKey> overriddenRuleKeys;
+
+  /// Productions referenced from outside the grammar within the same library
+  /// (for example via `build(start: grammar.rule)` or
+  /// `buildFrom(ref0(grammar.rule))`).
+  final Set<RuleKey> externallyReferencedRuleKeys;
+
+  /// Productions transitively referenced at the Dart AST level from `start()`
+  /// (or any externally referenced entry point), including references inside
+  /// parameterized macros, `switch` expressions, collection-`if` elements, and
+  /// other constructs that symbolically evaluate to [OpaqueParser].
+  final Set<RuleKey> astReachableRuleKeys;
+
+  /// Parameterized macro productions (`ref1`..`ref9`) mapped to their required
+  /// parameter count.
+  final Map<RuleKey, int> parameterizedRules;
 
   /// User-written `undefined()` [SettableParser]s that were never `.set(...)`
   /// prior to `GrammarDefinition` placeholder resolution.
@@ -175,6 +212,7 @@ final class _LibraryAstIndex {
     required this.resolvedElements,
     required this.resolvedRefFunctions,
     required this.mutatedOrEscapedSettables,
+    required this.externallyReferencedMethods,
   });
 
   final List<CompilationUnit> units;
@@ -203,6 +241,10 @@ final class _LibraryAstIndex {
   /// escape into an un-evaluated call anywhere in the library.
   final Set<Element> mutatedOrEscapedSettables;
 
+  /// `GrammarDefinition` production methods referenced externally (e.g. via
+  /// `build(start: d.rule)` or `ref0(d.rule)` outside the class).
+  final Set<MethodElement> externallyReferencedMethods;
+
   static _LibraryAstIndex build(List<CompilationUnit> units) {
     final unitPaths = <CompilationUnit, String>{};
     final classes = <ClassElement, ClassDeclaration>{};
@@ -218,6 +260,7 @@ final class _LibraryAstIndex {
     final resolvedElements = <Element>{};
     final resolvedRefFunctions = <TopLevelFunctionElement>{};
     final mutatedOrEscapedSettables = <Element>{};
+    final externallyReferencedMethods = <MethodElement>{};
 
     for (final unit in units) {
       final path = unit.declaredFragment?.source.fullName ?? '';
@@ -227,6 +270,7 @@ final class _LibraryAstIndex {
           resolvedElements: resolvedElements,
           resolvedRefFunctions: resolvedRefFunctions,
           mutatedOrEscapedSettables: mutatedOrEscapedSettables,
+          externallyReferencedMethods: externallyReferencedMethods,
         ),
       );
 
@@ -309,6 +353,7 @@ final class _LibraryAstIndex {
       resolvedElements: resolvedElements,
       resolvedRefFunctions: resolvedRefFunctions,
       mutatedOrEscapedSettables: mutatedOrEscapedSettables,
+      externallyReferencedMethods: externallyReferencedMethods,
     );
   }
 
@@ -345,15 +390,53 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
     required this.resolvedElements,
     this.resolvedRefFunctions,
     this.mutatedOrEscapedSettables,
+    this.externallyReferencedMethods,
   });
 
   final Set<Element> resolvedElements;
   final Set<TopLevelFunctionElement>? resolvedRefFunctions;
   final Set<Element>? mutatedOrEscapedSettables;
+  final Set<MethodElement>? externallyReferencedMethods;
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final element = node.methodName.element;
+    if (externallyReferencedMethods != null &&
+        PetitParserTypeChecker.isPetitParserMethod(
+          element,
+          name: 'build',
+          enclosingName: 'GrammarDefinition',
+        )) {
+      final startArg = PetitParserTypeChecker.namedArgument(
+        node.argumentList,
+        'start',
+      );
+      if (startArg != null) {
+        _collectMethodReference(
+          startArg.argumentExpression,
+          externallyReferencedMethods!,
+        );
+      }
+    }
+    if (externallyReferencedMethods != null &&
+        (PetitParserTypeChecker.isTopLevelFunctionIn(
+              element,
+              PetitParserTypeChecker.typedRefFunctions,
+            ) ||
+            PetitParserTypeChecker.isTopLevelFunction(element, 'ref'))) {
+      final positional = PetitParserTypeChecker.positionalArguments(
+        node.argumentList,
+      );
+      if (positional.isNotEmpty) {
+        final targetExpr = PetitParserTypeChecker.unwrapParentheses(
+          positional.first,
+        );
+        // `ref0(grammar.rule)` or `ref0(def.rule)` outside the grammar class.
+        if (targetExpr is PrefixedIdentifier || targetExpr is PropertyAccess) {
+          _collectMethodReference(targetExpr, externallyReferencedMethods!);
+        }
+      }
+    }
     if (PetitParserTypeChecker.isTopLevelFunction(element, 'resolve') ||
         PetitParserTypeChecker.isPetitParserMethod(
           element,
@@ -366,6 +449,9 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
         _collectIdentifierElement(arg, resolvedElements);
         if (resolvedRefFunctions != null) {
           arg.accept(_TopLevelRefCollector(resolvedRefFunctions!));
+        }
+        if (externallyReferencedMethods != null) {
+          _collectMethodReference(arg, externallyReferencedMethods!);
         }
       }
     } else if (mutatedOrEscapedSettables != null) {
@@ -393,6 +479,19 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
       }
     }
     super.visitMethodInvocation(node);
+  }
+
+  static void _collectMethodReference(Expression expr, Set<MethodElement> out) {
+    final unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
+    final element = switch (unwrapped) {
+      SimpleIdentifier(:final element) => element,
+      PrefixedIdentifier(:final element) => element,
+      PropertyAccess(:final propertyName) => propertyName.element,
+      _ => null,
+    };
+    if (element is MethodElement) {
+      out.add(element);
+    }
   }
 
   static void _collectIdentifierElement(Expression expr, Set<Element> out) {
@@ -603,13 +702,33 @@ final class _EvaluatorSession {
     );
 
     final rules = <RuleKey, LabeledParser<dynamic>>{};
+    final declaredRuleKeys = <RuleKey>{};
+    final overriddenRuleKeys = <RuleKey>{};
+    final externallyReferencedRuleKeys = <RuleKey>{};
+    final parameterizedRules = <RuleKey, int>{};
+    var hasExternalMixin = false;
     RuleKey? startRuleKey;
 
     for (final method in effective.values) {
-      if (_isParameterized(method)) continue;
       final key = context.ruleKeys[method]!;
+      if (index.methods[method] == null) {
+        hasExternalMixin = true;
+      }
+      if (_isParameterized(method)) {
+        parameterizedRules[key] = method.formalParameters.length;
+        continue;
+      }
       final wrapper = _evaluateGrammarProduction(method, key, context);
       rules[key] = wrapper;
+      if (method.enclosingElement == classElement) {
+        declaredRuleKeys.add(key);
+        if (_isOverridingMethod(method, classElement)) {
+          overriddenRuleKeys.add(key);
+        }
+      }
+      if (index.externallyReferencedMethods.contains(method)) {
+        externallyReferencedRuleKeys.add(key);
+      }
       if (method.name == 'start') {
         startRuleKey = key;
       }
@@ -642,17 +761,123 @@ final class _EvaluatorSession {
       }
     }
 
+    final astReachableRuleKeys = _computeAstReachableRuleKeys(
+      effective: effective,
+      context: context,
+      enclosingElement: classElement,
+    );
+
     return EvaluatedGrammar(
       name: decl.namePart.typeName.lexeme,
       filePath: filePath,
       isMixin: false,
+      isAbstract: classElement.isAbstract,
+      hasExternalMixin: hasExternalMixin,
       declarationSpan: AstSpan.fromEntity(filePath, decl.namePart.typeName),
       rules: rules,
       startRuleKey: startRuleKey,
+      declaredRuleKeys: declaredRuleKeys,
+      overriddenRuleKeys: overriddenRuleKeys,
+      externallyReferencedRuleKeys: externallyReferencedRuleKeys,
+      astReachableRuleKeys: astReachableRuleKeys,
+      parameterizedRules: parameterizedRules,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
     );
+  }
+
+  /// Computes the set of [RuleKey]s transitively referenced in the Dart AST
+  /// starting from `start()` and any externally referenced production methods.
+  ///
+  /// This serves as a sound complement to runtime-graph reachability when a
+  /// reachable rule or parameterized macro contains an [OpaqueParser] (such as
+  /// a `switch` expression or collection-`if` element).
+  Set<RuleKey> _computeAstReachableRuleKeys({
+    required Map<String, MethodElement> effective,
+    required _GrammarContext context,
+    required InterfaceElement enclosingElement,
+  }) {
+    final seeds = <MethodElement>[];
+    final startMethod = effective['start'];
+    if (startMethod != null) {
+      seeds.add(startMethod);
+    }
+    for (final method in effective.values) {
+      if (index.externallyReferencedMethods.contains(method)) {
+        seeds.add(method);
+      }
+    }
+    if (seeds.isEmpty) return const {};
+
+    // Index all same-library method declarations belonging to the grammar
+    // hierarchy (including non-production helpers) so AST traversal follows
+    // helper calls too.
+    final hierarchyMethods = <MethodElement, MethodDeclaration>{};
+    void addMethodsOf(InterfaceElement typeEl) {
+      for (final m in typeEl.methods) {
+        final d = index.methods[m];
+        if (d != null) hierarchyMethods[m] = d;
+      }
+    }
+
+    addMethodsOf(enclosingElement);
+    for (final supertype in enclosingElement.allSupertypes) {
+      addMethodsOf(supertype.element);
+    }
+
+    final visited = <MethodElement>{...seeds};
+    final queue = <MethodElement>[...seeds];
+    final reachableKeys = <RuleKey>{};
+
+    for (var i = 0; i < queue.length; i++) {
+      final current = queue[i];
+      final key = context.ruleKeys[current];
+      if (key != null) {
+        reachableKeys.add(key);
+      }
+      final decl = hierarchyMethods[current] ?? index.methods[current];
+      if (decl == null) continue;
+      final referenced = <MethodElement>{};
+      decl.body.accept(_AstMethodRefCollector(referenced));
+      for (final target in referenced) {
+        if (visited.add(target)) {
+          queue.add(target);
+        }
+        // Account for virtual dispatch (e.g. superclass method calling a rule
+        // overridden in a subclass).
+        final name = target.name;
+        if (name != null) {
+          final overridden = effective[name];
+          if (overridden != null && visited.add(overridden)) {
+            queue.add(overridden);
+          }
+        }
+      }
+    }
+    return reachableKeys;
+  }
+
+  bool _isOverridingMethod(MethodElement method, ClassElement enclosingClass) {
+    final decl = index.methods[method];
+    if (decl != null) {
+      for (final annotation in decl.metadata) {
+        if (annotation.name.name == 'override') return true;
+      }
+    }
+    final name = method.name;
+    if (name == null) return false;
+    final supertype = enclosingClass.supertype;
+    if (supertype != null &&
+        supertype.lookUpMethod(name, enclosingClass.library) != null) {
+      return true;
+    }
+    for (final mixin in enclosingClass.mixins) {
+      if (mixin.lookUpMethod(name, enclosingClass.library) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   EvaluatedGrammar _evaluateMixinGrammar(
@@ -670,17 +895,29 @@ final class _EvaluatorSession {
     );
 
     final rules = <RuleKey, LabeledParser<dynamic>>{};
+    final declaredRuleKeys = <RuleKey>{};
+    final parameterizedRules = <RuleKey, int>{};
+    var hasExternalMixin = false;
     RuleKey? startRuleKey;
 
     for (final method in effective.values) {
-      if (_isParameterized(method)) continue;
+      final key = context.ruleKeys[method]!;
+      if (index.methods[method] == null) {
+        hasExternalMixin = true;
+      }
+      if (_isParameterized(method)) {
+        if (method.enclosingElement == mixinElement) {
+          parameterizedRules[key] = method.formalParameters.length;
+        }
+        continue;
+      }
       // Only create top-level analyzed rules for methods declared on this mixin
       // (inherited constraint methods are still available in `effective` for
       // `ref0(...)` calls).
       if (method.enclosingElement != mixinElement) continue;
-      final key = context.ruleKeys[method]!;
       final wrapper = _evaluateGrammarProduction(method, key, context);
       rules[key] = wrapper;
+      declaredRuleKeys.add(key);
       if (method.name == 'start') {
         startRuleKey = key;
       }
@@ -713,9 +950,12 @@ final class _EvaluatorSession {
       name: decl.name.lexeme,
       filePath: filePath,
       isMixin: true,
+      hasExternalMixin: hasExternalMixin,
       declarationSpan: AstSpan.fromEntity(filePath, decl.name),
       rules: rules,
       startRuleKey: startRuleKey,
+      declaredRuleKeys: declaredRuleKeys,
+      parameterizedRules: parameterizedRules,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
@@ -2017,9 +2257,18 @@ final class _EvaluatorSession {
     required String filePath,
     FailureJoiner? failureJoiner,
   }) {
-    final result = left.or(right, failureJoiner: failureJoiner);
+    // Preserve reified `ChoiceParser<String>` when both operands are
+    // `Parser<String>` so upstream `MergeCharacterChoice` matches faithfully.
+    final ChoiceParser<dynamic> result;
+    if (left is Parser<String> && right is Parser<String>) {
+      result = left.or(right, failureJoiner: failureJoiner);
+    } else {
+      result = left.or(right, failureJoiner: failureJoiner);
+    }
     origins.recordNode(result, span);
-    if (left is ChoiceParser) {
+    if (left is ChoiceParser &&
+        result.children.length == left.children.length + 1 &&
+        !identical(result.children.first, left)) {
       origins.copyChildren(left, result);
       origins.recordChild(
         result,
@@ -2780,7 +3029,10 @@ final class _EvaluatorSession {
     final Parser<dynamic> result;
     if (isChoice) {
       final joiner = _evalFailureJoiner(call.argumentList);
-      result = parsers.toChoiceParser(failureJoiner: joiner);
+      result = parsers.every((p) => p is Parser<String>)
+          ? [for (final p in parsers) p as Parser<String>]
+                .toChoiceParser(failureJoiner: joiner)
+          : parsers.toChoiceParser(failureJoiner: joiner);
     } else {
       result = parsers.toSequenceParser();
     }
@@ -3227,7 +3479,23 @@ final class _EvaluatorSession {
                   scope: scope,
                   grammarContext: grammarContext,
                 );
-          return record(target.skip(before: before, after: after));
+          final p = target.skip(before: before, after: after);
+          if (beforeArg != null) {
+            origins.recordChild(
+              p,
+              0,
+              AstSpan.fromEntity(filePath, beforeArg.argumentExpression),
+            );
+          }
+          origins.recordChild(p, 1, AstSpan.fromEntity(filePath, targetExpr));
+          if (afterArg != null) {
+            origins.recordChild(
+              p,
+              2,
+              AstSpan.fromEntity(filePath, afterArg.argumentExpression),
+            );
+          }
+          return record(p);
         case 'trim':
           final left = args.isNotEmpty
               ? _evalParser(
@@ -3260,18 +3528,20 @@ final class _EvaluatorSession {
           }
           return record(p);
         case 'star':
-          final p = target.star();
+          final p = target is Parser<String> ? target.star() : target.star();
           origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
           return record(p);
         case 'plus':
-          final p = target.plus();
+          final p = target is Parser<String> ? target.plus() : target.plus();
           origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
           return record(p);
         case 'times':
           if (args.isEmpty) return _makeOpaque('times', span);
           final count = _evalInt(args[0], scope);
           if (count == null) return _makeOpaque('times', span);
-          final p = target.times(count);
+          final p = target is Parser<String>
+              ? target.times(count)
+              : target.times(count);
           origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
           return record(p);
         case 'repeat':
@@ -3287,13 +3557,15 @@ final class _EvaluatorSession {
               if (max == null) return _makeOpaque('repeat', span);
             }
           }
-          final p = max == null ? target.repeat(min) : target.repeat(min, max);
+          final p = target is Parser<String>
+              ? (max == null ? target.repeat(min) : target.repeat(min, max))
+              : (max == null ? target.repeat(min) : target.repeat(min, max));
           origins.recordChild(p, 0, AstSpan.fromEntity(filePath, targetExpr));
           return record(p);
         case 'starString':
           final strTarget = target is Parser<String>
               ? target
-              : target.cast<String>();
+              : origins.markSynthetic(target.cast<String>());
           return _recordStringRepeater(
             strTarget.starString(message: namedString('message')),
             span: span,
@@ -3302,7 +3574,7 @@ final class _EvaluatorSession {
         case 'plusString':
           final strTarget = target is Parser<String>
               ? target
-              : target.cast<String>();
+              : origins.markSynthetic(target.cast<String>());
           return _recordStringRepeater(
             strTarget.plusString(message: namedString('message')),
             span: span,
@@ -3314,7 +3586,7 @@ final class _EvaluatorSession {
           if (count == null) return _makeOpaque('timesString', span);
           final strTarget = target is Parser<String>
               ? target
-              : target.cast<String>();
+              : origins.markSynthetic(target.cast<String>());
           return _recordStringRepeater(
             strTarget.timesString(count, message: namedString('message')),
             span: span,
@@ -3329,7 +3601,7 @@ final class _EvaluatorSession {
           }
           final strTarget = target is Parser<String>
               ? target
-              : target.cast<String>();
+              : origins.markSynthetic(target.cast<String>());
           return _recordStringRepeater(
             strTarget.repeatString(min, max, message: namedString('message')),
             span: span,
@@ -3482,7 +3754,7 @@ final class _EvaluatorSession {
           if (idx == null) return _makeOpaque('pick', span);
           final listTarget = target is Parser<List<dynamic>>
               ? target
-              : target.castList<Object?>();
+              : origins.markSynthetic(target.castList<Object?>());
           return record(listTarget.pick(idx));
         case 'permute':
           if (args.isEmpty) return _makeOpaque('permute', span);
@@ -3490,7 +3762,7 @@ final class _EvaluatorSession {
           if (indices == null) return _makeOpaque('permute', span);
           final listTarget = target is Parser<List<dynamic>>
               ? target
-              : target.castList<Object?>();
+              : origins.markSynthetic(target.castList<Object?>());
           return record(listTarget.permute(indices));
         case 'map':
         case 'map2':
@@ -3796,6 +4068,23 @@ final class _EscapingSettableCollector extends RecursiveAstVisitor<void> {
     final element = node.element;
     if (element != null) {
       onEscape(element, node);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+/// Collects all [MethodElement] references appearing in a method body (method
+/// calls, `ref0`..`ref9` tear-offs, `super.rule` tear-offs, etc.).
+final class _AstMethodRefCollector extends RecursiveAstVisitor<void> {
+  _AstMethodRefCollector(this.methods);
+
+  final Set<MethodElement> methods;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final element = node.element;
+    if (element is MethodElement) {
+      methods.add(element);
     }
     super.visitSimpleIdentifier(node);
   }

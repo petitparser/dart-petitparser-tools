@@ -64,4 +64,95 @@ abstract final class PetitParserFixKinds {
     DartFixKindPriority.standard,
     "Append '.end()' to 'start()'",
   );
+
+  static const removeUnnecessaryFlatten = FixKind(
+    'petitparser.fix.removeUnnecessaryFlatten',
+    DartFixKindPriority.standard,
+    "Remove redundant '.flatten()'",
+  );
+  static const removeUnnecessaryFlattenMulti = FixKind(
+    'petitparser.fix.removeUnnecessaryFlatten.multi',
+    DartFixKindPriority.inFile,
+    "Remove redundant '.flatten()' calls everywhere in file",
+  );
+
+  static const swapShadowedChoiceBranches = FixKind(
+    'petitparser.fix.swapShadowedChoiceBranches',
+    DartFixKindPriority.standard,
+    'Swap shadowed choice branches',
+  );
+
+  static const removeRepeatedChoiceBranch = FixKind(
+    'petitparser.fix.removeRepeatedChoiceBranch',
+    DartFixKindPriority.standard,
+    'Remove duplicate choice branch',
+  );
+  static const removeRepeatedChoiceBranchMulti = FixKind(
+    'petitparser.fix.removeRepeatedChoiceBranch.multi',
+    DartFixKindPriority.inFile,
+    'Remove duplicate choice branches everywhere in file',
+  );
+
+  static const removeUnreachableChoiceBranches = FixKind(
+    'petitparser.fix.removeUnreachableChoiceBranches',
+    DartFixKindPriority.standard,
+    'Remove unreachable choice branches',
+  );
+
+  static const removeUnreachableOptional = FixKind(
+    'petitparser.fix.removeUnreachableOptional',
+    DartFixKindPriority.standard,
+    "Remove redundant '.optional()'",
+  );
+  static const removeUnreachableOptionalMulti = FixKind(
+    'petitparser.fix.removeUnreachableOptional.multi',
+    DartFixKindPriority.inFile,
+    "Remove redundant '.optional()' calls everywhere in file",
+  );
+
+  static const flattenNestedChoice = FixKind(
+    'petitparser.fix.flattenNestedChoice',
+    DartFixKindPriority.standard,
+    'Flatten nested choice into parent choice',
+  );
+  static const flattenNestedChoiceMulti = FixKind(
+    'petitparser.fix.flattenNestedChoice.multi',
+    DartFixKindPriority.inFile,
+    'Flatten nested choices everywhere in file',
+  );
+
+  static const mergeCharacterChoiceBranches = FixKind(
+    'petitparser.fix.mergeCharacterChoiceBranches',
+    DartFixKindPriority.standard,
+    "Merge adjacent character alternatives into 'anyOf(...)'",
+  );
+
+  static const deleteUnusedProduction = FixKind(
+    'petitparser.fix.deleteUnusedProduction',
+    DartFixKindPriority.standard,
+    "Delete unused production '{0}'",
+  );
+
+  static const removeNullableLookahead = FixKind(
+    'petitparser.fix.removeNullableLookahead',
+    DartFixKindPriority.standard,
+    "Remove always-succeeding '.and()'",
+  );
+
+  static const collapseStringSequence = FixKind(
+    'petitparser.fix.collapseStringSequence',
+    DartFixKindPriority.standard,
+    "Collapse sequence into 'string(...)'",
+  );
+
+  static const removeRedundantSkipOrTrim = FixKind(
+    'petitparser.fix.removeRedundantSkipOrTrim',
+    DartFixKindPriority.standard,
+    "Remove redundant '.{0}()'",
+  );
+  static const removeRedundantSkipOrTrimMulti = FixKind(
+    'petitparser.fix.removeRedundantSkipOrTrim.multi',
+    DartFixKindPriority.inFile,
+    "Remove redundant '.skip()' and nested '.trim()' calls everywhere in file",
+  );
 }

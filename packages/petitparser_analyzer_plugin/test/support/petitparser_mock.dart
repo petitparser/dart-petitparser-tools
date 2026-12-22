@@ -37,7 +37,7 @@ Parser<R> resolve<R>(Parser<R> parser) => throw UnimplementedError();
 abstract class GrammarDefinition<R> {
   const GrammarDefinition();
   Parser<R> start();
-  Parser<R> build() => throw UnimplementedError();
+  Parser<R> build({Function? start}) => throw UnimplementedError();
   Parser<T> buildFrom<T>(Parser<T> parser) => throw UnimplementedError();
 }
 

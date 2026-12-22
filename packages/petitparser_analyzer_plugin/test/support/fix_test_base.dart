@@ -130,6 +130,17 @@ abstract class PetitParserFixTest extends AnalysisRuleTest {
     expect(_matchingDiagnostics(afterResult), isEmpty);
   }
 
+  /// Resolves [source], locates the [diagnosticIndex]-th matching diagnostic,
+  /// and asserts that no fix matching [fixKind] is offered.
+  Future<void> assertNoFix(String source, {int diagnosticIndex = 0}) async {
+    final unitResult = await _resolveSource(source);
+    final matching = _matchingDiagnostics(unitResult);
+    expect(matching.length, greaterThan(diagnosticIndex));
+    final diagnostic = matching[diagnosticIndex];
+    final fixes = await _computeFixesFor(unitResult, diagnostic, matching);
+    expect(fixes.where((f) => f.kind == fixKind), isEmpty);
+  }
+
   List<Diagnostic> _compileErrors(ResolvedUnitResult unitResult) => [
     for (final d in unitResult.diagnostics)
       if (d.diagnosticCode.severity == DiagnosticSeverity.ERROR) d,

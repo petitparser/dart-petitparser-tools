@@ -33,15 +33,17 @@ All Tier 2 rules share a single cached symbolic evaluation and `Analyzer` pass p
 - `nullable_repeater` — Repeating parser (`star`/`plus`/`repeat`), `SeparatedRepeatingParser` with nullable separator, or `.trim(...)` with nullable trimmer (infinite loop).
 - `unresolved_settable` — `undefined()` parser whose `.set(...)` was never called (always fails).
 - `unnecessary_resolvable` — `ResolvableParser` / `undefined()` left un-resolved in a standalone parser graph outside `GrammarDefinition.build()`.
-- `unreachable_choice` — Dead choice branches appearing after a nullable earlier branch, with a `contextMessage` pointing to the nullable branch.
-- `shadowed_choice` — Earlier branch subsuming a later branch (e.g., `string('=') | string('==')`, `letter() | char('a')`, `a | seq2(a, b)`), with a `contextMessage` pointing to the shadowing branch.
-- `repeated_choice` — Duplicate identical alternatives in the same `ChoiceParser`, with a `contextMessage` pointing to the first occurrence.
+- `unreachable_choice` — Dead choice branches appearing after a nullable earlier branch, with a `contextMessage` pointing to the nullable branch. *(Fix)*
+- `shadowed_choice` — Earlier branch subsuming a later branch (e.g., `string('=') | string('==')`, `letter() | char('a')`, `a | seq2(a, b)`), with a `contextMessage` pointing to the shadowing branch. *(Fix)*
+- `repeated_choice` — Duplicate identical alternatives in the same `ChoiceParser`, with a `contextMessage` pointing to the first occurrence. *(Fix + Fix-all-in-file)*
 - `nullable_limit` — `starLazy`/`plusLazy`/`repeatLazy`/`starGreedy`/`plusGreedy`/`repeatGreedy` whose `limit` parser can match empty input.
-- `nullable_lookahead` — `.and()` over a nullable parser (always succeeds) or `.not()` over a nullable parser (always fails).
-- `unreachable_optional` — `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser.
+- `nullable_lookahead` — `.and()` over a nullable parser (always succeeds) or `.not()` over a nullable parser (always fails). *(Fix for `.and()`)*
+- `unreachable_optional` — `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser. *(Fix + Fix-all-in-file for `.optional()`)*
+- `unused_production` — Non-private, non-`@override` production method in a concrete `GrammarDefinition` never reachable from `start()` (skipped on mixins, abstract classes, and external `build(start: ...)` targets). *(Fix)*
 
 ### Lints (Opt-In Under `diagnostics:`)
 
+#### Tier 1 AST Lints
 - `character_repeater` — `<char>.star().flatten()` / `plus` / `times` / `repeat` → `.starString()` / `.plusString()` / `.timesString()` / `.repeatString()`. *(Fix + Fix-all-in-file)*
 - `unoptimized_flatten` — `.flatten()` without a `message:` argument. *(Fix)*
 - `prefer_typed_ref` — Deprecated untyped `ref(...)` → `ref0`..`ref9`. *(Fix + Fix-all-in-file)*
@@ -50,6 +52,16 @@ All Tier 2 rules share a single cached symbolic evaluation and `Analyzer` pass p
 - `missing_end_on_start` — Concrete `GrammarDefinition.start()` missing `.end()` or `endOfInput()`. *(Fix)*
 - `avoid_dynamic_parser_type` — Raw `Parser` or `Parser<dynamic>` return types on grammar productions.
 
+#### Tier 2 Symbolic-Graph Lints (Lazily Computed When Enabled)
+- `unnecessary_flatten` — `.flatten()` without a custom `message:` wrapping a parser that already returns the matched `String`. *(Fix + Fix-all-in-file)*
+- `nested_choice` — `ChoiceParser` directly containing another `ChoiceParser` with a compatible `failureJoiner`. *(Fix + Fix-all-in-file)*
+- `unmerged_character_choice` — Two or more adjacent `SingleCharacterParser` alternatives in a choice that can merge into `anyOf(...)` / `pattern(...)`. *(Fix)*
+- `merge_string_sequence` — `seqN(char('a'), string('bc'), ...).flatten(message: '...')` collapsible into a single `string('abc', message: '...')`. *(Fix)*
+- `unused_result` — `.flatten()`, `.trim()`, `.skip()`, `.not()`, or `.constant()` discarding inner result-producing parsers (`.map`, `.where`, `.pick`, `.permute`, `.token`, `.cast`, `.flatten`) where `!hasSideEffects`, with clickable `contextMessages`.
+- `redundant_skip_or_trim` — No-op `.skip()` with both `before` and `after` omitted/epsilon, or doubly-nested `.trim()` with identical trimmers. *(Fix + Fix-all-in-file)*
+- `duplicate_parser` — Structurally identical parser instances built multiple times in the same grammar (bucketed `O(N)` grouping), with clickable `contextMessages`.
+- `overlapping_choice` — Choice branches sharing identical `FIRST` sets (common-prefix factoring opportunity), with clickable `contextMessages`.
+
 ## Quick Assists
 
 - `[a, b].toSequenceParser()` ↔ `seq2(a, b)`..`seq9(...)` (upgrading `.map((v) => v[i])` to `.mapN(...)`)
@@ -57,3 +69,7 @@ All Tier 2 rules share a single cached symbolic evaluation and `Analyzer` pass p
 - `a | b` ↔ `[a, b].toChoiceParser()`
 - `.plus().flatten()` ↔ `.plusString()` (and `star`/`times`/`repeat` variants)
 - Wrap any `Parser` expression with `.trim()`, `.flatten()`, `.token()`, `.optional()`, `.star()`, `.plus()`, `.end()`, `.and()`, `.not()`, or `.skip()`, and unwrap `.trim()`, `.flatten()`, `.token()`, `.optional()`, `.star()`, `.plus()`, `.end()`, `.skip(...)`, `.and()`, or `.not()`.
+- Extract any selected `Parser<T>` expression in a `GrammarDefinition` or grammar mixin into a sibling production method with automatic `ref0`..`ref9` parameter capture.
+- Inline a non-recursive `ref0(helper)` call site with the target production body (adding precedence parentheses when needed).
+- Move a choice branch up or down inside `[...].toChoiceParser()`, `a | b`, or `a.or(b)` while preserving formatting and comments.
+- Wrap a standalone top-level `Parser<T> myParser()` function in a `class MyParserGrammarDefinition extends GrammarDefinition<T>` scaffold.

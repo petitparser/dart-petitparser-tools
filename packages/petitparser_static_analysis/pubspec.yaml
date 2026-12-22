@@ -10,6 +10,7 @@ dependencies:
   analyzer: ^14.7.0
   collection: ^1.19.0
   meta: ^1.16.0
+  more: ^4.10.0
   petitparser: ^7.3.0
 
 dev_dependencies:
