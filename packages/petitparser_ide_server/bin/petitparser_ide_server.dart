@@ -11,6 +11,13 @@ Future<void> main(List<String> args) async {
       negatable: false,
       help: 'Run in MCP stdio server mode instead of IDE JSON-RPC mode.',
     )
+    ..addFlag(
+      'allow-live-dart',
+      negatable: false,
+      help:
+          'Allow mode="live" execution in --mcp mode (trusted workspaces '
+          'only; compiles and executes user Dart parsers).',
+    )
     ..addOption(
       'framing',
       allowed: const ['lsp', 'line'],
@@ -59,6 +66,7 @@ Future<void> main(List<String> args) async {
     final mcpServer = PetitParserMcpServer.fromStreamChannel(
       channel,
       idleTimeout: idleTimeout,
+      allowLiveDart: results.flag('allow-live-dart'),
     );
     await mcpServer.done;
     await mcpServer.shutdown();

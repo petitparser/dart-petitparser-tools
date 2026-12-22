@@ -1,4 +1,4 @@
-export const EXPECTED_IDE_PROTOCOL_VERSION = 1;
+export const EXPECTED_IDE_PROTOCOL_VERSION = 2;
 
 export interface PingResult {
   ok: boolean;
@@ -319,7 +319,49 @@ export interface PlaygroundProgressPointPayload {
   ruleLabel: string;
 }
 
+export type PlaygroundMode = 'static' | 'live';
+
+export interface LiveDartEligibilityResult {
+  eligible: boolean;
+  reasonKind?: string;
+  message?: string;
+  targetKind: 'grammar' | 'standalone' | 'factory';
+  targetLabel: string;
+  libraryImportUri: string;
+  factoryKey: string;
+  factoryExpression?: string;
+  suggestedFactories: string[];
+  hasUnsavedChanges: boolean;
+  unsavedFiles: string[];
+  watchedFiles?: string[];
+  hasFlutterImport: boolean;
+  packageConfigPath?: string;
+}
+
+export interface LiveDartValueTreeNode {
+  key?: string;
+  type: string;
+  summary: string;
+  children?: LiveDartValueTreeNode[];
+}
+
+export interface LiveDartLinterIssue {
+  type: 'error' | 'warning' | 'info' | string;
+  title: string;
+  description: string;
+}
+
+export interface LiveDartReflectionPayload {
+  nodeCount: number;
+  isRootNullable: boolean;
+  cycleCount: number;
+  firstSet: string[];
+  followSet: string[];
+  linterIssues: LiveDartLinterIssue[];
+}
+
 export interface PlaygroundResult {
+  mode?: PlaygroundMode;
   targetLabel: string;
   inputLength: number;
   isSuccess: boolean;
@@ -327,6 +369,9 @@ export interface PlaygroundResult {
   matchedPosition: number;
   trailingLength: number;
   valuePreview?: string;
+  valueType?: string;
+  valueTree?: LiveDartValueTreeNode;
+  runtimeError?: string;
   failureMessage?: string;
   failurePosition?: number;
   failureLine?: number;
@@ -348,6 +393,11 @@ export interface PlaygroundResult {
   heatmap: PlaygroundHeatmapSegmentPayload[];
   progress: PlaygroundProgressPointPayload[];
   progressSvg: string;
+  warmRunnerReused?: boolean;
+  hasUnsavedChanges?: boolean;
+  unsavedFiles?: string[];
+  printedLines?: string[];
+  liveReflection?: LiveDartReflectionPayload;
 }
 
 export interface CodeLensItemPayload {

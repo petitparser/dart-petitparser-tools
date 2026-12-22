@@ -36,7 +36,23 @@ export class PetitParserMcpProvider implements vscode.Disposable {
       this.serverClient.onDidRestart(() => {
         this.onDidChangeEmitter.fire();
       }),
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        this.onDidChangeEmitter.fire();
+      }),
     );
+  }
+
+  private getMcpArgs(): { args: string[]; liveDartEnabled: boolean } {
+    const allowLiveDart =
+      vscode.workspace.isTrusted &&
+      vscode.workspace
+        .getConfiguration('petitparser.mcp')
+        .get<boolean>('allowLiveDart', false);
+    const args = ['--idle-timeout=0'];
+    if (allowLiveDart) {
+      args.push('--allow-live-dart');
+    }
+    return { args, liveDartEnabled: allowLiveDart };
   }
 
   private registerIfSupported(): void {
@@ -74,13 +90,16 @@ export class PetitParserMcpProvider implements vscode.Disposable {
             // Do not compile a snapshot eagerly when VS Code merely lists
             // available MCP servers; reuse an existing snapshot if present and
             // defer compilation to `resolveMcpServerDefinition` when started.
+            const { args, liveDartEnabled } = this.getMcpArgs();
             const spec = await this.serverClient.resolveLaunchSpec(
               'petitparser_mcp_server',
-              ['--idle-timeout=0'],
+              args,
               { allowCompile: false },
             );
             const def = new vscode.McpStdioServerDefinition(
-              'PetitParser Static Analysis',
+              liveDartEnabled
+                ? 'PetitParser Tools (Live Dart Enabled)'
+                : 'PetitParser Static Analysis',
               spec.command,
               spec.args,
               undefined,
@@ -99,9 +118,10 @@ export class PetitParserMcpProvider implements vscode.Disposable {
         },
         resolveMcpServerDefinition: async (server) => {
           try {
+            const { args } = this.getMcpArgs();
             const spec = await this.serverClient.resolveLaunchSpec(
               'petitparser_mcp_server',
-              ['--idle-timeout=0'],
+              args,
               { allowCompile: true },
             );
             const resolved = new vscode.McpStdioServerDefinition(

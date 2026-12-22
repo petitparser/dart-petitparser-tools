@@ -1,6 +1,11 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
+import {
+  canConfigureFactoryForReason,
+  evaluateLiveDartAccess,
+  sanitizeLiveDartFactories,
+} from './liveDartPolicy';
 import { revealSpan } from './navigation';
 import {
   JsonRpcError,
@@ -12,6 +17,8 @@ import {
   EmitSampleTestResult,
   GenerateSamplesResult,
   InspectGrammarResult,
+  LiveDartEligibilityResult,
+  PlaygroundMode,
   PlaygroundResult,
   SpanPayload,
   VisualizerTarget,
@@ -23,6 +30,7 @@ interface PlaygroundTargetState {
   grammarName?: string;
   ruleName?: string;
   parserName?: string;
+  mode: PlaygroundMode;
   optimized: boolean;
   labeledOnly: boolean;
   input: string;
@@ -36,9 +44,14 @@ type IncomingPlaygroundMessage =
       grammarName?: string;
       ruleName?: string;
       parserName?: string;
+      mode?: PlaygroundMode;
       optimized?: boolean;
       labeledOnly?: boolean;
     }
+  | { type: 'setMode'; mode: PlaygroundMode }
+  | { type: 'configureFactory' }
+  | { type: 'manageWorkspaceTrust' }
+  | { type: 'saveAndRefresh' }
   | { type: 'generateSample' }
   | { type: 'selectGeneratedSample'; index: number }
   | { type: 'saveAsTest'; input?: string }
@@ -48,6 +61,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
   private state: PlaygroundTargetState = {
     filePath: '',
+    mode: 'static',
     optimized: false,
     labeledOnly: true,
     input: '',
@@ -55,6 +69,9 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   private lastInspect: InspectGrammarResult | null = null;
   private lastResult: PlaygroundResult | null = null;
   private lastGenerated: GenerateSamplesResult | null = null;
+  private lastEligibility: LiveDartEligibilityResult | null = null;
+  private readonly dirtyWatchedFiles = new Set<string>();
+  private sessionLiveDartApproved = false;
   private activeRunHandle: RpcRequestHandle<PlaygroundResult> | null = null;
   private activeGenerateHandle: RpcRequestHandle<GenerateSamplesResult> | null =
     null;
@@ -88,6 +105,8 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     if (targetChanged) {
       this.lastResult = null;
       this.lastGenerated = null;
+      this.lastEligibility = null;
+      this.dirtyWatchedFiles.clear();
     }
     this.state = {
       ...this.state,
@@ -181,6 +200,12 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       );
       return;
     }
+    if (result.runtimeError) {
+      void vscode.window.showWarningMessage(
+        'Cannot save unit test from a Live Dart run that threw an uncaught runtime exception.',
+      );
+      return;
+    }
 
     const requestEmit = async (
       targetTestFilePath?: string,
@@ -234,11 +259,186 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     }
   }
 
+  isWatchingFile(filePath: string): boolean {
+    if (!this.panel || !this.state.filePath) return false;
+    const resolved = path.resolve(filePath);
+    if (path.resolve(this.state.filePath) === resolved) {
+      return true;
+    }
+    if (
+      this.lastInspect?.resolvedDependencies.some(
+        (dep) => path.resolve(dep) === resolved,
+      )
+    ) {
+      return true;
+    }
+    if (
+      this.lastEligibility?.watchedFiles?.some(
+        (watched) => path.resolve(watched) === resolved,
+      )
+    ) {
+      return true;
+    }
+    if (this.dirtyWatchedFiles.has(resolved)) {
+      return true;
+    }
+    return false;
+  }
+
   async refreshIfShowing(filePath: string): Promise<void> {
-    if (!this.panel || path.resolve(this.state.filePath) !== path.resolve(filePath)) {
+    if (!this.isWatchingFile(filePath)) {
       return;
     }
     await this.refreshInspectAndRun();
+  }
+
+  async notifyDocumentSaved(filePath: string): Promise<void> {
+    if (!this.isWatchingFile(filePath)) return;
+    this.dirtyWatchedFiles.delete(path.resolve(filePath));
+    await this.refreshInspectAndRun();
+  }
+
+  async notifyDocumentChanged(filePath: string): Promise<void> {
+    if (!this.panel || !this.state.filePath) return;
+    if (this.state.mode === 'live') {
+      // Live Dart Mode compiles saved files from disk; instead of re-running
+      // stale disk code on every keystroke, record the dirty watched file and
+      // show the explicit save reminder.
+      if (this.isWatchingFile(filePath)) {
+        this.dirtyWatchedFiles.add(path.resolve(filePath));
+        void this.panel.webview.postMessage({
+          type: 'dirtyNotice',
+          hasUnsavedChanges: true,
+          unsavedFiles: [...this.dirtyWatchedFiles],
+        });
+      }
+      return;
+    }
+    await this.refreshIfShowing(filePath);
+  }
+
+  notifyWorkspaceTrustChanged(): void {
+    if (!this.panel) return;
+    void this.panel.webview.postMessage({
+      type: 'modeNotice',
+      notice: null,
+      mode: this.state.mode,
+    });
+  }
+
+  async notifyConfigurationChanged(): Promise<void> {
+    if (!this.panel || !this.state.filePath) return;
+    const allowSetting = this.isLiveDartSettingAllowed();
+    if (!allowSetting && !this.sessionLiveDartApproved && this.state.mode === 'live') {
+      this.state.mode = 'static';
+      await this.executeRun();
+      return;
+    }
+    if (this.state.mode === 'live') {
+      await this.executeRun();
+    }
+  }
+
+  async configureLiveDartFactory(targetOverride?: VisualizerTarget): Promise<void> {
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showWarningMessage(
+        'Workspace Trust is required to configure petitparser.liveDart.factories.',
+      );
+      return;
+    }
+
+    const filePath = targetOverride?.filePath ?? this.state.filePath;
+    if (!filePath) {
+      void vscode.window.showInformationMessage(
+        'Open a PetitParser Dart file or the Playground first to configure a Live Dart factory.',
+      );
+      return;
+    }
+
+    try {
+      await this.serverClient.syncDirtyDocuments();
+      const factories = this.getLiveDartFactories();
+      const eligibility = await this.serverClient.checkLiveDartEligibility({
+        filePath,
+        grammarName: targetOverride?.grammarName ?? this.state.grammarName,
+        ruleName: targetOverride?.ruleName ?? this.state.ruleName,
+        parserName: targetOverride?.parserName ?? this.state.parserName,
+        factories,
+      });
+      this.lastEligibility = eligibility;
+
+      const existingExpr = factories[eligibility.factoryKey];
+      const items: Array<vscode.QuickPickItem & { value?: string; action: string }> = [
+        ...eligibility.suggestedFactories.map((expr) => ({
+          label: `$(symbol-constructor) ${expr}`,
+          description: 'Suggested factory expression',
+          value: expr,
+          action: 'set',
+        })),
+        {
+          label: '$(edit) Enter custom Dart factory expression...',
+          description: eligibility.factoryKey,
+          detail:
+            'Expression returning a GrammarDefinition or Parser (e.g. MyGrammar(strict: true))',
+          action: 'custom',
+        },
+      ];
+      if (existingExpr) {
+        items.push({
+          label: '$(trash) Remove configured factory',
+          description: existingExpr,
+          action: 'remove',
+        });
+      }
+
+      const picked = await vscode.window.showQuickPick(items, {
+        title: `Configure Live Dart Factory (${eligibility.targetLabel})`,
+        placeHolder: `Choose or enter a Dart expression for ${eligibility.factoryKey}`,
+      });
+      if (!picked) return;
+
+      const updated: Record<string, string> = { ...factories };
+      if (picked.action === 'remove') {
+        delete updated[eligibility.factoryKey];
+      } else {
+        let expr = picked.value;
+        if (picked.action === 'custom' || (expr && expr.includes('/*'))) {
+          expr = await vscode.window.showInputBox({
+            title: `Live Dart Factory for ${eligibility.targetLabel}`,
+            prompt: `Dart expression returning a GrammarDefinition or Parser (key: ${eligibility.factoryKey})`,
+            value: expr ?? existingExpr ?? '',
+            validateInput: (v) =>
+              v.trim().length === 0
+                ? 'Factory expression cannot be empty.'
+                : null,
+          });
+          if (!expr) return;
+        }
+        if (!expr) return;
+        updated[eligibility.factoryKey] = expr.trim();
+      }
+
+      const config = vscode.workspace.getConfiguration('petitparser.liveDart');
+      const targetScope =
+        vscode.workspace.workspaceFolders &&
+        vscode.workspace.workspaceFolders.length > 0
+          ? vscode.ConfigurationTarget.Workspace
+          : vscode.ConfigurationTarget.Global;
+      await config.update('factories', updated, targetScope);
+      void vscode.window.showInformationMessage(
+        picked.action === 'remove'
+          ? `Removed Live Dart factory for ${eligibility.factoryKey}.`
+          : `Saved Live Dart factory for ${eligibility.factoryKey}.`,
+      );
+
+      if (this.panel && path.resolve(this.state.filePath) === path.resolve(filePath)) {
+        await this.requestSwitchMode('live');
+      }
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `Failed to configure Live Dart factory: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   dispose(): void {
@@ -284,6 +484,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         const ruleSwitched = this.state.ruleName !== prevRule;
         if (targetSwitched || ruleSwitched) {
           this.lastGenerated = null;
+          this.lastEligibility = null;
         }
         this.lastResult = null;
         if (this.lastInspect) {
@@ -300,9 +501,25 @@ export class PlaygroundPanelManager implements vscode.Disposable {
             });
           }
         }
-        await this.executeRun();
+        if (msg.mode && msg.mode !== this.state.mode) {
+          await this.requestSwitchMode(msg.mode);
+        } else {
+          await this.executeRun();
+        }
         break;
       }
+      case 'setMode':
+        await this.requestSwitchMode(msg.mode);
+        break;
+      case 'configureFactory':
+        await this.configureLiveDartFactory();
+        break;
+      case 'manageWorkspaceTrust':
+        await vscode.commands.executeCommand('workbench.trust.manage');
+        break;
+      case 'saveAndRefresh':
+        await this.saveDirtyTargetFilesAndRefresh();
+        break;
       case 'generateSample':
         await this.generateSamplesForCurrentTarget();
         break;
@@ -562,22 +779,246 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     }
   }
 
-  private async executeRun(): Promise<void> {
+  private isLiveDartSettingAllowed(): boolean {
+    return vscode.workspace
+      .getConfiguration('petitparser.playground')
+      .get<boolean>('allowLiveDart', false);
+  }
+
+  private getLiveDartFactories(): Record<string, string> {
+    const raw = vscode.workspace
+      .getConfiguration('petitparser.liveDart')
+      .get<unknown>('factories', {});
+    return sanitizeLiveDartFactories(raw);
+  }
+
+  private async requestSwitchMode(requestedMode: PlaygroundMode): Promise<void> {
+    if (!this.panel) return;
+    if (requestedMode === 'static') {
+      this.state.mode = 'static';
+      void this.panel.webview.postMessage({
+        type: 'modeNotice',
+        mode: 'static',
+        notice: null,
+      });
+      await this.executeRun();
+      return;
+    }
+
+    // Enforce two-layer security gate: Workspace Trust + explicit user opt-in.
+    const access = evaluateLiveDartAccess({
+      isWorkspaceTrusted: vscode.workspace.isTrusted,
+      settingAllowLiveDart: this.isLiveDartSettingAllowed(),
+      sessionApproved: this.sessionLiveDartApproved,
+    });
+
+    if (access.status === 'blocked_untrusted') {
+      this.state.mode = 'static';
+      void this.panel.webview.postMessage({
+        type: 'modeNotice',
+        mode: 'static',
+        notice: {
+          kind: 'untrusted',
+          message: access.message,
+          canManageTrust: true,
+        },
+      });
+      return;
+    }
+
+    if (access.status === 'needs_opt_in') {
+      const choice = await vscode.window.showInformationMessage(
+        access.message,
+        { modal: false },
+        'Enable for This Session',
+        'Always Allow in Workspace',
+        'Stay in Static Mode',
+      );
+      if (choice === 'Enable for This Session') {
+        this.sessionLiveDartApproved = true;
+      } else if (choice === 'Always Allow in Workspace') {
+        const targetScope =
+          vscode.workspace.workspaceFolders &&
+          vscode.workspace.workspaceFolders.length > 0
+            ? vscode.ConfigurationTarget.Workspace
+            : vscode.ConfigurationTarget.Global;
+        await vscode.workspace
+          .getConfiguration('petitparser.playground')
+          .update('allowLiveDart', true, targetScope);
+      } else {
+        this.state.mode = 'static';
+        void this.panel.webview.postMessage({
+          type: 'modeNotice',
+          mode: 'static',
+          notice: null,
+        });
+        return;
+      }
+    }
+
+    // Run purely static ClassElement/LibraryElement eligibility checks upfront.
+    try {
+      await this.serverClient.syncDirtyDocuments();
+      const eligibility = await this.serverClient.checkLiveDartEligibility({
+        filePath: this.state.filePath,
+        grammarName: this.state.grammarName,
+        ruleName: this.state.ruleName,
+        parserName: this.state.parserName,
+        factories: this.getLiveDartFactories(),
+      });
+      this.lastEligibility = eligibility;
+
+      if (!eligibility.eligible) {
+        this.state.mode = 'static';
+        void this.panel.webview.postMessage({
+          type: 'modeNotice',
+          mode: 'static',
+          notice: {
+            kind: 'ineligible',
+            reasonKind: eligibility.reasonKind,
+            message:
+              eligibility.message ??
+              'This target is not eligible for Live Dart Mode; staying in Static Mode.',
+            canConfigureFactory: canConfigureFactoryForReason(
+              eligibility.reasonKind,
+            ),
+            canSaveFile: eligibility.reasonKind === 'unsaved_file',
+          },
+        });
+        return;
+      }
+
+      this.state.mode = 'live';
+      void this.panel.webview.postMessage({
+        type: 'modeNotice',
+        mode: 'live',
+        notice: null,
+      });
+      await this.executeRun({ skipEligibilityCheck: true });
+    } catch (err) {
+      this.state.mode = 'static';
+      void this.panel.webview.postMessage({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private async saveDirtyTargetFilesAndRefresh(): Promise<void> {
+    if (!this.state.filePath) return;
+    const pathsToSave = new Set<string>([
+      path.resolve(this.state.filePath),
+      ...this.dirtyWatchedFiles,
+    ]);
+    for (const f of this.lastResult?.unsavedFiles ?? []) {
+      pathsToSave.add(path.resolve(f));
+    }
+    for (const f of this.lastEligibility?.unsavedFiles ?? []) {
+      pathsToSave.add(path.resolve(f));
+    }
+    for (const f of this.lastEligibility?.watchedFiles ?? []) {
+      if (f.endsWith('.dart')) {
+        pathsToSave.add(path.resolve(f));
+      }
+    }
+    for (const doc of vscode.workspace.textDocuments) {
+      if (
+        doc.uri.scheme === 'file' &&
+        doc.isDirty &&
+        pathsToSave.has(path.resolve(doc.uri.fsPath))
+      ) {
+        await doc.save();
+        await this.serverClient.removeOverlay(doc.uri.fsPath);
+        this.dirtyWatchedFiles.delete(path.resolve(doc.uri.fsPath));
+      }
+    }
+    if (this.state.mode === 'live') {
+      await this.executeRun();
+    } else {
+      await this.requestSwitchMode('live');
+    }
+  }
+
+  private async executeRun(
+    options: { skipEligibilityCheck?: boolean } = {},
+  ): Promise<void> {
     if (!this.panel || !this.state.filePath) return;
     this.activeRunHandle?.cancel();
     this.lastResult = null;
     const runId = ++this.runCounter;
 
-    void this.panel.webview.postMessage({ type: 'running' });
+    // Enforce Workspace Trust & opt-in before every Live Dart execution.
+    if (this.state.mode === 'live') {
+      const access = evaluateLiveDartAccess({
+        isWorkspaceTrusted: vscode.workspace.isTrusted,
+        settingAllowLiveDart: this.isLiveDartSettingAllowed(),
+        sessionApproved: this.sessionLiveDartApproved,
+      });
+      if (access.status !== 'allowed') {
+        this.state.mode = 'static';
+        void this.panel.webview.postMessage({
+          type: 'modeNotice',
+          mode: 'static',
+          notice: {
+            kind: access.status === 'blocked_untrusted' ? 'untrusted' : 'opt_in',
+            message: access.message,
+            canManageTrust: access.status === 'blocked_untrusted',
+          },
+        });
+      }
+    }
+
+    const mode = this.state.mode;
+    void this.panel.webview.postMessage({ type: 'running', mode });
 
     try {
       await this.serverClient.syncDirtyDocuments();
+      const factories = mode === 'live' ? this.getLiveDartFactories() : undefined;
+
+      // Re-check eligibility when switching targets/rules while in Live Dart Mode
+      // so ineligible targets degrade gracefully back to Static Mode with an
+      // actionable banner instead of a raw RPC error.
+      if (mode === 'live' && !options.skipEligibilityCheck) {
+        const eligibility = await this.serverClient.checkLiveDartEligibility({
+          filePath: this.state.filePath,
+          grammarName: this.state.grammarName,
+          ruleName: this.state.ruleName,
+          parserName: this.state.parserName,
+          factories,
+        });
+        if (runId !== this.runCounter || !this.panel) return;
+        this.lastEligibility = eligibility;
+        if (!eligibility.eligible) {
+          this.state.mode = 'static';
+          void this.panel.webview.postMessage({
+            type: 'modeNotice',
+            mode: 'static',
+            notice: {
+              kind: 'ineligible',
+              reasonKind: eligibility.reasonKind,
+              message:
+                eligibility.message ??
+                'Selected target is not eligible for Live Dart Mode; switched to Static Mode.',
+              canConfigureFactory: canConfigureFactoryForReason(
+                eligibility.reasonKind,
+              ),
+              canSaveFile: eligibility.reasonKind === 'unsaved_file',
+            },
+          });
+          await this.executeRun();
+          return;
+        }
+      }
+
       const handle = await this.serverClient.runPlaygroundCancelable({
         filePath: this.state.filePath,
         input: this.state.input,
         grammarName: this.state.grammarName,
         ruleName: this.state.ruleName,
         parserName: this.state.parserName,
+        mode,
+        allowLiveDart: mode === 'live',
+        factories,
         optimized: this.state.optimized,
         labeledOnly: this.state.labeledOnly,
       });
@@ -775,13 +1216,104 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   max-width: 100%;
   height: auto;
 }
+.pp-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--pp-surface-bg);
+}
+.pp-mode-btn {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--pp-muted-fg);
+  padding: 2px 10px;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.pp-mode-btn[aria-checked="true"] {
+  background: var(--vscode-button-background, var(--pp-accent));
+  color: var(--vscode-button-foreground, #ffffff);
+}
+.pp-mode-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pp-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pp-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.pp-section-card {
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  padding: 10px;
+  margin-top: 10px;
+  background: var(--pp-panel-bg);
+}
+.pp-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pp-heading-fg);
+}
+.pp-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 8px 0;
+}
+.pp-chip {
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--pp-border);
+  border-radius: 3px;
+  background: var(--pp-surface-bg);
+}
+.pp-ast-key {
+  color: var(--pp-accent);
+  font-weight: 600;
+}
+.pp-ast-type {
+  color: var(--pp-muted-fg);
+  font-size: 11px;
+}
+.pp-muted-label {
+  color: var(--pp-muted-fg);
+  font-size: 12px;
+  margin-top: 6px;
+}
 `;
 
     const bodyHtml = `
 <header class="pp-header">
   <div class="pp-title-row">
-    <h1 id="pg-heading">PetitParser Static Mode Playground</h1>
-    <span class="pp-badge" title="Executes the symbolically evaluated parser graph without running arbitrary Dart code">Static Mode</span>
+    <h1 id="pg-heading">PetitParser Playground</h1>
+    <div class="pp-mode-controls">
+      <div class="pp-mode-switch" role="radiogroup" aria-label="Playground execution mode">
+        <button type="button" role="radio" id="pg-mode-static" class="pp-mode-btn" aria-checked="true" title="Safe instant Static Mode (zero arbitrary user Dart code execution)">Static Mode</button>
+        <button type="button" role="radio" id="pg-mode-live" class="pp-mode-btn" aria-checked="false" title="Opt-in Live Dart Mode (executes real .map/.where/custom Parser code in a trusted workspace)">Live Dart</button>
+      </div>
+      <span id="pg-mode-badge" class="pp-badge" title="Active execution mode">Static Mode</span>
+    </div>
   </div>
 
   <div class="pp-toolbar" aria-label="Playground target and execution options">
@@ -824,9 +1356,10 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       <button type="button" id="pg-clear">Clear</button>
     </div>
   </div>
-  <textarea id="pg-input" spellcheck="false" placeholder="Type sample input to parse immediately in Static Mode..."></textarea>
+  <textarea id="pg-input" spellcheck="false" placeholder="Type sample input to parse immediately..."></textarea>
 </section>
 
+<div id="pg-live-notice" class="pp-banner pp-banner-warning pp-banner-row" hidden></div>
 <div id="pg-transparency" class="pp-banner pp-banner-warning" hidden></div>
 <div id="pg-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
 <div id="pg-summary" class="pp-summary-strip" aria-live="polite">Ready</div>
@@ -863,7 +1396,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
 `;
 
     return renderWebviewShell({
-      title: 'PetitParser Static Mode Playground',
+      title: 'PetitParser Playground',
       cspSource: webview.cspSource,
       nonce,
       scriptUri,

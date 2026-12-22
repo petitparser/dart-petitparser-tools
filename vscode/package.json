@@ -27,6 +27,12 @@
   "extensionDependencies": [
     "Dart-Code.dart-code"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Static Mode visualizers, TreeViews, CodeLens, and Playground run safely without executing project code in untrusted workspaces. Opt-in Live Dart Mode and analyzer plugin onboarding require Workspace Trust."
+    }
+  },
   "activationEvents": [
     "onLanguage:dart",
     "onView:petitparser.productions",
@@ -39,6 +45,8 @@
     "onCommand:petitparser.openPlayground",
     "onCommand:petitparser.generateSample",
     "onCommand:petitparser.saveSampleAsTest",
+    "onCommand:petitparser.configureLiveDartFactory",
+    "onCommand:petitparser.restartLiveDartRunner",
     "onCommand:petitparser.scanWorkspaceParsers"
   ],
   "main": "./dist/extension.js",
@@ -127,7 +135,7 @@
       },
       {
         "command": "petitparser.openPlayground",
-        "title": "Open Static Playground",
+        "title": "Open Playground",
         "category": "PetitParser",
         "icon": "$(play)"
       },
@@ -172,6 +180,18 @@
         "title": "Scan Workspace for Parsers & Recommendations",
         "category": "PetitParser",
         "icon": "$(search)"
+      },
+      {
+        "command": "petitparser.configureLiveDartFactory",
+        "title": "Configure Live Dart Factory",
+        "category": "PetitParser",
+        "icon": "$(wrench)"
+      },
+      {
+        "command": "petitparser.restartLiveDartRunner",
+        "title": "Restart Live Dart Runner",
+        "category": "PetitParser",
+        "icon": "$(debug-restart)"
       },
       {
         "command": "petitparser.restartIdeServer",
@@ -275,10 +295,31 @@
           "default": "^0.1.0",
           "description": "Default pub version constraint inserted when enabling petitparser_analyzer_plugin in analysis_options.yaml."
         },
+        "petitparser.playground.allowLiveDart": {
+          "type": "boolean",
+          "default": false,
+          "restricted": true,
+          "description": "Allow opt-in Live Dart Mode execution in trusted workspaces (compiles and executes your project's Dart parser in a warm resident runner under .dart_tool/petitparser_ide/)."
+        },
+        "petitparser.liveDart.factories": {
+          "type": "object",
+          "default": {},
+          "restricted": true,
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional mapping from target key (e.g. \"package:my_pkg/grammar.dart#MyGrammar\", \"lib/grammar.dart#MyGrammar\", or \"MyGrammar\") to a Dart factory expression returning a GrammarDefinition or Parser for Live Dart Mode."
+        },
         "petitparser.mcp.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Register the strictly read-only Static Mode petitparser_mcp_server with VS Code MCP hosts (launched lazily only when requested by an MCP client)."
+          "description": "Register the read-only Static Mode petitparser_mcp_server with VS Code MCP hosts (launched lazily only when requested by an MCP client)."
+        },
+        "petitparser.mcp.allowLiveDart": {
+          "type": "boolean",
+          "default": false,
+          "restricted": true,
+          "description": "Pass --allow-live-dart to petitparser_mcp_server in trusted workspaces so AI agents can opt into mode=\"live\" in petitparser_run_sample."
         },
         "petitparser.server.idleTimeoutSeconds": {
           "type": "number",

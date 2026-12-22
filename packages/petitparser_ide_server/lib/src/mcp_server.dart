@@ -6,6 +6,7 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
 import 'idle_monitor.dart';
+import 'live_dart_runner.dart';
 import 'worker_isolate.dart';
 
 /// Thin MCP stdio server delegating directly to [PetitParserIdeService].
@@ -13,13 +14,15 @@ import 'worker_isolate.dart';
 /// Exposes read-only static grammar introspection, program-wide parser
 /// discovery + dependency resolution + recommendations, FIRST/FOLLOW rule sets,
 /// dependency graph exports, optimizer diff, and safe Static Mode sample
-/// execution (never executing arbitrary user Dart code).
+/// execution by default (never executing arbitrary user Dart code unless
+/// explicitly opted in via [allowLiveDart] / `--allow-live-dart`).
 final class PetitParserMcpServer extends MCPServer with ToolsSupport {
   PetitParserMcpServer.fromStreamChannel(
     super.channel, {
     PetitParserIdeService? service,
     Duration? idleTimeout,
     this.ownsService = true,
+    this.allowLiveDart = false,
     super.protocolLogSink,
   }) : service = service ?? PetitParserIdeService(),
        super.fromStreamChannel(
@@ -31,7 +34,8 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
              'Static PetitParser grammar analysis, program-wide parser '
              'discovery, dependency resolution, recommendations, FIRST/FOLLOW '
              'inspection, dependency graphs, optimizer diffs, and safe Static '
-             'Mode sample execution over standard Dart files.',
+             'Mode sample execution over standard Dart files'
+             '${allowLiveDart ? ' (Live Dart Mode enabled via --allow-live-dart).' : '.'}',
        ) {
     _idleMonitor = IdleMonitor(
       timeout: idleTimeout,
@@ -44,6 +48,10 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
 
   /// Whether [shutdown] should also dispose [service].
   final bool ownsService;
+
+  /// Whether `petitparser_run_sample` permits `mode: "live"` execution (must
+  /// only be enabled via explicit `--allow-live-dart` in a trusted workspace).
+  final bool allowLiveDart;
 
   late final IdleMonitor _idleMonitor;
   bool _shutdownStarted = false;
@@ -268,11 +276,11 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         name: 'petitparser_run_sample',
         description:
             'Run an input string against a PetitParser grammar or standalone '
-            'parser in safe Static Mode (zero arbitrary user Dart code '
-            'execution) with step-budget safety, returning match status, '
-            'partial-match detection, trace tree, farthest-failure diagnosis, '
-            'inclusive profile, backtrack hotspots, and skippedActionKinds '
-            'metadata.',
+            'parser. Runs in safe Static Mode by default (zero arbitrary user '
+            'Dart code execution). Pass mode="live" only when the MCP server '
+            'was launched with --allow-live-dart in a trusted workspace to '
+            'execute real .map/.where/custom Parser code and live '
+            'Analyzer(liveParser) reflection.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
@@ -287,6 +295,16 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             ),
             'parserName': Schema.string(
               description: 'Optional standalone parser name.',
+            ),
+            'mode': Schema.string(
+              description:
+                  'Execution mode: "static" (default, safe zero-code-execution) '
+                  'or "live" (requires --allow-live-dart).',
+            ),
+            'factoryExpression': Schema.string(
+              description:
+                  'Optional Dart factory expression for mode="live" (e.g. '
+                  '"MyGrammar(strict: true)").',
             ),
             'optimized': Schema.bool(
               description:
@@ -307,12 +325,23 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       ),
       (request) => _runTool(() {
         final args = request.arguments ?? const <String, Object?>{};
+        final mode = (args['mode'] as String? ?? 'static').toLowerCase();
+        if (mode == 'live' && !allowLiveDart) {
+          throw StateError(
+            'Live Dart Mode is disabled in petitparser_mcp_server. Launch the '
+            'MCP server with --allow-live-dart in a trusted workspace to '
+            'enable mode="live".',
+          );
+        }
         return service.runPlayground(
           filePath: args['filePath'] as String,
           input: args['input'] as String,
           grammarName: args['grammarName'] as String?,
           ruleName: args['ruleName'] as String?,
           parserName: args['parserName'] as String?,
+          mode: mode,
+          allowLiveDart: allowLiveDart && mode == 'live',
+          factoryExpression: args['factoryExpression'] as String?,
           optimized: args['optimized'] as bool? ?? false,
           labeledOnly: args['labeledOnly'] as bool? ?? true,
           maxSteps: args['maxSteps'] as int? ?? 100000,
@@ -390,6 +419,11 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       return CallToolResult(isError: true, content: [TextContent(text: '$e')]);
     } on WorkerCancelledException catch (e) {
       return CallToolResult(isError: true, content: [TextContent(text: '$e')]);
+    } on LiveDartRunnerException catch (e) {
+      return CallToolResult(
+        isError: true,
+        content: [TextContent(text: e.message)],
+      );
     } finally {
       _idleMonitor.endRequest();
     }
@@ -402,9 +436,11 @@ PetitParserMcpServer createMcpServer(
   PetitParserIdeService? service,
   Duration? idleTimeout,
   bool ownsService = true,
+  bool allowLiveDart = false,
 }) => PetitParserMcpServer.fromStreamChannel(
   channel,
   service: service,
   idleTimeout: idleTimeout,
   ownsService: ownsService,
+  allowLiveDart: allowLiveDart,
 );

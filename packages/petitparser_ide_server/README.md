@@ -10,9 +10,11 @@ A single shared service layer (`PetitParserIdeService`) powers two thin stdio
 executables:
 
 - `bin/petitparser_ide_server.dart` — IDE JSON-RPC server (LSP `Content-Length`
-  or `--framing=line`, configurable `--idle-timeout`, also supporting `--mcp`).
+  or `--framing=line`, configurable `--idle-timeout`, also supporting `--mcp`
+  and opt-in `--allow-live-dart`).
 - `bin/petitparser_mcp_server.dart` — Dedicated MCP stdio server for AI coding
-  agents.
+  agents (strictly Static Mode by default; pass `--allow-live-dart` in a trusted
+  workspace to permit `mode: "live"` on `petitparser_run_sample`).
 
 ## Core Capabilities
 
@@ -30,10 +32,25 @@ executables:
   (`petitparser/generateSamples` & `petitparser_generate_samples` MCP tool),
   immediately killable and respawnable on `$/cancelRequest` or wall-clock
   timeout.
+- **Opt-in Warm Resident Live Dart Runner (`LiveDartRunnerPool` &
+  `LiveDartEligibilityChecker`)**:
+  - Purely static `ClassElement` / `LibraryElement` eligibility checks
+    (`petitparser/checkLiveDartEligibility`) catching private classes/rules,
+    abstract/generic/non-zero-arg constructors, mixins, missing
+    `.dart_tool/package_config.json`, dirty buffers, and transitive `dart:ui` /
+    `package:flutter` imports before spawning any child process.
+  - Ephemeral warm resident harness under `.dart_tool/petitparser_ide/`
+    reusing the Dart VM across sample edits and rule switches, invalidated
+    automatically on saved file content-hash changes and killable on timeout or
+    `$/cancelRequest`.
+  - Executes real `.map()`, `.where()`, `.callCC()`, dynamic keyword sets, and
+    custom `Parser<T>` subclasses with fused instrumentation, structured AST
+    previews (`valueType`, `valueTree`, captured `print()` output), and live
+    `Analyzer(liveParser)` reflection (`firstSet`, `followSet`, `linter()`).
 - **Unit-test emission (`petitparser/emitSampleTest`)** auto-detecting
   `package:checks` vs. `package:test` from `pubspec.yaml` and computing
   surgical append edits into existing `test/..._test.dart` files.
 - **Protocol compatibility handshake (`petitparser/ping`)** advertising
-  `protocolVersion` and server `capabilities`.
+  `protocolVersion` (v2) and server `capabilities`.
 - **Automatic idle shutdown (`IdleMonitor`)** pausing while Webviews, active
   editors, or in-flight requests are open.

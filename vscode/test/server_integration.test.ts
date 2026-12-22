@@ -19,6 +19,7 @@ import {
   EXPECTED_IDE_PROTOCOL_VERSION,
   GenerateSamplesResult,
   InspectGrammarResult,
+  LiveDartEligibilityResult,
   OptimizerDiffResult,
   PingResult,
   PlaygroundResult,
@@ -185,6 +186,8 @@ class Holder {
       assert.equal(ping.protocolVersion, EXPECTED_IDE_PROTOCOL_VERSION);
       assert.ok(ping.capabilities?.includes('generateSamples'));
       assert.ok(ping.capabilities?.includes('emitSampleTest'));
+      assert.ok(ping.capabilities?.includes('checkLiveDartEligibility'));
+      assert.ok(ping.capabilities?.includes('liveDartMode'));
       assertPayloadContract('ping', ping, ['ok', 'protocolVersion', 'capabilities']);
 
       const stateRes = await client.sendRequest<{
@@ -459,6 +462,7 @@ class Holder {
         'runPlayground',
         pgOk,
         [
+          'mode',
           'targetLabel',
           'inputLength',
           'isSuccess',
@@ -483,14 +487,23 @@ class Holder {
         ],
         [
           'valuePreview',
+          'valueType',
+          'valueTree',
+          'runtimeError',
           'failureMessage',
           'failurePosition',
           'failureLine',
           'failureColumn',
           'durationMicros',
           'farthestFailurePosition',
+          'warmRunnerReused',
+          'hasUnsavedChanges',
+          'unsavedFiles',
+          'printedLines',
+          'liveReflection',
         ],
       );
+      assert.equal(pgOk.mode, 'static');
 
       // Min-depth DP sample generation (runs inside worker Isolate from .dill snapshot!)
       const generated = await client.sendRequest<GenerateSamplesResult>(
@@ -587,6 +600,181 @@ class Holder {
       await client.sendRequest('petitparser/removeOverlay', {
         filePath: virtualGrammarPath,
       });
+
+      // Live Dart Mode end-to-end against a real on-disk Dart package!
+      const livePkgDir = createTempLiveDartPackage();
+      const liveGrammarFile = path.join(livePkgDir, 'lib', 'live_calc.dart');
+      try {
+        const elig = await client.sendRequest<LiveDartEligibilityResult>(
+          'petitparser/checkLiveDartEligibility',
+          { filePath: liveGrammarFile, grammarName: 'LiveCalcGrammar' },
+        );
+        assertPayloadContract(
+          'checkLiveDartEligibility',
+          elig,
+          [
+            'eligible',
+            'targetKind',
+            'targetLabel',
+            'libraryImportUri',
+            'factoryKey',
+            'suggestedFactories',
+            'hasUnsavedChanges',
+            'unsavedFiles',
+            'watchedFiles',
+            'hasFlutterImport',
+          ],
+          ['reasonKind', 'message', 'factoryExpression', 'packageConfigPath'],
+        );
+        assert.equal(elig.eligible, true);
+        assert.equal(elig.hasFlutterImport, false);
+        assert.ok(Array.isArray(elig.watchedFiles) && elig.watchedFiles.length > 0);
+
+        // Private class rejected statically
+        const privElig = await client.sendRequest<LiveDartEligibilityResult>(
+          'petitparser/checkLiveDartEligibility',
+          { filePath: liveGrammarFile, grammarName: '_PrivateLiveGrammar' },
+        );
+        assert.equal(privElig.eligible, false);
+        assert.equal(privElig.reasonKind, 'private_class');
+
+        // Security gate: mode: 'live' without allowLiveDart: true MUST fail!
+        await assert.rejects(
+          client.sendRequest('petitparser/runPlayground', {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            mode: 'live',
+          }),
+        );
+
+        // First Live Dart run (cold boot) enforces real .where() and constructs real AST!
+        const liveCold = await client.sendRequest<PlaygroundResult>(
+          'petitparser/runPlayground',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            mode: 'live',
+            allowLiveDart: true,
+          },
+        );
+        assertPayloadContract(
+          'runPlayground.live',
+          liveCold,
+          [
+            'mode',
+            'targetLabel',
+            'inputLength',
+            'isSuccess',
+            'isFullMatch',
+            'matchedPosition',
+            'trailingLength',
+            'abortedByStepBudget',
+            'totalSteps',
+            'optimized',
+            'labeledOnly',
+            'hasOpaque',
+            'skippedActionKinds',
+            'fatalErrors',
+            'trace',
+            'traceTruncated',
+            'diagnose',
+            'profile',
+            'backtrackHotspots',
+            'heatmap',
+            'progress',
+            'progressSvg',
+            'warmRunnerReused',
+            'hasUnsavedChanges',
+            'unsavedFiles',
+            'printedLines',
+            'liveReflection',
+          ],
+          [
+            'valuePreview',
+            'valueType',
+            'valueTree',
+            'runtimeError',
+            'failureMessage',
+            'failurePosition',
+            'failureLine',
+            'failureColumn',
+            'durationMicros',
+            'farthestFailurePosition',
+          ],
+        );
+        assert.equal(liveCold.mode, 'live');
+        assert.equal(liveCold.warmRunnerReused, false);
+        assert.equal(liveCold.isSuccess, true);
+        assert.equal(liveCold.valueType, 'EvenSum');
+        assert.equal(liveCold.valuePreview, 'EvenSum(6)');
+        assert.ok(liveCold.valueTree);
+        assertPayloadContract(
+          'runPlayground.live.valueTree',
+          liveCold.valueTree,
+          ['type', 'summary'],
+          ['key', 'children'],
+        );
+        assert.ok(liveCold.liveReflection);
+        assertPayloadContract(
+          'runPlayground.live.liveReflection',
+          liveCold.liveReflection,
+          [
+            'nodeCount',
+            'isRootNullable',
+            'cycleCount',
+            'firstSet',
+            'followSet',
+            'linterIssues',
+          ],
+        );
+        assert.ok(liveCold.liveReflection.nodeCount > 0);
+        // Verify nested typed rule labels are preserved in live profile/trace!
+        const liveProfileRules = new Set(
+          liveCold.profile.map((p) => p.ruleName).filter(Boolean),
+        );
+        assert.ok(liveProfileRules.has('start'));
+        assert.ok(liveProfileRules.has('expr'));
+        assert.ok(liveProfileRules.has('even'));
+
+        // Second Live Dart run reuses warm runner and enforces real .where() rejection on odd number!
+        const liveWarm = await client.sendRequest<PlaygroundResult>(
+          'petitparser/runPlayground',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '3',
+            mode: 'live',
+            allowLiveDart: true,
+          },
+        );
+        assert.equal(liveWarm.warmRunnerReused, true);
+        assert.equal(liveWarm.isSuccess, false);
+        assert.ok(liveWarm.failureMessage?.includes('even required'));
+
+        // Custom factory setting works on non-zero-arg grammar!
+        const factoryLive = await client.sendRequest<PlaygroundResult>(
+          'petitparser/runPlayground',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'PrefixedGrammar',
+            input: 'OK:42',
+            mode: 'live',
+            allowLiveDart: true,
+            factories: { PrefixedGrammar: "PrefixedGrammar('OK:')" },
+          },
+        );
+        assert.equal(factoryLive.isSuccess, true);
+        assert.equal(factoryLive.valuePreview, 'OK:42');
+
+        const disposedRunners = await client.sendRequest<{ ok: boolean }>(
+          'petitparser/disposeLiveDartRunners',
+        );
+        assert.equal(disposedRunners.ok, true);
+      } finally {
+        fs.rmSync(livePkgDir, { recursive: true, force: true });
+      }
 
       // Clean graceful shutdown via JSON-RPC `shutdown` (exits 0 without SIGTERM)
       await client.shutdown();
@@ -717,8 +905,216 @@ class Holder {
           `Missing expected MCP tool "${expectedTool}" (got: ${toolsList.join(', ')})`,
         );
       }
+
+      // Verify --allow-live-dart CLI gating on petitparser_mcp_server end-to-end!
+      const livePkgDir = createTempLiveDartPackage();
+      const liveGrammarFile = path.join(livePkgDir, 'lib', 'live_calc.dart');
+      try {
+        // Without --allow-live-dart: mode='live' MUST return isError: true.
+        const blockedCall = await invokeMcpToolOverStdio(
+          spec.command,
+          spec.args,
+          spec.cwd,
+          'petitparser_run_sample',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            mode: 'live',
+          },
+        );
+        assert.equal(blockedCall.isError, true);
+        assert.ok(blockedCall.text.includes('--allow-live-dart'));
+
+        // With --allow-live-dart: mode='live' executes real Dart AST!
+        const liveSpec = await buildServerLaunchSpec({
+          binaryName: 'petitparser_mcp_server',
+          extraArgs: ['--idle-timeout=0', '--allow-live-dart'],
+          dartSdk,
+          serverLocation: location,
+          extensionVersion: '0.3.0',
+          globalStorageDir,
+          useCachedSnapshot: true,
+        });
+        const allowedCall = await invokeMcpToolOverStdio(
+          liveSpec.command,
+          liveSpec.args,
+          liveSpec.cwd,
+          'petitparser_run_sample',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            mode: 'live',
+          },
+        );
+        assert.notEqual(allowedCall.isError, true);
+        const parsed = JSON.parse(allowedCall.text) as PlaygroundResult;
+        assert.equal(parsed.mode, 'live');
+        assert.equal(parsed.isSuccess, true);
+        assert.equal(parsed.valueType, 'EvenSum');
+        assert.equal(parsed.valuePreview, 'EvenSum(6)');
+      } finally {
+        fs.rmSync(livePkgDir, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(globalStorageDir, { recursive: true, force: true });
     }
   });
 });
+
+function createTempLiveDartPackage(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-vscode-live-pkg-'));
+  fs.writeFileSync(
+    path.join(dir, 'pubspec.yaml'),
+    'name: vscode_live_pkg\nenvironment:\n  sdk: ^3.10.0\ndependencies:\n  petitparser: ^7.3.0\n',
+    'utf8',
+  );
+  const rootPkgConfig = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, '.dart_tool', 'package_config.json'), 'utf8'),
+  ) as { packages: Array<Record<string, unknown>> };
+  const packages = [
+    ...rootPkgConfig.packages.filter(
+      (pkg) => typeof pkg.rootUri === 'string' && pkg.rootUri.startsWith('file://'),
+    ),
+    {
+      name: 'vscode_live_pkg',
+      rootUri: '..',
+      packageUri: 'lib/',
+      languageVersion: '3.10',
+    },
+  ];
+  fs.mkdirSync(path.join(dir, '.dart_tool'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.dart_tool', 'package_config.json'),
+    JSON.stringify({ configVersion: 2, packages }, null, 2),
+    'utf8',
+  );
+  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'lib', 'live_calc.dart'),
+    `
+import 'package:petitparser/petitparser.dart';
+
+class EvenSum {
+  const EvenSum(this.total);
+  final int total;
+  @override
+  String toString() => 'EvenSum($total)';
+}
+
+class LiveCalcGrammar extends GrammarDefinition<EvenSum> {
+  @override
+  Parser<EvenSum> start() => ref0(expr).end();
+
+  Parser<EvenSum> expr() => ref0(even)
+      .plusSeparated(char('+'))
+      .map((s) => EvenSum(s.elements.fold(0, (a, b) => a + b)));
+
+  Parser<int> even() => digit()
+      .plus()
+      .flatten()
+      .map(int.parse)
+      .where((n) => n.isEven, message: 'even required');
+}
+
+class _PrivateLiveGrammar extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => char('x').end();
+}
+
+class PrefixedGrammar extends GrammarDefinition<String> {
+  PrefixedGrammar(this.prefix);
+  final String prefix;
+  @override
+  Parser<String> start() => (string(prefix) & digit().plus()).flatten().end();
+}
+`,
+    'utf8',
+  );
+  return dir;
+}
+
+async function invokeMcpToolOverStdio(
+  command: string,
+  args: string[],
+  cwd: string | undefined,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): Promise<{ isError: boolean; text: string }> {
+  const proc = spawn(command, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  try {
+    return await new Promise<{ isError: boolean; text: string }>(
+      (resolve, reject) => {
+        let buf = '';
+        let initialized = false;
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error(`MCP tool call ${toolName} timed out`));
+        }, 20000);
+
+        proc.stdout.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          let nl = buf.indexOf('\n');
+          while (nl !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) {
+              try {
+                const msg = JSON.parse(line) as Record<string, unknown>;
+                if (msg.id === 1 && !initialized) {
+                  initialized = true;
+                  proc.stdin.write(
+                    `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n` +
+                      `${JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: 2,
+                        method: 'tools/call',
+                        params: { name: toolName, arguments: toolArgs },
+                      })}\n`,
+                    'utf8',
+                  );
+                } else if (msg.id === 2) {
+                  clearTimeout(timer);
+                  const res = msg.result as {
+                    isError?: boolean;
+                    content?: Array<{ text?: string }>;
+                  };
+                  resolve({
+                    isError: Boolean(res?.isError),
+                    text: res?.content?.[0]?.text ?? '',
+                  });
+                  return;
+                }
+              } catch (err) {
+                clearTimeout(timer);
+                reject(err);
+                return;
+              }
+            }
+            nl = buf.indexOf('\n');
+          }
+        });
+        proc.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        proc.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2024-11-05',
+              capabilities: {},
+              clientInfo: { name: 'vscode-test', version: '0.3.0' },
+            },
+          })}\n`,
+          'utf8',
+        );
+      },
+    );
+  } finally {
+    proc.kill();
+  }
+}

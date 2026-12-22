@@ -6,6 +6,7 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
 import 'idle_monitor.dart';
+import 'live_dart_runner.dart';
 import 'worker_isolate.dart';
 
 /// Standard LSP/JSON-RPC error code for a cancelled request (`RequestCancelled`).
@@ -14,6 +15,9 @@ const int kRpcRequestCancelledErrorCode = -32800;
 /// JSON-RPC server error code for a worker job that exceeded its wall-clock
 /// timeout.
 const int kRpcRequestTimedOutErrorCode = -32001;
+
+/// JSON-RPC server error code for a Live Dart runner compile or runtime error.
+const int kRpcLiveDartErrorCode = -32002;
 
 /// Standard JSON-RPC invalid params error code.
 const int kRpcInvalidParamsErrorCode = -32602;
@@ -257,6 +261,21 @@ final class PetitParserRpcServer {
       );
     });
 
+    _registerTracked('petitparser/checkLiveDartEligibility', (map, _) {
+      return service.checkLiveDartEligibility(
+        filePath: _reqString(map, 'filePath'),
+        grammarName: _optString(map, 'grammarName'),
+        ruleName: _optString(map, 'ruleName'),
+        parserName: _optString(map, 'parserName'),
+        factoryExpression: _optString(map, 'factoryExpression'),
+        factories: _optStringMap(map, 'factories'),
+      );
+    });
+
+    _registerTracked('petitparser/disposeLiveDartRunners', (map, _) {
+      return service.disposeLiveDartRunners();
+    });
+
     _registerTracked('petitparser/runPlayground', (map, cancelToken) {
       final timeoutMs = _optInt(map, 'timeoutMs');
       return service.runPlayground(
@@ -265,6 +284,10 @@ final class PetitParserRpcServer {
         grammarName: _optString(map, 'grammarName'),
         ruleName: _optString(map, 'ruleName'),
         parserName: _optString(map, 'parserName'),
+        mode: _optString(map, 'mode') ?? 'static',
+        allowLiveDart: _optBool(map, 'allowLiveDart') ?? false,
+        factoryExpression: _optString(map, 'factoryExpression'),
+        factories: _optStringMap(map, 'factories'),
         optimized: _optBool(map, 'optimized') ?? false,
         labeledOnly: _optBool(map, 'labeledOnly') ?? true,
         maxSteps: _optInt(map, 'maxSteps') ?? 100000,
@@ -345,6 +368,8 @@ final class PetitParserRpcServer {
         throw rpc.RpcException(kRpcRequestCancelledErrorCode, e.message);
       } on WorkerTimeoutException catch (e) {
         throw rpc.RpcException(kRpcRequestTimedOutErrorCode, '$e');
+      } on LiveDartRunnerException catch (e) {
+        throw rpc.RpcException(kRpcLiveDartErrorCode, e.message);
       } on ArgumentError catch (e) {
         throw rpc.RpcException(kRpcInvalidParamsErrorCode, '$e');
       } finally {
@@ -396,5 +421,28 @@ final class PetitParserRpcServer {
     if (v == null) return null;
     if (v is int) return v;
     throw rpc.RpcException.invalidParams('Expected integer for "$key".');
+  }
+
+  static Map<String, String>? _optStringMap(
+    Map<String, Object?> map,
+    String key,
+  ) {
+    final v = map[key];
+    if (v == null) return null;
+    if (v is! Map) {
+      throw rpc.RpcException.invalidParams('Expected object for "$key".');
+    }
+    final result = <String, String>{};
+    for (final entry in v.entries) {
+      final k = entry.key;
+      final val = entry.value;
+      if (k is! String || val is! String) {
+        throw rpc.RpcException.invalidParams(
+          'Expected string-to-string map for "$key".',
+        );
+      }
+      result[k] = val;
+    }
+    return result;
   }
 }

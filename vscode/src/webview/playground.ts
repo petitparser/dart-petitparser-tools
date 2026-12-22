@@ -1,6 +1,9 @@
 import type {
   GenerateSamplesResult,
   InspectGrammarResult,
+  LiveDartReflectionPayload,
+  LiveDartValueTreeNode,
+  PlaygroundMode,
   PlaygroundResult,
   PlaygroundTraceNodePayload,
   SpanPayload,
@@ -37,9 +40,19 @@ interface HostTargetState {
   grammarName?: string;
   ruleName?: string;
   parserName?: string;
+  mode: PlaygroundMode;
   optimized: boolean;
   labeledOnly: boolean;
   input: string;
+}
+
+interface ModeNoticePayload {
+  kind: 'untrusted' | 'opt_in' | 'ineligible' | 'dirty';
+  reasonKind?: string;
+  message: string;
+  canConfigureFactory?: boolean;
+  canManageTrust?: boolean;
+  canSaveFile?: boolean;
 }
 
 type HostMessage =
@@ -49,7 +62,13 @@ type HostMessage =
       inspect: InspectGrammarResult;
       clearGenerated?: boolean;
     }
-  | { type: 'running' }
+  | { type: 'running'; mode?: PlaygroundMode }
+  | { type: 'modeNotice'; mode: PlaygroundMode; notice: ModeNoticePayload | null }
+  | {
+      type: 'dirtyNotice';
+      hasUnsavedChanges: boolean;
+      unsavedFiles: string[];
+    }
   | { type: 'generatingSample'; busy: boolean }
   | {
       type: 'generatedSamples';
@@ -74,6 +93,13 @@ const persisted = vscode.getState<PersistedPlaygroundState>() ?? {
 };
 
 const headingEl = document.getElementById('pg-heading')!;
+const btnModeStatic = document.getElementById(
+  'pg-mode-static',
+) as HTMLButtonElement;
+const btnModeLive = document.getElementById(
+  'pg-mode-live',
+) as HTMLButtonElement;
+const modeBadgeEl = document.getElementById('pg-mode-badge')!;
 const selTarget = document.getElementById('pg-target') as HTMLSelectElement;
 const selRule = document.getElementById('pg-rule') as HTMLSelectElement;
 const wrapRule = document.getElementById('pg-rule-wrap')!;
@@ -90,6 +116,7 @@ const btnClear = document.getElementById('pg-clear') as HTMLButtonElement;
 const selHistory = document.getElementById('pg-history') as HTMLSelectElement;
 const inputEl = document.getElementById('pg-input') as HTMLTextAreaElement;
 
+const liveNoticeEl = document.getElementById('pg-live-notice')!;
 const transparencyEl = document.getElementById('pg-transparency')!;
 const errorEl = document.getElementById('pg-error')!;
 const summaryEl = document.getElementById('pg-summary')!;
@@ -104,6 +131,7 @@ const contentEls: Record<PlaygroundTab, HTMLElement> = {
 };
 
 let activeTab: PlaygroundTab = persisted.tab;
+let activeMode: PlaygroundMode = 'static';
 let history: string[] = [...persisted.history];
 let latestResult: PlaygroundResult | null = null;
 let latestInput = '';
@@ -205,6 +233,90 @@ function postRun(
   }
   vscode.postMessage(payload);
 }
+
+function updateModeUi(
+  mode: PlaygroundMode,
+  options: { warmReused?: boolean } = {},
+): void {
+  activeMode = mode;
+  btnModeStatic.setAttribute('aria-checked', String(mode === 'static'));
+  btnModeLive.setAttribute('aria-checked', String(mode === 'live'));
+  modeBadgeEl.className = 'pp-badge';
+  if (mode === 'live') {
+    modeBadgeEl.classList.add('pp-badge-ok');
+    modeBadgeEl.textContent =
+      options.warmReused === undefined
+        ? 'Live Dart'
+        : options.warmReused
+          ? 'Live Dart · warm'
+          : 'Live Dart · cold';
+    modeBadgeEl.title =
+      'Executes your real Dart parser inside a warm resident runner under .dart_tool/petitparser_ide/';
+  } else {
+    modeBadgeEl.textContent = 'Static Mode';
+    modeBadgeEl.title =
+      'Executes the symbolically evaluated parser graph without running arbitrary user Dart code';
+  }
+}
+
+function renderLiveNotice(notice: ModeNoticePayload | null): void {
+  liveNoticeEl.replaceChildren();
+  if (!notice) {
+    liveNoticeEl.hidden = true;
+    return;
+  }
+  const textSpan = document.createElement('span');
+  textSpan.textContent = notice.message;
+  liveNoticeEl.appendChild(textSpan);
+
+  const actions = document.createElement('span');
+  actions.className = 'pp-banner-actions';
+
+  if (notice.canManageTrust) {
+    const trustBtn = document.createElement('button');
+    trustBtn.type = 'button';
+    trustBtn.textContent = 'Manage Workspace Trust';
+    trustBtn.addEventListener('click', () => {
+      vscode.postMessage({ type: 'manageWorkspaceTrust' });
+    });
+    actions.appendChild(trustBtn);
+  }
+  if (notice.canConfigureFactory) {
+    const factoryBtn = document.createElement('button');
+    factoryBtn.type = 'button';
+    factoryBtn.textContent = 'Configure Factory...';
+    factoryBtn.addEventListener('click', () => {
+      vscode.postMessage({ type: 'configureFactory' });
+    });
+    actions.appendChild(factoryBtn);
+  }
+  if (notice.canSaveFile || notice.kind === 'dirty') {
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'pp-primary';
+    saveBtn.textContent = 'Save & Refresh';
+    saveBtn.addEventListener('click', () => {
+      vscode.postMessage({ type: 'saveAndRefresh' });
+    });
+    actions.appendChild(saveBtn);
+  }
+  if (actions.childElementCount > 0) {
+    liveNoticeEl.appendChild(actions);
+  }
+  liveNoticeEl.hidden = false;
+}
+
+btnModeStatic.addEventListener('click', () => {
+  if (activeMode === 'static') return;
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'setMode', mode: 'static' });
+});
+
+btnModeLive.addEventListener('click', () => {
+  if (activeMode === 'live') return;
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'setMode', mode: 'live' });
+});
 
 inputEl.addEventListener('input', () => {
   latestGenerationNote = null;
@@ -323,6 +435,7 @@ function populateSelectors(
 
     chkOptimized.checked = state.optimized;
     chkLabeledOnly.checked = state.labeledOnly;
+    updateModeUi(state.mode ?? 'static');
     if (inputEl.value !== state.input && document.activeElement !== inputEl) {
       inputEl.value = state.input;
       latestInput = state.input;
@@ -342,23 +455,39 @@ function populateSelectors(
 }
 
 function updateSummaryAndBanners(r: PlaygroundResult): void {
+  const isLive = r.mode === 'live';
+  updateModeUi(isLive ? 'live' : 'static', {
+    warmReused: isLive ? r.warmRunnerReused : undefined,
+  });
+
+  if (isLive && r.hasUnsavedChanges) {
+    renderLiveNotice({
+      kind: 'dirty',
+      message:
+        'Unsaved changes detected — Live Dart Mode executes saved disk files. Save file to refresh Live Dart runner.',
+      canSaveFile: true,
+    });
+  } else if (isLive) {
+    renderLiveNotice(null);
+  }
+
   // Static-mode fidelity transparency banner
   const notes: string[] = [];
   if (latestGenerationNote) {
     notes.push(latestGenerationNote);
   }
-  if (r.hasOpaque) {
+  if (!isLive && r.hasOpaque) {
     notes.push('OpaqueParser placeholder(s) present (dynamic/custom parser code not executed)');
   }
-  if (r.skippedActionKinds.length > 0) {
+  if (!isLive && r.skippedActionKinds.length > 0) {
     notes.push(
       `Skipped runtime actions: ${r.skippedActionKinds.join(', ')}`,
     );
   }
   if (notes.length > 0) {
     transparencyEl.textContent =
-      r.hasOpaque || r.skippedActionKinds.length > 0
-        ? `Static Mode notice: ${notes.join(' · ')}.`
+      !isLive && (r.hasOpaque || r.skippedActionKinds.length > 0)
+        ? `Static Mode notice: ${notes.join(' · ')}. Switch to Live Dart for real execution.`
         : notes.join(' · ');
     transparencyEl.hidden = false;
   } else {
@@ -372,6 +501,9 @@ function updateSummaryAndBanners(r: PlaygroundResult): void {
   if (r.fatalErrors.length > 0) {
     statusBadge.classList.add('pp-badge-err');
     statusBadge.textContent = 'Blocked (Fatal Lint)';
+  } else if (r.runtimeError) {
+    statusBadge.classList.add('pp-badge-err');
+    statusBadge.textContent = 'Runtime Exception';
   } else if (r.abortedByStepBudget) {
     statusBadge.classList.add('pp-badge-err');
     statusBadge.textContent = 'Step Budget Aborted';
@@ -401,6 +533,21 @@ function updateSummaryAndBanners(r: PlaygroundResult): void {
     timeEl.className = 'pp-mono';
     timeEl.textContent = formatMicros(r.durationMicros);
     summaryEl.appendChild(timeEl);
+  }
+
+  if (isLive && r.valueType) {
+    const typeBadge = document.createElement('span');
+    typeBadge.className = 'pp-badge pp-mono';
+    typeBadge.textContent = r.valueType;
+    summaryEl.appendChild(typeBadge);
+  }
+
+  if (isLive && r.liveReflection) {
+    const reflBadge = document.createElement('span');
+    reflBadge.className = 'pp-badge';
+    const issueCount = r.liveReflection.linterIssues.length;
+    reflBadge.textContent = `${r.liveReflection.nodeCount} nodes · ${issueCount} lint${issueCount === 1 ? '' : 's'}`;
+    summaryEl.appendChild(reflBadge);
   }
 
   if (r.optimized) {
@@ -461,6 +608,9 @@ function renderResultTab(r: PlaygroundResult): void {
       list.appendChild(li);
     }
     container.appendChild(list);
+    if (r.mode === 'live' && r.liveReflection) {
+      container.appendChild(renderLiveReflectionCard(r.liveReflection));
+    }
     return;
   }
 
@@ -504,19 +654,216 @@ function renderResultTab(r: PlaygroundResult): void {
   container.appendChild(sliceBox);
 
   if (r.isSuccess) {
-    const label = document.createElement('div');
-    label.style.color = 'var(--pp-muted-fg)';
-    label.textContent = 'Value preview (Static Mode):';
-    const pre = document.createElement('pre');
-    pre.className = 'pp-slice-box';
-    pre.textContent = r.valuePreview ?? 'null';
-    container.append(label, pre);
+    const isLive = r.mode === 'live';
+    if (isLive && r.valueTree) {
+      const astCard = document.createElement('section');
+      astCard.className = 'pp-section-card';
+      const astHeader = document.createElement('div');
+      astHeader.className = 'pp-section-heading';
+      const astTitle = document.createElement('span');
+      astTitle.textContent = 'Live Dart AST Result';
+      const typeBadge = document.createElement('span');
+      typeBadge.className = 'pp-badge pp-mono';
+      typeBadge.textContent = r.valueType ?? r.valueTree.type;
+      astHeader.append(astTitle, typeBadge);
+      astCard.appendChild(astHeader);
+
+      const treeList = document.createElement('ul');
+      treeList.className = 'pp-trace-list pp-trace-root';
+      treeList.appendChild(buildAstTreeItem(r.valueTree, 0));
+      astCard.appendChild(treeList);
+
+      const rawLabel = document.createElement('div');
+      rawLabel.className = 'pp-muted-label';
+      rawLabel.textContent = 'toString() preview:';
+      const pre = document.createElement('pre');
+      pre.className = 'pp-slice-box';
+      pre.textContent = r.valuePreview ?? 'null';
+      astCard.append(rawLabel, pre);
+      container.appendChild(astCard);
+    } else {
+      const label = document.createElement('div');
+      label.className = 'pp-muted-label';
+      label.textContent = isLive
+        ? `Value preview (${r.valueType ?? 'Live Dart'}):`
+        : 'Value preview (Static Mode):';
+      const pre = document.createElement('pre');
+      pre.className = 'pp-slice-box';
+      pre.textContent = r.valuePreview ?? 'null';
+      container.append(label, pre);
+    }
   } else {
     const msg = document.createElement('p');
     msg.className = 'pp-mono';
     msg.textContent = `Failure: ${r.failureMessage ?? 'parse failed'} (position ${r.failurePosition ?? 0})`;
     container.appendChild(msg);
   }
+
+  if (r.printedLines && r.printedLines.length > 0) {
+    const printCard = document.createElement('section');
+    printCard.className = 'pp-section-card';
+    const heading = document.createElement('div');
+    heading.className = 'pp-section-heading';
+    heading.textContent = `Captured print() output (${r.printedLines.length})`;
+    const pre = document.createElement('pre');
+    pre.className = 'pp-slice-box';
+    pre.textContent = r.printedLines.join('\n');
+    printCard.append(heading, pre);
+    container.appendChild(printCard);
+  }
+
+  if (r.liveReflection) {
+    container.appendChild(renderLiveReflectionCard(r.liveReflection));
+  }
+}
+
+function buildAstTreeItem(
+  node: LiveDartValueTreeNode,
+  depth: number,
+): HTMLLIElement {
+  const li = document.createElement('li');
+  const row = document.createElement('div');
+  row.className = 'pp-trace-row';
+
+  const hasChildren = Boolean(node.children && node.children.length > 0);
+  let childList: HTMLUListElement | null = null;
+  let expanded = depth < 2;
+
+  if (hasChildren) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pp-trace-toggle';
+    toggle.textContent = expanded ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.addEventListener('click', () => {
+      expanded = !expanded;
+      toggle.textContent = expanded ? '▾' : '▸';
+      toggle.setAttribute('aria-expanded', String(expanded));
+      if (childList) {
+        childList.hidden = !expanded;
+      }
+    });
+    row.appendChild(toggle);
+  }
+
+  if (node.key !== undefined) {
+    const keyEl = document.createElement('span');
+    keyEl.className = 'pp-mono pp-ast-key';
+    keyEl.textContent = `${node.key}:`;
+    row.appendChild(keyEl);
+  }
+
+  const typeEl = document.createElement('span');
+  typeEl.className = 'pp-mono pp-ast-type';
+  typeEl.textContent = node.type;
+
+  const summarySpan = document.createElement('span');
+  summarySpan.className = 'pp-mono';
+  summarySpan.textContent = node.summary;
+
+  row.append(typeEl, summarySpan);
+  li.appendChild(row);
+
+  if (hasChildren && node.children) {
+    childList = document.createElement('ul');
+    childList.className = 'pp-trace-list';
+    childList.hidden = !expanded;
+    for (const child of node.children) {
+      childList.appendChild(buildAstTreeItem(child, depth + 1));
+    }
+    li.appendChild(childList);
+  }
+
+  return li;
+}
+
+function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement {
+  const card = document.createElement('section');
+  card.className = 'pp-section-card';
+
+  const header = document.createElement('div');
+  header.className = 'pp-section-heading';
+  const title = document.createElement('span');
+  title.textContent = 'Live Analyzer(liveParser) Reflection';
+  const meta = document.createElement('span');
+  meta.className = 'pp-mono';
+  meta.textContent = `${refl.nodeCount} nodes · ${refl.isRootNullable ? 'nullable ε' : 'non-nullable'} · ${refl.cycleCount} cyclic`;
+  header.append(title, meta);
+  card.appendChild(header);
+
+  const renderChips = (labelText: string, items: string[]): void => {
+    const lbl = document.createElement('div');
+    lbl.className = 'pp-muted-label';
+    lbl.textContent = `${labelText} (${items.length}):`;
+    const list = document.createElement('div');
+    list.className = 'pp-chip-list';
+    if (items.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'pp-chip';
+      empty.textContent = '∅';
+      list.appendChild(empty);
+    } else {
+      for (const item of items) {
+        const chip = document.createElement('span');
+        chip.className = 'pp-chip';
+        chip.textContent = item;
+        list.appendChild(chip);
+      }
+    }
+    card.append(lbl, list);
+  };
+
+  renderChips('Live FIRST set', refl.firstSet);
+  renderChips('Live FOLLOW set', refl.followSet);
+
+  const lintLabel = document.createElement('div');
+  lintLabel.className = 'pp-muted-label';
+  lintLabel.textContent = `Live linter(liveParser) findings (${refl.linterIssues.length}):`;
+  card.appendChild(lintLabel);
+
+  if (refl.linterIssues.length === 0) {
+    const ok = document.createElement('span');
+    ok.className = 'pp-badge pp-badge-ok';
+    ok.textContent = '0 linter issues';
+    card.appendChild(ok);
+  } else {
+    const table = document.createElement('table');
+    table.className = 'pp-table';
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    for (const col of ['Severity', 'Rule', 'Description']) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = col;
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const issue of refl.linterIssues) {
+      const tr = document.createElement('tr');
+      const tdSev = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = `pp-badge ${issue.type === 'error' ? 'pp-badge-err' : issue.type === 'warning' ? 'pp-badge-warn' : ''}`;
+      badge.textContent = issue.type;
+      tdSev.appendChild(badge);
+
+      const tdTitle = document.createElement('td');
+      tdTitle.className = 'pp-mono';
+      tdTitle.textContent = issue.title;
+
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = issue.description;
+
+      tr.append(tdSev, tdTitle, tdDesc);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    card.appendChild(table);
+  }
+
+  return card;
 }
 
 function renderTraceTab(r: PlaygroundResult): void {
@@ -905,7 +1252,31 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 
   if (msg.type === 'running') {
-    summaryEl.textContent = 'Running in Static Mode...';
+    const runMode = msg.mode ?? activeMode;
+    summaryEl.textContent =
+      runMode === 'live'
+        ? 'Running in Live Dart Mode...'
+        : 'Running in Static Mode...';
+    return;
+  }
+
+  if (msg.type === 'modeNotice') {
+    updateModeUi(msg.mode);
+    renderLiveNotice(msg.notice);
+    return;
+  }
+
+  if (msg.type === 'dirtyNotice') {
+    if (msg.hasUnsavedChanges) {
+      renderLiveNotice({
+        kind: 'dirty',
+        message:
+          'Unsaved changes in Dart source — Live Dart Mode executes saved disk files. Save file to refresh Live Dart runner.',
+        canSaveFile: true,
+      });
+    } else {
+      renderLiveNotice(null);
+    }
     return;
   }
 

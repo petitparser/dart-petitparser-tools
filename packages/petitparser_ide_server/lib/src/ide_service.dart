@@ -8,6 +8,8 @@ import 'package:petitparser/reflection.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
 import 'package:yaml/yaml.dart';
 
+import 'live_dart_eligibility.dart';
+import 'live_dart_runner.dart';
 import 'worker_isolate.dart';
 import 'workspace_manager.dart';
 
@@ -19,7 +21,7 @@ final class PetitParserIdeService {
   /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
   /// TypeScript clients can verify wire compatibility with cached or external
   /// IDE server snapshots.
-  static const int protocolVersion = 1;
+  static const int protocolVersion = 2;
 
   /// Capability tokens advertised in `petitparser/ping`.
   static const List<String> capabilities = [
@@ -32,6 +34,8 @@ final class PetitParserIdeService {
     'runPlayground',
     'generateSamples',
     'emitSampleTest',
+    'checkLiveDartEligibility',
+    'liveDartMode',
     'codeLens',
     'diagnostics',
   ];
@@ -39,11 +43,14 @@ final class PetitParserIdeService {
   PetitParserIdeService({
     WorkspaceAnalysisManager? workspace,
     CancelableWorkerPool? workerPool,
+    LiveDartRunnerPool? liveDartPool,
   }) : workspace = workspace ?? WorkspaceAnalysisManager(),
-       workerPool = workerPool ?? CancelableWorkerPool();
+       workerPool = workerPool ?? CancelableWorkerPool(),
+       liveDartPool = liveDartPool ?? LiveDartRunnerPool();
 
   final WorkspaceAnalysisManager workspace;
   final CancelableWorkerPool workerPool;
+  final LiveDartRunnerPool liveDartPool;
 
   /// Updates an unsaved in-memory buffer overlay.
   Future<Map<String, Object?>> setOverlay({
@@ -597,14 +604,48 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Executes the fused single-pass Static Mode Playground inside the
-  /// cancelable worker [Isolate] (zero arbitrary user Dart code execution).
+  /// Purely static `ClassElement` / `LibraryElement` eligibility check for Live
+  /// Dart Mode (executes zero user Dart code).
+  Future<Map<String, Object?>> checkLiveDartEligibility({
+    required String filePath,
+    String? grammarName,
+    String? ruleName,
+    String? parserName,
+    String? factoryExpression,
+    Map<String, String>? factories,
+  }) async {
+    final bundle = await workspace.resolveLibrary(filePath);
+    final eligibility = LiveDartEligibilityChecker.check(
+      bundle: bundle,
+      workspace: workspace,
+      grammarName: grammarName,
+      ruleName: ruleName,
+      parserName: parserName,
+      factoryExpression: factoryExpression,
+      factories: factories,
+    );
+    return eligibility.toJson();
+  }
+
+  /// Stops and removes all warm resident Live Dart runners.
+  Future<Map<String, Object?>> disposeLiveDartRunners() async {
+    await liveDartPool.disposeAll();
+    return {'ok': true};
+  }
+
+  /// Executes the fused single-pass Playground in either safe **Static Mode**
+  /// (default, zero arbitrary user Dart code execution) or opt-in **Live Dart
+  /// Mode** (requiring [allowLiveDart] == `true` in a trusted workspace).
   Future<Map<String, Object?>> runPlayground({
     required String filePath,
     required String input,
     String? grammarName,
     String? ruleName,
     String? parserName,
+    String mode = 'static',
+    bool allowLiveDart = false,
+    String? factoryExpression,
+    Map<String, String>? factories,
     bool optimized = false,
     bool labeledOnly = true,
     int maxSteps = 100000,
@@ -613,6 +654,40 @@ final class PetitParserIdeService {
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {
+    final normalizedMode = mode.toLowerCase();
+    if (normalizedMode != 'static' && normalizedMode != 'live') {
+      throw ArgumentError.value(
+        mode,
+        'mode',
+        'Unsupported playground mode "$mode". Expected "static" or "live".',
+      );
+    }
+
+    if (normalizedMode == 'live') {
+      if (!allowLiveDart) {
+        throw ArgumentError(
+          'Live Dart Mode is disabled. Pass allowLiveDart: true in a trusted '
+          'workspace to execute project Dart code.',
+        );
+      }
+      return _runLiveDartPlayground(
+        filePath: filePath,
+        input: input,
+        grammarName: grammarName,
+        ruleName: ruleName,
+        parserName: parserName,
+        factoryExpression: factoryExpression,
+        factories: factories,
+        optimized: optimized,
+        labeledOnly: labeledOnly,
+        maxSteps: maxSteps,
+        maxTraceNodes: maxTraceNodes,
+        maxProgressPoints: maxProgressPoints,
+        timeout: timeout,
+        cancelToken: cancelToken,
+      );
+    }
+
     final bundle = await workspace.resolveLibrary(filePath);
     final config = StaticPlaygroundConfig(
       maxSteps: maxSteps,
@@ -658,6 +733,175 @@ final class PetitParserIdeService {
     }
 
     return _serializePlaygroundResult(result, bundle);
+  }
+
+  Future<Map<String, Object?>> _runLiveDartPlayground({
+    required String filePath,
+    required String input,
+    String? grammarName,
+    String? ruleName,
+    String? parserName,
+    String? factoryExpression,
+    Map<String, String>? factories,
+    required bool optimized,
+    required bool labeledOnly,
+    required int maxSteps,
+    required int maxTraceNodes,
+    required int maxProgressPoints,
+    Duration? timeout,
+    CancellationToken? cancelToken,
+  }) async {
+    final bundle = await workspace.resolveLibrary(filePath);
+    final eligibility = LiveDartEligibilityChecker.check(
+      bundle: bundle,
+      workspace: workspace,
+      grammarName: grammarName,
+      ruleName: ruleName,
+      parserName: parserName,
+      factoryExpression: factoryExpression,
+      factories: factories,
+    );
+    if (!eligibility.eligible) {
+      throw ArgumentError(
+        eligibility.message ??
+            'Target is not eligible for Live Dart Mode (${eligibility.reasonKind}).',
+      );
+    }
+
+    final output = await liveDartPool.run(
+      eligibility: eligibility,
+      input: input,
+      grammarName: grammarName,
+      ruleName: eligibility.isGrammarTarget
+          ? eligibility.resolvedRuleName
+          : null,
+      optimized: optimized,
+      labeledOnly: labeledOnly,
+      maxSteps: maxSteps,
+      maxTraceNodes: maxTraceNodes,
+      maxProgressPoints: maxProgressPoints,
+      timeout: timeout,
+      cancelToken: cancelToken,
+    );
+
+    final payload = Map<String, Object?>.from(output.payload);
+
+    // Map production rule names back to exact Dart definition spans for
+    // clickable Trace / Diagnose / Profile / Backtrack jump buttons.
+    final ruleSpans = <String, Map<String, Object?>>{};
+    if (eligibility.isGrammarTarget && bundle.evaluation.grammars.isNotEmpty) {
+      try {
+        final grammar = _selectGrammar(bundle, grammarName);
+        for (final ruleKey in grammar.rules.keys) {
+          final span = grammar.origins.ruleDefinitions[ruleKey];
+          if (span != null) {
+            ruleSpans[ruleKey.name] = bundle.serializeSpan(span);
+          }
+        }
+      } catch (_) {
+        // Fall back without rule span enrichment if grammar wasn't matched.
+      }
+    }
+
+    if (ruleSpans.isNotEmpty) {
+      _attachSpansToLivePayload(payload, ruleSpans);
+    }
+
+    // Render the identical theme-aware Progress SVG chart in Dart.
+    final rawProgress = payload['progress'] as List<Object?>? ?? const [];
+    final progressPoints = <PlaygroundProgressPoint>[
+      for (final item in rawProgress)
+        if (item is Map)
+          PlaygroundProgressPoint(
+            step: (item['step'] as num?)?.toInt() ?? 0,
+            position: (item['position'] as num?)?.toInt() ?? 0,
+            isSuccess: item['isSuccess'] == true,
+            ruleLabel: item['ruleLabel'] as String? ?? '',
+          ),
+    ];
+    final totalSteps = (payload['totalSteps'] as num?)?.toInt() ?? 0;
+    final progressSvg = renderProgressSvg(
+      progressPoints,
+      inputLength: input.length,
+      totalSteps: totalSteps,
+    );
+
+    payload['mode'] = 'live';
+    payload['warmRunnerReused'] = output.warmRunnerReused;
+    payload['hasUnsavedChanges'] = eligibility.hasUnsavedChanges;
+    payload['unsavedFiles'] = eligibility.unsavedFiles;
+    payload['progressSvg'] = progressSvg;
+    return payload;
+  }
+
+  static void _attachSpansToLivePayload(
+    Map<String, Object?> payload,
+    Map<String, Map<String, Object?>> ruleSpans,
+  ) {
+    void enrichTraceList(Object? list) {
+      if (list is! List) return;
+      for (final item in list) {
+        if (item is! Map) continue;
+        final ruleName = item['ruleName'];
+        if (ruleName is String && ruleSpans.containsKey(ruleName)) {
+          item['originSpan'] = ruleSpans[ruleName];
+        }
+        enrichTraceList(item['children']);
+      }
+    }
+
+    enrichTraceList(payload['trace']);
+
+    final profile = payload['profile'];
+    if (profile is List) {
+      for (final item in profile) {
+        if (item is Map) {
+          final ruleName = item['ruleName'];
+          if (ruleName is String && ruleSpans.containsKey(ruleName)) {
+            item['originSpan'] = ruleSpans[ruleName];
+          }
+        }
+      }
+    }
+
+    final backtrack = payload['backtrackHotspots'];
+    if (backtrack is List) {
+      for (final item in backtrack) {
+        if (item is Map) {
+          final ruleName = item['ruleName'];
+          if (ruleName is String && ruleSpans.containsKey(ruleName)) {
+            item['originSpan'] = ruleSpans[ruleName];
+          }
+        }
+      }
+    }
+
+    final diagnose = payload['diagnose'];
+    if (diagnose is List) {
+      for (final item in diagnose) {
+        if (item is Map) {
+          final stack = item['ruleStack'];
+          if (stack is List && stack.isNotEmpty) {
+            final top = stack.last;
+            if (top is String && ruleSpans.containsKey(top)) {
+              item['originSpan'] = ruleSpans[top];
+            }
+          }
+        }
+      }
+    }
+
+    final fatals = payload['fatalErrors'];
+    if (fatals is List) {
+      for (final item in fatals) {
+        if (item is Map) {
+          final owner = item['owningRule'];
+          if (owner is String && ruleSpans.containsKey(owner)) {
+            item['span'] = ruleSpans[owner];
+          }
+        }
+      }
+    }
   }
 
   /// Synthesizes verified sample input strings using min-depth DP directly over
@@ -1080,8 +1324,10 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Disposes workspace analysis contexts and worker isolates.
+  /// Disposes workspace analysis contexts, worker isolates, and warm Live Dart
+  /// runners.
   Future<void> dispose() async {
+    await liveDartPool.dispose();
     await workerPool.dispose();
     await workspace.dispose();
   }
@@ -1159,6 +1405,7 @@ final class PetitParserIdeService {
     };
 
     return {
+      'mode': 'static',
       'targetLabel': r.targetLabel,
       'inputLength': r.inputLength,
       'isSuccess': r.isSuccess,

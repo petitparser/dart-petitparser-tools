@@ -5,6 +5,11 @@ import { describe, it } from 'node:test';
 
 import { buildCodeLensSpecs } from '../src/codeLensFormat';
 import { findRuleAtPosition } from '../src/cursorMatch';
+import {
+  canConfigureFactoryForReason,
+  evaluateLiveDartAccess,
+  sanitizeLiveDartFactories,
+} from '../src/liveDartPolicy';
 import { InspectGrammarResult, looksLikePetitParserDart } from '../src/types';
 import {
   clampScale,
@@ -341,5 +346,69 @@ describe('CodeLens formatting with incoming and outgoing references', () => {
     assert.equal(specs.length, 1);
     assert.equal(specs[0].title, 'macro (1) · 3 in');
     assert.ok(specs[0].tooltip?.includes('3 ref1..ref9 call sites'));
+  });
+});
+
+describe('Live Dart Mode Workspace Trust, opt-in policy & factory sanitization', () => {
+  it('blocks Live Dart Mode whenever workspace is untrusted, even if setting or session flag is true', () => {
+    const blocked1 = evaluateLiveDartAccess({
+      isWorkspaceTrusted: false,
+      settingAllowLiveDart: false,
+      sessionApproved: false,
+    });
+    assert.equal(blocked1.status, 'blocked_untrusted');
+
+    const blocked2 = evaluateLiveDartAccess({
+      isWorkspaceTrusted: false,
+      settingAllowLiveDart: true,
+      sessionApproved: true,
+    });
+    assert.equal(blocked2.status, 'blocked_untrusted');
+  });
+
+  it('requires explicit opt-in or setting in trusted workspaces before allowing Live Dart Mode', () => {
+    const needsOptIn = evaluateLiveDartAccess({
+      isWorkspaceTrusted: true,
+      settingAllowLiveDart: false,
+      sessionApproved: false,
+    });
+    assert.equal(needsOptIn.status, 'needs_opt_in');
+
+    assert.equal(
+      evaluateLiveDartAccess({
+        isWorkspaceTrusted: true,
+        settingAllowLiveDart: true,
+        sessionApproved: false,
+      }).status,
+      'allowed',
+    );
+    assert.equal(
+      evaluateLiveDartAccess({
+        isWorkspaceTrusted: true,
+        settingAllowLiveDart: false,
+        sessionApproved: true,
+      }).status,
+      'allowed',
+    );
+  });
+
+  it('distinguishes factory-configurable reasons and sanitizes petitparser.liveDart.factories', () => {
+    assert.equal(canConfigureFactoryForReason('non_zero_arg_constructor'), true);
+    assert.equal(canConfigureFactoryForReason('abstract_class'), true);
+    assert.equal(canConfigureFactoryForReason('generic_class'), true);
+    assert.equal(canConfigureFactoryForReason('private_class'), true);
+    assert.equal(canConfigureFactoryForReason('flutter_import'), false);
+    assert.equal(canConfigureFactoryForReason('missing_package_config'), false);
+
+    assert.deepEqual(
+      sanitizeLiveDartFactories({
+        ' CalcGrammar ': ' CalcGrammar(strict: true) ',
+        blank: '   ',
+        badType: 42,
+      }),
+      { CalcGrammar: 'CalcGrammar(strict: true)' },
+    );
+    assert.deepEqual(sanitizeLiveDartFactories(null), {});
+    assert.deepEqual(sanitizeLiveDartFactories(['not', 'an', 'object']), {});
   });
 });

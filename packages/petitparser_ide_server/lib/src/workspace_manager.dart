@@ -20,6 +20,7 @@ final class ResolvedGrammarBundle {
   ResolvedGrammarBundle({
     required this.libraryPath,
     required this.contextRoot,
+    required this.libraryElement,
     required this.primaryUnits,
     required this.supplementaryUnits,
     required this.lineInfos,
@@ -34,6 +35,9 @@ final class ResolvedGrammarBundle {
 
   /// Enclosing Dart package or Pub Workspace root.
   final String contextRoot;
+
+  /// Resolved analyzer element for the defining library.
+  final LibraryElement libraryElement;
 
   /// Compilation units of the target library (defining unit + `part` files).
   final List<CompilationUnit> primaryUnits;
@@ -232,6 +236,7 @@ final class WorkspaceAnalysisManager {
       final bundle = ResolvedGrammarBundle(
         libraryPath: libraryPath,
         contextRoot: root,
+        libraryElement: resolvedLib.element,
         primaryUnits: List.unmodifiable(primaryUnits),
         supplementaryUnits: List.unmodifiable(supplementaryUnits),
         lineInfos: Map.unmodifiable(lineInfos),

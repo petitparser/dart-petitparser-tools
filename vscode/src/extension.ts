@@ -202,6 +202,24 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     ),
     vscode.commands.registerCommand(
+      'petitparser.configureLiveDartFactory',
+      async (arg?: unknown) => {
+        const target = resolveCommandTarget(arg, productionsProvider);
+        await playground.configureLiveDartFactory(target ?? undefined);
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.restartLiveDartRunner',
+      async () => {
+        if (serverClient.isRunning) {
+          await serverClient.disposeLiveDartRunners();
+        }
+        void vscode.window.showInformationMessage(
+          'Warm Live Dart runners stopped; a fresh runner will start on the next Live Dart run.',
+        );
+      },
+    ),
+    vscode.commands.registerCommand(
       'petitparser.inspectRule',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
@@ -394,9 +412,11 @@ export function activate(context: vscode.ExtensionContext): void {
       const doc = event.document;
       if (doc.languageId !== 'dart' || doc.uri.scheme !== 'file') return;
       const text = doc.getText();
-      if (!looksLikePetitParserDart(text)) return;
-
       const filePath = doc.uri.fsPath;
+      const isPetitParser = looksLikePetitParserDart(text);
+      const watchedByPlayground = playground.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByPlayground) return;
+
       const existingTimer = overlayTimers.get(filePath);
       if (existingTimer) clearTimeout(existingTimer);
 
@@ -407,19 +427,22 @@ export function activate(context: vscode.ExtensionContext): void {
           void (async () => {
             try {
               await serverClient.syncOverlay(filePath, doc.getText());
-              codeLensProvider.refresh();
-              const activeOrVisible =
-                vscode.window.activeTextEditor?.document.uri.fsPath === filePath
-                  ? vscode.window.activeTextEditor
-                  : vscode.window.visibleTextEditors.find(
-                      (e) => e.document.uri.fsPath === filePath,
-                    );
-              if (activeOrVisible) {
-                await productionsProvider.refreshForEditor(activeOrVisible);
-                await ruleInspectorProvider.refresh();
+              if (isPetitParser) {
+                codeLensProvider.refresh();
+                const activeOrVisible =
+                  vscode.window.activeTextEditor?.document.uri.fsPath ===
+                  filePath
+                    ? vscode.window.activeTextEditor
+                    : vscode.window.visibleTextEditors.find(
+                        (e) => e.document.uri.fsPath === filePath,
+                      );
+                if (activeOrVisible) {
+                  await productionsProvider.refreshForEditor(activeOrVisible);
+                  await ruleInspectorProvider.refresh();
+                }
+                await visualizer.refreshIfShowing(filePath);
               }
-              await visualizer.refreshIfShowing(filePath);
-              await playground.refreshIfShowing(filePath);
+              await playground.notifyDocumentChanged(filePath);
             } catch {
               // Transient edit errors are ignored until next keystroke.
             }
@@ -438,24 +461,28 @@ export function activate(context: vscode.ExtensionContext): void {
         clearTimeout(pendingTimer);
         overlayTimers.delete(filePath);
       }
-      if (!looksLikePetitParserDart(doc.getText())) {
+      const isPetitParser = looksLikePetitParserDart(doc.getText());
+      const watchedByPlayground = playground.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByPlayground) {
         void serverClient.removeOverlay(filePath);
         return;
       }
       void serverClient.removeOverlay(filePath).then(async () => {
-        codeLensProvider.refresh();
-        const activeOrVisible =
-          vscode.window.activeTextEditor?.document.uri.fsPath === filePath
-            ? vscode.window.activeTextEditor
-            : vscode.window.visibleTextEditors.find(
-                (e) => e.document.uri.fsPath === filePath,
-              );
-        if (activeOrVisible) {
-          await productionsProvider.refreshForEditor(activeOrVisible);
-          await ruleInspectorProvider.refresh();
+        if (isPetitParser) {
+          codeLensProvider.refresh();
+          const activeOrVisible =
+            vscode.window.activeTextEditor?.document.uri.fsPath === filePath
+              ? vscode.window.activeTextEditor
+              : vscode.window.visibleTextEditors.find(
+                  (e) => e.document.uri.fsPath === filePath,
+                );
+          if (activeOrVisible) {
+            await productionsProvider.refreshForEditor(activeOrVisible);
+            await ruleInspectorProvider.refresh();
+          }
+          await visualizer.refreshIfShowing(filePath);
         }
-        await visualizer.refreshIfShowing(filePath);
-        await playground.refreshIfShowing(filePath);
+        await playground.notifyDocumentSaved(filePath);
       });
     }),
 
@@ -488,10 +515,17 @@ export function activate(context: vscode.ExtensionContext): void {
           void serverClient.restart().catch(() => undefined);
         }
       }
+      if (
+        event.affectsConfiguration('petitparser.playground') ||
+        event.affectsConfiguration('petitparser.liveDart')
+      ) {
+        void playground.notifyConfigurationChanged();
+      }
     }),
 
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       void onboarding.maybePromptForOnboarding();
+      playground.notifyWorkspaceTrustChanged();
     }),
 
     {

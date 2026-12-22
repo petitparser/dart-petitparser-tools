@@ -21,12 +21,14 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
   - **Railroad Diagram:** Active Rule or All Rules view, Optimized toggle, cursor-anchored pan/zoom SVG canvas, bidirectional click-to-jump to Dart spans, and **Export SVG** (computed and rendered in Dart via `petitparser_static_analysis`).
   - **Dependency Graph:** Four Dart-computed layouts (`layered`, `stress`, `tree`, `radial` rendered in `petitparser_static_analysis` and served over JSON-RPC), `All` / `±1 hop` / `±2 hops` neighborhood focus, SCC cycle highlighting, and **Export SVG / DOT / Mermaid**.
   - **Optimizer Diff:** Node-count reduction metrics, before/after Railroad SVG preview, rule summaries, and clickable rewrite spans.
-- **Static Mode Playground Webview (`ViewColumn.Beside`):**
-  - Safe zero-arbitrary-code-execution Static Mode powered by `petitparser_ide_server`'s cancelable worker `Isolate`, with explicit transparency banners for `OpaqueParser` / skipped runtime actions (`.where`, `.map`, `.callCC`, `.optionalWith`).
+- **Dual-Mode Playground Webview (`ViewColumn.Beside`):**
+  - **Static Mode (Default):** Safe zero-arbitrary-code-execution mode powered by `petitparser_ide_server`'s cancelable worker `Isolate`, with explicit transparency banners for `OpaqueParser` / skipped runtime actions (`.where`, `.map`, `.callCC`, `.optionalWith`).
+  - **Opt-In Live Dart Mode:** Strictly gated behind **both** VS Code Workspace Trust and explicit opt-in (`petitparser.playground.allowLiveDart` or per-session consent). Runs static `ClassElement` eligibility checks upfront (surfacing actionable notices and a one-click **Configure Factory...** QuickPick backed by `petitparser.liveDart.factories` for non-zero-arg, abstract, or generic classes, and clean fallback for Flutter/private targets), executes real `.map`/`.where`/custom `Parser` code inside a warm resident runner under `.dart_tool/petitparser_ide/`, displays structured Dart AST trees + captured `print()` output + live `Analyzer(liveParser)` reflection, and shows an explicit **Save & Refresh** reminder when Dart buffers are dirty.
   - **Generate Sample** (min-depth DP synthesis directly over the evaluated `Parser` graph, populating a selectable batch of verified samples in one click) and **Save Sample as Unit Test** (auto-detecting `package:checks` vs. `package:test` from `pubspec.yaml`, creating a new `test/..._test.dart`, surgically appending to an existing `group(...)`/`main()`, or opening an untitled preview).
   - Six lazy-rendered diagnostic tabs: **Result**, **Trace**, **Diagnose**, **Profile**, **Backtrack & Heatmap**, and **Progress Chart**.
-- **Read-Only Static MCP Registration (`McpServerDefinitionProvider`):**
-  - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled`), exposing `petitparser_discover_parsers`, `petitparser_inspect_grammar`, `petitparser_rule_sets`, `petitparser_dependency_graph`, `petitparser_optimizer_diff`, `petitparser_run_sample`, and `petitparser_generate_samples`.
+- **MCP Server Registration (`McpServerDefinitionProvider`):**
+  - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled` in strictly read-only Static Mode), exposing `petitparser_discover_parsers`, `petitparser_inspect_grammar`, `petitparser_rule_sets`, `petitparser_dependency_graph`, `petitparser_optimizer_diff`, `petitparser_run_sample`, and `petitparser_generate_samples`.
+  - Optionally passes `--allow-live-dart` only when **both** Workspace Trust and the restricted setting `petitparser.mcp.allowLiveDart` are enabled.
 
 ## Settings
 
@@ -35,7 +37,10 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 | `petitparser.codeLens.enabled` | `true` | Enable inline CodeLens actions and badges on PetitParser Dart declarations. |
 | `petitparser.onboarding.promptToEnableAnalyzerPlugin` | `true` | Prompt once per trusted workspace when `petitparser_analyzer_plugin` is not yet configured. |
 | `petitparser.onboarding.pluginVersion` | `^0.1.0` | Default version constraint written to `analysis_options.yaml`. |
-| `petitparser.mcp.enabled` | `true` | Register the read-only Static Mode `petitparser_mcp_server` lazily with VS Code MCP hosts. |
+| `petitparser.playground.allowLiveDart` | `false` | *(Restricted — requires Workspace Trust)* Allow opt-in Live Dart Mode execution in the Playground. |
+| `petitparser.liveDart.factories` | `{}` | *(Restricted — requires Workspace Trust)* Map from target key (`package:pkg/file.dart#MyGrammar`, `lib/file.dart#MyGrammar`, or `MyGrammar`) to a Dart factory expression for Live Dart Mode. |
+| `petitparser.mcp.enabled` | `true` | Register `petitparser_mcp_server` lazily with VS Code MCP hosts. |
+| `petitparser.mcp.allowLiveDart` | `false` | *(Restricted — requires Workspace Trust)* Pass `--allow-live-dart` to `petitparser_mcp_server` so AI agents can request `mode: "live"` in `petitparser_run_sample`. |
 | `petitparser.server.idleTimeoutSeconds` | `600` | Idle shutdown timeout for `petitparser_ide_server` (seconds; `0` disables). |
 | `petitparser.server.useCachedSnapshot` | `true` | Compile and cache Dart kernel snapshots (`.dill`) in `globalStorageUri` keyed by extension and SDK version. |
 | `petitparser.server.dartExecutable` | `""` | Optional override path to the Dart SDK executable. |

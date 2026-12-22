@@ -21,9 +21,11 @@ import {
   EXPECTED_IDE_PROTOCOL_VERSION,
   GenerateSamplesResult,
   InspectGrammarResult,
+  LiveDartEligibilityResult,
   looksLikePetitParserDart,
   OptimizerDiffResult,
   PingResult,
+  PlaygroundMode,
   PlaygroundResult,
   RailroadSvgResult,
   RuleSetsResult,
@@ -267,12 +269,34 @@ export class PetitParserServerClient implements vscode.Disposable {
     );
   }
 
+  async checkLiveDartEligibility(params: {
+    filePath: string;
+    grammarName?: string;
+    ruleName?: string;
+    parserName?: string;
+    factoryExpression?: string;
+    factories?: Record<string, string>;
+  }): Promise<LiveDartEligibilityResult> {
+    return this.request<LiveDartEligibilityResult>(
+      'petitparser/checkLiveDartEligibility',
+      params,
+    );
+  }
+
+  async disposeLiveDartRunners(): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('petitparser/disposeLiveDartRunners');
+  }
+
   async runPlaygroundCancelable(params: {
     filePath: string;
     input: string;
     grammarName?: string;
     ruleName?: string;
     parserName?: string;
+    mode?: PlaygroundMode;
+    allowLiveDart?: boolean;
+    factoryExpression?: string;
+    factories?: Record<string, string>;
     optimized?: boolean;
     labeledOnly?: boolean;
     maxSteps?: number;
