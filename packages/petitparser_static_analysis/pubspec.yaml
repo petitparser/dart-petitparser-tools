@@ -1,7 +1,19 @@
 name: petitparser_static_analysis
-description: Shared pure-Dart static analysis core for PetitParser tooling.
 version: 0.1.0
 resolution: workspace
+
+homepage: https://petitparser.github.io
+repository: https://github.com/petitparser/dart-petitparser-tools/tree/main/packages/petitparser_static_analysis
+issue_tracker: https://github.com/petitparser/dart-petitparser-tools/issues
+description: >-
+  Pure-Dart static analysis, symbolic grammar evaluation, railroad SVG,
+  dependency graphs, sample generation, and static Play core for PetitParser.
+topics:
+  - petitparser
+  - parser
+  - grammar
+  - static-analysis
+  - peg
 
 environment:
   sdk: ^3.14.0

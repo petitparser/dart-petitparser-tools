@@ -1,5 +1,6 @@
 .vscode/**
 src/**
+scripts/**
 test/**
 dist-test/**
 node_modules/**
@@ -8,3 +9,7 @@ esbuild.mjs
 **/*.map
 **/*.ts
 *.vsix
+server/analysis_options.yaml
+server/**/.dart_tool/**
+server/**/pubspec.lock
+server/**/test/**

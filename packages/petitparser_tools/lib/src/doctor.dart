@@ -110,8 +110,7 @@ abstract final class Doctor {
         DoctorCheck(
           status: CheckStatus.error,
           title: 'Dart SDK',
-          detail:
-              '${formatVersion(dartVersion)} is below the minimum '
+          detail: '${formatVersion(dartVersion)} is below the minimum '
               '${formatVersion(ToolConstants.minDartSdk)} required for '
               'analysis_server_plugin.',
         ),
@@ -151,8 +150,7 @@ abstract final class Doctor {
           : const DoctorCheck(
               status: CheckStatus.warning,
               title: 'PetitParser Dependency',
-              detail:
-                  'No petitparser dependency found in pubspec.yaml (plugin '
+              detail: 'No petitparser dependency found in pubspec.yaml (plugin '
                   'early-exits on non-PetitParser files).',
             ),
     );
@@ -164,7 +162,8 @@ abstract final class Doctor {
         const DoctorCheck(
           status: CheckStatus.error,
           title: 'analysis_options.yaml',
-          detail: 'Missing root analysis_options.yaml. Run `petitparser_tools init`.',
+          detail:
+              'Missing root analysis_options.yaml. Run `petitparser_tools init`.',
         ),
       );
     } else {
@@ -207,8 +206,7 @@ abstract final class Doctor {
           DoctorCheck(
             status: CheckStatus.warning,
             title: 'Nested plugins Declaration',
-            detail:
-                "'$rel' declares top-level 'plugins:', which triggers "
+            detail: "'$rel' declares top-level 'plugins:', which triggers "
                 "'plugins_in_inner_options' on Dart SDKs below 3.13.0; move "
                 "plugins to root analysis_options.yaml and use 'include:'.",
           ),
@@ -268,8 +266,7 @@ abstract final class Doctor {
         const DoctorCheck(
           status: CheckStatus.error,
           title: 'analysis_options.yaml',
-          detail:
-              'Root analysis_options.yaml is empty or not a YAML map. Run '
+          detail: 'Root analysis_options.yaml is empty or not a YAML map. Run '
               '`petitparser_tools init`.',
         ),
       );
@@ -310,8 +307,7 @@ abstract final class Doctor {
         const DoctorCheck(
           status: CheckStatus.error,
           title: 'Empty plugins Key',
-          detail:
-              "Bare empty 'plugins:' key disables all inherited plugins. "
+          detail: "Bare empty 'plugins:' key disables all inherited plugins. "
               'Run `petitparser_tools init` or remove the empty key.',
         ),
       );
@@ -327,8 +323,7 @@ abstract final class Doctor {
           const DoctorCheck(
             status: CheckStatus.error,
             title: 'Analyzer Plugin',
-            detail:
-                '${ToolConstants.pluginPackageName} is missing a source '
+            detail: '${ToolConstants.pluginPackageName} is missing a source '
                 "('version:', 'path:', or 'git:') and is silently ignored by "
                 'the Dart analyzer.',
           ),
@@ -338,8 +333,7 @@ abstract final class Doctor {
           const DoctorCheck(
             status: CheckStatus.ok,
             title: 'Analyzer Plugin',
-            detail:
-                '${ToolConstants.pluginPackageName} is configured in root '
+            detail: '${ToolConstants.pluginPackageName} is configured in root '
                 'analysis_options.yaml.',
           ),
         );
@@ -349,8 +343,7 @@ abstract final class Doctor {
         const DoctorCheck(
           status: CheckStatus.error,
           title: 'Analyzer Plugin',
-          detail:
-              '${ToolConstants.pluginPackageName} is not configured. Run '
+          detail: '${ToolConstants.pluginPackageName} is not configured. Run '
               '`petitparser_tools init`.',
         ),
       );

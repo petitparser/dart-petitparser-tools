@@ -7,6 +7,8 @@ import 'package:checks/checks.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
 import 'package:test/test.dart';
 
+import 'test_helpers.dart';
+
 Future<List<ResolvedUnitResult>> _resolveFiles(
   Directory tempDir,
   Map<String, String> files,
@@ -40,7 +42,7 @@ void main() {
 
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('pp_play_disc_test_');
-    final workspaceConfig = File('.dart_tool/package_config.json');
+    final workspaceConfig = locateWorkspacePackageConfig();
     File('${tempDir.path}/.dart_tool/package_config.json')
       ..createSync(recursive: true)
       ..writeAsStringSync(workspaceConfig.readAsStringSync());

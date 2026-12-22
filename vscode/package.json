@@ -5,6 +5,15 @@
   "publisher": "lukas-renggli",
   "version": "0.3.0",
   "license": "MIT",
+  "homepage": "https://github.com/petitparser/dart-petitparser-tools#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/petitparser/dart-petitparser-tools.git",
+    "directory": "vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/petitparser/dart-petitparser-tools/issues"
+  },
   "icon": "resources/petitparser.png",
   "engines": {
     "vscode": "^1.102.0"
@@ -361,8 +370,11 @@
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
+    "bundle:server": "node scripts/bundle-server.mjs",
+    "vscode:prepublish": "npm run build -- --production && npm run bundle:server",
+    "package": "vsce package --no-dependencies",
     "test": "node esbuild.mjs --tests && node --test dist-test/*.test.cjs",
-    "clean": "rm -rf dist dist-test"
+    "clean": "rm -rf dist dist-test server *.vsix"
   },
   "dependencies": {
     "yaml": "^2.7.0"

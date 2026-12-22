@@ -18,7 +18,9 @@ void main() {
     tempDir.deleteSync(recursive: true);
   });
 
-  test('Pub Workspace upward walk, nested shadowing detection, --fix-nested, and doctor', () async {
+  test(
+      'Pub Workspace upward walk, nested shadowing detection, --fix-nested, and doctor',
+      () async {
     // Workspace root with two member packages and a shadowing nested options file.
     File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: my_ws
@@ -246,7 +248,9 @@ dependencies:
     },
   );
 
-  test('detects source-less plugin, bare nested plugins:, nested plugins on <3.13, and remove --dry-run wording', () async {
+  test(
+      'detects source-less plugin, bare nested plugins:, nested plugins on <3.13, and remove --dry-run wording',
+      () async {
     File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: sample
 dependencies:

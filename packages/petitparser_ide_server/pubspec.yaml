@@ -1,9 +1,19 @@
 name: petitparser_ide_server
-description: >-
-  Companion IDE JSON-RPC and MCP server for PetitParser visualizers,
-  cross-library grammar analysis, parser discovery, and interactive Play.
 version: 0.1.0
 resolution: workspace
+
+homepage: https://petitparser.github.io
+repository: https://github.com/petitparser/dart-petitparser-tools/tree/main/packages/petitparser_ide_server
+issue_tracker: https://github.com/petitparser/dart-petitparser-tools/issues
+description: >-
+  Companion IDE JSON-RPC and MCP stdio server for PetitParser visualizers,
+  cross-library grammar analysis, parser discovery, and interactive Play.
+topics:
+  - petitparser
+  - parser
+  - grammar
+  - mcp
+  - devtools
 
 environment:
   sdk: ^3.14.0

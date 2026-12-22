@@ -11,11 +11,50 @@ import 'package:petitparser_ide_server/petitparser_ide_server.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
+File _locateWorkspacePackageConfig() {
+  final isolateConfig = Isolate.packageConfigSync;
+  if (isolateConfig != null && isolateConfig.isScheme('file')) {
+    final file = File.fromUri(isolateConfig);
+    if (file.existsSync()) return file;
+  }
+  var current = Directory.current.absolute.path;
+  while (true) {
+    final candidate = File(
+      p.join(current, '.dart_tool', 'package_config.json'),
+    );
+    if (candidate.existsSync()) return candidate;
+    final parent = p.dirname(current);
+    if (parent == current) {
+      throw StateError(
+        'Could not locate workspace .dart_tool/package_config.json',
+      );
+    }
+    current = parent;
+  }
+}
+
+String _locateIdeServerBin(String scriptName) {
+  final localBin = File(p.join('bin', scriptName));
+  if (localBin.existsSync()) return localBin.absolute.path;
+  final workspaceRoot = _locateWorkspacePackageConfig().parent.parent.path;
+  final pkgBin = File(
+    p.join(
+      workspaceRoot,
+      'packages',
+      'petitparser_ide_server',
+      'bin',
+      scriptName,
+    ),
+  );
+  if (pkgBin.existsSync()) return pkgBin.absolute.path;
+  throw StateError('Could not locate bin/$scriptName');
+}
+
 /// Builds a realistic multi-file Dart package with cross-library mixins,
 /// standalone parsers, and inline/loop/closure parsers.
 Directory _createSamplePackage() {
   final dir = Directory.systemTemp.createTempSync('pp_ide_server_test_');
-  final workspaceConfig = File('.dart_tool/package_config.json');
+  final workspaceConfig = _locateWorkspacePackageConfig();
   File(p.join(dir.path, '.dart_tool', 'package_config.json'))
     ..createSync(recursive: true)
     ..writeAsStringSync(workspaceConfig.readAsStringSync());
@@ -857,9 +896,11 @@ class SlowGrammar extends GrammarDefinition {
     test('thin executables bin/petitparser_ide_server.dart and '
         'bin/petitparser_mcp_server.dart run over stdio', () async {
       // 1. IDE JSON-RPC mode (--framing=line).
+      final ideServerBin = _locateIdeServerBin('petitparser_ide_server.dart');
+      final mcpServerBin = _locateIdeServerBin('petitparser_mcp_server.dart');
       final ideProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_ide_server.dart',
+        ideServerBin,
         '--framing=line',
         '--idle-timeout=0',
       ]);
@@ -889,7 +930,7 @@ class SlowGrammar extends GrammarDefinition {
       // 2. Dedicated MCP executable bin/petitparser_mcp_server.dart.
       final mcpProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_mcp_server.dart',
+        mcpServerBin,
       ]);
       final mcpLines = mcpProc.stdout
           .transform(utf8.decoder)
@@ -922,7 +963,7 @@ class SlowGrammar extends GrammarDefinition {
       // 3. IDE server running in --mcp mode.
       final ideMcpProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_ide_server.dart',
+        ideServerBin,
         '--mcp',
         '--idle-timeout=0',
       ]);
@@ -965,7 +1006,7 @@ class SlowGrammar extends GrammarDefinition {
 
       final lspProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_ide_server.dart',
+        ideServerBin,
         '--idle-timeout=0',
       ]);
       final lspBytes = <int>[];
@@ -988,7 +1029,7 @@ class SlowGrammar extends GrammarDefinition {
       // 5. Automatic idle shutdown exits process with stdin still open.
       final idleProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_ide_server.dart',
+        ideServerBin,
         '--idle-timeout=1',
       ]);
       check(await idleProc.exitCode.timeout(const Duration(seconds: 15)))
@@ -998,7 +1039,7 @@ class SlowGrammar extends GrammarDefinition {
       // while stdin remains open.
       final mcpIdleProc = await Process.start(Platform.resolvedExecutable, [
         'run',
-        'packages/petitparser_ide_server/bin/petitparser_mcp_server.dart',
+        mcpServerBin,
         '--idle-timeout=1',
       ]);
       check(await mcpIdleProc.exitCode.timeout(const Duration(seconds: 15)))

@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import { JsonRpcProcessClient } from '../src/rpcTransport';
 import {
   buildServerLaunchSpec,
+  findExistingPackageConfigForPackage,
   resolveDartSdk,
   resolveServerLocation,
 } from '../src/sdkResolver';
@@ -966,6 +967,212 @@ class Holder {
       }
     } finally {
       fs.rmSync(globalStorageDir, { recursive: true, force: true });
+    }
+  });
+
+  it('universal VSIX bundled server works from strictly read-only extensionPath with spaces (snapshot, dart run, MCP, pruning, and error handling)', async () => {
+    const vscodeDir = path.join(REPO_ROOT, 'vscode');
+    execFileSync(process.execPath, [path.join(vscodeDir, 'scripts', 'bundle-server.mjs')], {
+      cwd: vscodeDir,
+      stdio: 'pipe',
+    });
+
+    const baseTmp = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pp isolated vsix '),
+    );
+    const isolatedExtDir = path.join(baseTmp, 'ext dir');
+    const isolatedStorageDir = path.join(baseTmp, 'storage dir');
+    fs.mkdirSync(isolatedExtDir, { recursive: true });
+    fs.mkdirSync(isolatedStorageDir, { recursive: true });
+
+    const chmodRecursive = (dir: string, mode: number): void => {
+      if (process.platform === 'win32') return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          chmodRecursive(full, mode);
+        } else {
+          fs.chmodSync(full, mode);
+        }
+      }
+      fs.chmodSync(dir, mode);
+    };
+
+    try {
+      const destServerDir = path.join(isolatedExtDir, 'server');
+      // Copy matching .vscodeignore so any IDE-created .dart_tool or
+      // staging analysis_options.yaml never leaks into the simulated VSIX.
+      fs.cpSync(path.join(vscodeDir, 'server'), destServerDir, {
+        recursive: true,
+        filter: (src) => {
+          const base = path.basename(src);
+          return (
+            base !== '.dart_tool' &&
+            base !== 'pubspec.lock' &&
+            base !== 'analysis_options.yaml'
+          );
+        },
+      });
+      chmodRecursive(isolatedExtDir, 0o555);
+
+      const location = resolveServerLocation({
+        extensionPath: isolatedExtDir,
+      });
+      assert.equal(location.kind, 'package');
+      assert.equal(
+        location.packageDir,
+        path.join(destServerDir, 'petitparser_ide_server'),
+      );
+      assert.equal(
+        findExistingPackageConfigForPackage(
+          location.packageDir!,
+          'petitparser_ide_server',
+        ),
+        null,
+      );
+
+      const staleEnvDir = path.join(
+        isolatedStorageDir,
+        'server-env',
+        'v0.0.1-stale',
+      );
+      fs.mkdirSync(staleEnvDir, { recursive: true });
+
+      const dartSdk = await resolveDartSdk({});
+
+      // 1. Non-snapshot mode (`useCachedSnapshot: false`) resolves into
+      //    writable globalStorageDir/server-env, prunes stale server-env,
+      //    and boots `dart run --packages=...` with spaces in paths!
+      const runSpec = await buildServerLaunchSpec({
+        binaryName: 'petitparser_ide_server',
+        extraArgs: ['--framing=lsp', '--idle-timeout=0'],
+        dartSdk,
+        serverLocation: location,
+        extensionVersion: '0.3.0-vsix-test',
+        globalStorageDir: isolatedStorageDir,
+        useCachedSnapshot: false,
+      });
+      assert.equal(runSpec.usedSnapshot, false);
+      assert.ok(
+        runSpec.args.some((a) => a.startsWith('--packages=')),
+        `Expected --packages= in dart run args: ${runSpec.args.join(' ')}`,
+      );
+      assert.equal(
+        fs.existsSync(staleEnvDir),
+        false,
+        'Stale server-env directory should be pruned even without snapshots',
+      );
+      const runClient = new JsonRpcProcessClient({
+        command: runSpec.command,
+        args: runSpec.args,
+        cwd: runSpec.cwd,
+      });
+      try {
+        const runPing = await runClient.sendRequest<PingResult>('petitparser/ping');
+        assert.equal(runPing.ok, true);
+      } finally {
+        await runClient.shutdown();
+      }
+
+      // 2. Lazy MCP definition listing (`allowCompile: false`) reuses the
+      //    materialized server-env package_config.json instead of pointing at
+      //    the read-only extension directory.
+      const mcpLazySpec = await buildServerLaunchSpec({
+        binaryName: 'petitparser_mcp_server',
+        extraArgs: ['--idle-timeout=0'],
+        dartSdk,
+        serverLocation: location,
+        extensionVersion: '0.3.0-vsix-test',
+        globalStorageDir: isolatedStorageDir,
+        useCachedSnapshot: true,
+        allowCompile: false,
+      });
+      assert.equal(mcpLazySpec.usedSnapshot, false);
+      assert.ok(
+        mcpLazySpec.args.some((a) => a.startsWith('--packages=')),
+        'Expected allowCompile: false to reuse existing server-env package_config.json',
+      );
+      assert.ok(
+        mcpLazySpec.cwd?.startsWith(path.join(isolatedStorageDir, 'server-env')),
+      );
+
+      // 3. Cached .dill snapshot compilation & boot for IDE server.
+      const spec = await buildServerLaunchSpec({
+        binaryName: 'petitparser_ide_server',
+        extraArgs: ['--framing=lsp', '--idle-timeout=0'],
+        dartSdk,
+        serverLocation: location,
+        extensionVersion: '0.3.0-vsix-test',
+        globalStorageDir: isolatedStorageDir,
+        useCachedSnapshot: true,
+      });
+      assert.equal(spec.usedSnapshot, true);
+      assert.ok(spec.snapshotPath && fs.existsSync(spec.snapshotPath));
+      // Extension directory must remain clean (never polluted with .dart_tool).
+      assert.equal(
+        fs.existsSync(
+          path.join(destServerDir, 'petitparser_ide_server', '.dart_tool'),
+        ),
+        false,
+      );
+
+      const client = new JsonRpcProcessClient({
+        command: spec.command,
+        args: spec.args,
+        cwd: isolatedStorageDir,
+      });
+      try {
+        const ping = await client.sendRequest<PingResult>('petitparser/ping');
+        assert.equal(ping.ok, true);
+        assert.equal(ping.protocolVersion, EXPECTED_IDE_PROTOCOL_VERSION);
+      } finally {
+        await client.shutdown();
+      }
+
+      // 4. Cached .dill snapshot compilation & MCP tool call from read-only VSIX.
+      const mcpSnapSpec = await buildServerLaunchSpec({
+        binaryName: 'petitparser_mcp_server',
+        extraArgs: ['--idle-timeout=0'],
+        dartSdk,
+        serverLocation: location,
+        extensionVersion: '0.3.0-vsix-test',
+        globalStorageDir: isolatedStorageDir,
+        useCachedSnapshot: true,
+      });
+      assert.equal(mcpSnapSpec.usedSnapshot, true);
+      assert.ok(mcpSnapSpec.snapshotPath && fs.existsSync(mcpSnapSpec.snapshotPath));
+
+      // 5. Failed bundled server dependency resolution (e.g. offline/bad SDK)
+      //    attempts `dart pub get` only ONCE and throws a clear actionable error.
+      const failStorageDir = path.join(baseTmp, 'fail storage');
+      const failLogs: string[] = [];
+      const badExecutable =
+        process.platform === 'win32' ? 'cmd.exe' : '/usr/bin/false';
+      await assert.rejects(
+        buildServerLaunchSpec({
+          binaryName: 'petitparser_ide_server',
+          extraArgs: [],
+          dartSdk: { ...dartSdk, executable: badExecutable },
+          serverLocation: location,
+          extensionVersion: '0.3.0-vsix-test',
+          globalStorageDir: failStorageDir,
+          useCachedSnapshot: true,
+          allowCompile: true,
+          log: (m) => failLogs.push(m),
+        }),
+        /Failed to resolve bundled petitparser_ide_server dependencies/,
+      );
+      const pubGetLogs = failLogs.filter((l) =>
+        l.includes('Resolving bundled petitparser_ide_server dependencies'),
+      );
+      assert.equal(
+        pubGetLogs.length,
+        1,
+        `Expected pub get to run only once on failure, got ${pubGetLogs.length}`,
+      );
+    } finally {
+      chmodRecursive(isolatedExtDir, 0o755);
+      fs.rmSync(baseTmp, { recursive: true, force: true });
     }
   });
 });

@@ -8,6 +8,14 @@ import { parseDartVersion } from './onboardingCore';
 
 const execFileAsync = promisify(execFile);
 const inFlightCompiles = new Map<string, Promise<void>>();
+const inFlightEnvSetups = new Map<string, Promise<string>>();
+
+class BundledServerResolutionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BundledServerResolutionError';
+  }
+}
 
 export interface DartSdkInfo {
   executable: string;
@@ -254,13 +262,44 @@ export async function buildServerLaunchSpec(options: {
 
   const packageDir = serverLocation.packageDir;
   const entryScript = path.join(packageDir, 'bin', `${binaryName}.dart`);
+  const sdkTag = dartSdk.version ? dartSdk.version.join('.') : 'unknown-sdk';
+  const fingerprint = computePackageFingerprint(packageDir);
+  const cacheKey = sanitizeCacheKey(
+    `v${extensionVersion}-dart${sdkTag}-${fingerprint}`,
+  );
+
+  // If `packageDir` lives inside a read-only VSIX bundle without a resolved
+  // `.dart_tool/package_config.json`, materialize a writable package resolution
+  // directory inside `globalStorageDir/server-env/<cacheKey>/`.
+  const hasLocalPackageConfig =
+    findExistingPackageConfigForPackage(packageDir, 'petitparser_ide_server') !==
+    null;
+  let explicitPackagesPath: string | undefined;
+  let packagesAttempted = false;
+  let packagesError: unknown;
+  const resolvePackagesIfNeeded = async (): Promise<string | undefined> => {
+    if (hasLocalPackageConfig || !globalStorageDir) return undefined;
+    if (packagesAttempted) {
+      if (packagesError !== undefined) throw packagesError;
+      return explicitPackagesPath;
+    }
+    packagesAttempted = true;
+    try {
+      explicitPackagesPath = await ensureBundledServerPackageConfig({
+        packageDir,
+        dartSdk,
+        globalStorageDir,
+        cacheKey,
+        log,
+      });
+      return explicitPackagesPath;
+    } catch (err) {
+      packagesError = err;
+      throw err;
+    }
+  };
 
   if (useCachedSnapshot && globalStorageDir) {
-    const sdkTag = dartSdk.version ? dartSdk.version.join('.') : 'unknown-sdk';
-    const fingerprint = computePackageFingerprint(packageDir);
-    const cacheKey = sanitizeCacheKey(
-      `v${extensionVersion}-dart${sdkTag}-${fingerprint}`,
-    );
     const snapshotsRoot = path.join(globalStorageDir, 'snapshots');
     const cacheDir = path.join(snapshotsRoot, cacheKey);
     const snapshotPath = path.join(cacheDir, `${binaryName}.dill`);
@@ -281,17 +320,25 @@ export async function buildServerLaunchSpec(options: {
         let compilePromise = inFlightCompiles.get(snapshotPath);
         if (!compilePromise) {
           compilePromise = (async () => {
+            const packagesFile = await resolvePackagesIfNeeded();
             fs.mkdirSync(cacheDir, { recursive: true });
             const tmpSnapshot = `${snapshotPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
             log?.(
               `Compiling cached Dart kernel snapshot for ${binaryName} (${cacheKey})...`,
             );
+            const compileArgs = [
+              'compile',
+              'kernel',
+              ...(packagesFile ? [`--packages=${packagesFile}`] : []),
+              entryScript,
+              '-o',
+              tmpSnapshot,
+            ];
             try {
-              await execFileAsync(
-                dartSdk.executable,
-                ['compile', 'kernel', entryScript, '-o', tmpSnapshot],
-                { cwd: packageDir, timeout: 60000 },
-              );
+              await execFileAsync(dartSdk.executable, compileArgs, {
+                cwd: packagesFile ? path.dirname(path.dirname(packagesFile)) : packageDir,
+                timeout: 120000,
+              });
               fs.renameSync(tmpSnapshot, snapshotPath);
               pruneStaleSnapshots(snapshotsRoot, cacheKey, log);
             } catch (err) {
@@ -313,11 +360,47 @@ export async function buildServerLaunchSpec(options: {
           description: `compiled snapshot (${cacheKey}/${binaryName}.dill)`,
         };
       } catch (err) {
+        if (err instanceof BundledServerResolutionError) {
+          throw err;
+        }
         log?.(
           `Cached snapshot compilation failed for ${binaryName}; falling back to 'dart run': ${String(err)}`,
         );
       }
     }
+  }
+
+  let runPackagesFile: string | undefined;
+  if (!hasLocalPackageConfig && globalStorageDir) {
+    if (allowCompile) {
+      runPackagesFile = await resolvePackagesIfNeeded();
+    } else {
+      // Reuse an already-materialized server-env package_config.json without
+      // triggering `dart pub get` during lazy MCP definition listing.
+      const cachedEnvConfig = path.join(
+        globalStorageDir,
+        'server-env',
+        cacheKey,
+        '.dart_tool',
+        'package_config.json',
+      );
+      if (fs.existsSync(cachedEnvConfig)) {
+        runPackagesFile = cachedEnvConfig;
+      }
+    }
+  }
+
+  if (runPackagesFile) {
+    // Invoke the Dart VM directly with `--packages=...` (NOT `dart run`, which
+    // runs `pub ensurePubspecResolved` and attempts to write `pubspec.lock`
+    // into the read-only extension bundle directory).
+    return {
+      command: dartSdk.executable,
+      args: [`--packages=${runPackagesFile}`, entryScript, ...extraArgs],
+      cwd: path.dirname(path.dirname(runPackagesFile)),
+      usedSnapshot: false,
+      description: `dart --packages bin/${binaryName}.dart`,
+    };
   }
 
   return {
@@ -327,6 +410,121 @@ export async function buildServerLaunchSpec(options: {
     usedSnapshot: false,
     description: `dart run bin/${binaryName}.dart`,
   };
+}
+
+/**
+ * Walks upward from `packageDir` checking whether a `.dart_tool/package_config.json`
+ * already resolves `packageName` (true inside a local monorepo checkout, false
+ * inside an installed universal VSIX).
+ */
+export function findExistingPackageConfigForPackage(
+  packageDir: string,
+  packageName: string,
+): string | null {
+  let current = path.resolve(packageDir);
+  while (true) {
+    const candidate = path.join(current, '.dart_tool', 'package_config.json');
+    if (fs.existsSync(candidate)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+          packages?: Array<{ name?: string }>;
+        };
+        if (parsed.packages?.some((pkg) => pkg.name === packageName)) {
+          return candidate;
+        }
+      } catch {
+        // Ignore malformed package_config.json and continue walking up.
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/**
+ * Prepares a writable pub resolution directory under
+ * `<globalStorageDir>/server-env/<cacheKey>/` pointing at the read-only bundled
+ * `petitparser_ide_server` package, runs `dart pub get --no-precompile`, and
+ * returns the resulting `.dart_tool/package_config.json` path.
+ */
+async function ensureBundledServerPackageConfig(options: {
+  packageDir: string;
+  dartSdk: DartSdkInfo;
+  globalStorageDir: string;
+  cacheKey: string;
+  log?: (message: string) => void;
+}): Promise<string> {
+  const envDir = path.join(options.globalStorageDir, 'server-env', options.cacheKey);
+  const packageConfigPath = path.join(envDir, '.dart_tool', 'package_config.json');
+  if (fs.existsSync(packageConfigPath)) {
+    return packageConfigPath;
+  }
+
+  const existingPromise = inFlightEnvSetups.get(packageConfigPath);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const setupPromise = (async () => {
+    fs.mkdirSync(envDir, { recursive: true });
+    const normalizedPkgPath = path.resolve(options.packageDir).replace(/\\/g, '/');
+    const sdkConstraint = readSdkConstraint(options.packageDir) ?? '^3.14.0';
+    const syntheticPubspec = [
+      'name: petitparser_ide_server_runtime_env',
+      'publish_to: none',
+      'environment:',
+      `  sdk: ${JSON.stringify(sdkConstraint)}`,
+      'dependencies:',
+      '  petitparser_ide_server:',
+      `    path: ${JSON.stringify(normalizedPkgPath)}`,
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(envDir, 'pubspec.yaml'), syntheticPubspec, 'utf8');
+
+    options.log?.(
+      `Resolving bundled petitparser_ide_server dependencies in ${envDir}...`,
+    );
+    try {
+      await execFileAsync(
+        options.dartSdk.executable,
+        ['pub', 'get', '--no-precompile'],
+        { cwd: envDir, timeout: 120000 },
+      );
+    } catch (err) {
+      throw new BundledServerResolutionError(
+        `Failed to resolve bundled petitparser_ide_server dependencies in globalStorageUri ` +
+          `(ensure network access or a populated Dart pub cache, and Dart SDK >= 3.14): ${String(err)}`,
+      );
+    }
+
+    if (!fs.existsSync(packageConfigPath)) {
+      throw new BundledServerResolutionError(
+        `dart pub get completed without creating ${packageConfigPath}.`,
+      );
+    }
+    pruneStaleSnapshots(
+      path.join(options.globalStorageDir, 'server-env'),
+      options.cacheKey,
+      options.log,
+    );
+    return packageConfigPath;
+  })().finally(() => {
+    inFlightEnvSetups.delete(packageConfigPath);
+  });
+
+  inFlightEnvSetups.set(packageConfigPath, setupPromise);
+  return setupPromise;
+}
+
+function readSdkConstraint(packageDir: string): string | null {
+  try {
+    const pubspec = fs.readFileSync(path.join(packageDir, 'pubspec.yaml'), 'utf8');
+    const match = pubspec.match(/^\s*sdk:\s*['"]?([^'"\n#]+)['"]?/m);
+    return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

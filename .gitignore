@@ -8,4 +8,5 @@ coverage/
 vscode/node_modules/
 vscode/dist/
 vscode/dist-test/
+vscode/server/
 vscode/*.vsix

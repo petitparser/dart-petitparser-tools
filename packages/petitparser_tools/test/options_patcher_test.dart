@@ -128,7 +128,9 @@ plugins:
       }
     });
 
-    test('is idempotent when already configured and supports --recommended upgrade', () {
+    test(
+        'is idempotent when already configured and supports --recommended upgrade',
+        () {
       final first = OptionsPatcher.enablePlugin(null);
       final second = OptionsPatcher.enablePlugin(first.updatedContent);
       check(second.changed).isFalse;

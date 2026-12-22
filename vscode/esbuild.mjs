@@ -76,6 +76,7 @@ async function main() {
     return;
   }
 
+  fs.rmSync(path.resolve('dist'), { recursive: true, force: true });
   await Promise.all([
     esbuild.build(extensionConfig),
     esbuild.build(webviewConfig),

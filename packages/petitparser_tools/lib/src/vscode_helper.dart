@@ -40,8 +40,7 @@ abstract final class VscodeHelper {
       jsonMap = <String, Object?>{};
     }
 
-    final existing =
-        (jsonMap['recommendations'] as List<Object?>?)
+    final existing = (jsonMap['recommendations'] as List<Object?>?)
             ?.whereType<String>()
             .toList() ??
         <String>[];

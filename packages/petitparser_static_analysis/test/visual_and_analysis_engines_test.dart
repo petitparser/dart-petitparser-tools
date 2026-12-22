@@ -8,6 +8,8 @@ import 'package:petitparser/reflection.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
 import 'package:test/test.dart';
 
+import 'test_helpers.dart';
+
 Future<List<ResolvedUnitResult>> _resolveFiles(
   Directory tempDir,
   Map<String, String> files,
@@ -116,7 +118,7 @@ void main() {
 
     setUp(() {
       tempDir = Directory.systemTemp.createTempSync('pp_visual_engines_test_');
-      final workspaceConfig = File('.dart_tool/package_config.json');
+      final workspaceConfig = locateWorkspacePackageConfig();
       final targetConfig = File(
         '${tempDir.path}/.dart_tool/package_config.json',
       )..createSync(recursive: true);
