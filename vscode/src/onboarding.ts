@@ -90,7 +90,7 @@ export class OnboardingManager {
     }
 
     const selectedRoots = await this.pickTargetRoots(
-      'Select PetitParser project root(s) to enable petitparser_analyzer_plugin',
+      'Select PetitParser project root(s) to enable petitparser_tools',
     );
     if (!selectedRoots || selectedRoots.length === 0) return;
 
@@ -310,7 +310,7 @@ export class OnboardingManager {
     }
 
     const selectedRoots = await this.pickTargetRoots(
-      'Select project root(s) to remove petitparser_analyzer_plugin',
+      'Select project root(s) to remove petitparser_tools',
     );
     if (!selectedRoots || selectedRoots.length === 0) return;
 

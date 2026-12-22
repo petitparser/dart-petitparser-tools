@@ -1,6 +1,6 @@
 # Upstream Proposal for `package:petitparser` Reflection & Optimizer
 
-This document captures two concrete, backwards-compatible improvements identified while building `petitparser_static_analysis` and `petitparser_analyzer_plugin`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
+This document captures two concrete, backwards-compatible improvements identified while building `petitparser_tools`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
 
 ---
 
@@ -31,7 +31,7 @@ Several built-in rules already compute rich structural information (cycle paths,
 - `UnmergedCharacterChoice`: the contiguous run of adjacent character-branch parsers and their indices
 - `UnusedResult`: the inner action parser whose value is discarded
 
-Downstream IDE tooling (`petitparser_analyzer_plugin`, `petitparser_ide_server`, custom linters) needs those exact parser nodes and branch indices to attach clickable `contextMessages`, highlight exact AST sub-expressions, and drive safe quick fixes (`SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`) without duplicating rule logic or parsing prose descriptions.
+Downstream IDE tooling (`petitparser_tools` analyzer plugin, IDE/MCP server, custom linters) needs those exact parser nodes and branch indices to attach clickable `contextMessages`, highlight exact AST sub-expressions, and drive safe quick fixes (`SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`) without duplicating rule logic or parsing prose descriptions.
 
 ### Proposed Backwards-Compatible API
 
@@ -66,6 +66,7 @@ final class LinterIssue {
 ```
 
 Populate `relatedParsers` and `branchIndices` in `lib/src/reflection/internal/linter_rules.dart` for:
+
 - `LeftRecursion` (`relatedParsers: analyzer.cycleSet(parser).toList(growable: false)`)
 - `DuplicateParser` (`relatedParsers: duplicates`)
 - `NestedChoice` (`relatedParsers: [child]`, `branchIndices: [i]`)
@@ -77,7 +78,7 @@ Populate `relatedParsers` and `branchIndices` in `lib/src/reflection/internal/li
 ### Impact
 
 - Zero breaking changes for existing `LinterIssue` consumers.
-- Eliminates redundant rule re-implementation and brittle prose parsing in `petitparser_static_analysis` and any third-party PetitParser tooling.
+- Eliminates redundant rule re-implementation and brittle prose parsing in `petitparser_tools` and any third-party PetitParser tooling.
 
 ---
 
@@ -91,7 +92,7 @@ On large real-world grammars (e.g., `DartGrammarDefinition` in `dart-petitparser
 
 ### Proposed Improvement
 
-Introduce an internal `Expando`-cached shallow structural bucket index keyed per `Analyzer` instance (already prototyped and verified for exact equivalence in `packages/petitparser_static_analysis/lib/src/fast_duplicate.dart`):
+Introduce an internal `Expando`-cached shallow structural bucket index keyed per `Analyzer` instance (already prototyped and verified for exact equivalence in `lib/src/static_analysis/fast_duplicate.dart`):
 
 1. Bucket every parser in `analyzer.parsers` by a cheap, sound shallow structural signature:
    - `parser.runtimeType`
@@ -105,5 +106,5 @@ Introduce an internal `Expando`-cached shallow structural bucket index keyed per
 
 ### Verified Results
 
-- **Equivalence:** Verified against PetitParser's built-in `DuplicateParser` and `RemoveDuplicate` across synthetic edge cases and large multi-hundred-node grammars (`packages/petitparser_static_analysis/test/visual_and_analysis_engines_test.dart`).
+- **Equivalence:** Verified against PetitParser's built-in `DuplicateParser` and `RemoveDuplicate` across synthetic edge cases and large multi-hundred-node grammars (`test/static_analysis/visual_and_analysis_engines_test.dart`).
 - **Performance:** ~15–20× speedup on 200+ rule grammars such as `DartGrammarDefinition`, bringing deduplication from hundreds of milliseconds down to single-digit milliseconds with identical output graphs.

@@ -1,0 +1,101 @@
+name: Release VS Code Extension
+
+on:
+  push:
+    tags:
+      - "vscode-v*"
+  workflow_dispatch:
+    inputs:
+      publish_marketplace:
+        description: "Publish to Visual Studio Code Marketplace via OIDC Trusted Publishing"
+        type: boolean
+        default: true
+      publish_openvsx:
+        description: "Publish to Open VSX Registry (requires OVSX_PAT)"
+        type: boolean
+        default: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  package-and-publish:
+    name: "Build, Verify & Publish Universal VSIX"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: vscode/package-lock.json
+      - name: "Dart Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Install VS Code Dependencies"
+        working-directory: vscode
+        run: npm ci
+      - name: "Typecheck Extension"
+        working-directory: vscode
+        run: npm run typecheck
+      - name: "Build Production Bundles & Stage Server"
+        working-directory: vscode
+        run: npm run vscode:prepublish
+      - name: "Run Extension Tests"
+        working-directory: vscode
+        run: npm test
+      - name: "Package Universal VSIX"
+        id: package
+        working-directory: vscode
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          VSIX_NAME="petitparser-tools-${VERSION}.vsix"
+          npx --yes @vscode/vsce package --no-dependencies -o "${VSIX_NAME}"
+          echo "vsix_name=${VSIX_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+      - name: "Upload VSIX Artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.vsix_name }}
+          path: vscode/${{ steps.package.outputs.vsix_name }}
+      - name: "Publish to Visual Studio Marketplace"
+        if: github.event_name == 'push' || inputs.publish_marketplace
+        working-directory: vscode
+        run: npx --yes @vscode/vsce@latest publish --oidc --packagePath "${{ steps.package.outputs.vsix_name }}"
+      - name: "Publish to Open VSX Registry"
+        if: github.event_name == 'push' || inputs.publish_openvsx
+        working-directory: vscode
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "${OVSX_PAT:-}" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::OVSX_PAT secret is not configured."
+              exit 1
+            fi
+            echo "::notice::OVSX_PAT secret is not configured; skipping Open VSX publish."
+            exit 0
+          fi
+          npx --yes ovsx publish "${{ steps.package.outputs.vsix_name }}"
+      - name: "Attach VSIX to GitHub Release"
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "vscode/${{ steps.package.outputs.vsix_name }}" --clobber
+          else
+            gh release create "$TAG" "vscode/${{ steps.package.outputs.vsix_name }}" \
+              --title "PetitParser Tools VS Code Extension v${{ steps.package.outputs.version }}" \
+              --generate-notes
+          fi

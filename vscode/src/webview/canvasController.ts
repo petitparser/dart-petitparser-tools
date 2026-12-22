@@ -19,7 +19,7 @@ export function getDocumentCspNonce(): string | undefined {
 /**
  * Normalizes a heatmap intensity into CSS level `1..4`.
  *
- * `petitparser_static_analysis` emits discrete integer buckets `1..4`, while
+ * `petitparser_tools` static analysis emits discrete integer buckets `1..4`, while
  * fractional `(0, 1)` inputs are also scaled into `1..4` defensively.
  */
 export function computeHeatmapLevel(intensity: number): 1 | 2 | 3 | 4 {

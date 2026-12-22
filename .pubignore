@@ -1,0 +1,9 @@
+.github/
+AGENTS.md
+DESIGN.md
+DEVELOPMENT.md
+analysis_options.yaml
+coverage/
+doc/api/
+docs/
+vscode/

@@ -5,7 +5,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 ## Capabilities
 
 - **One-Click Analyzer Plugin Onboarding (`analysis_options.yaml`):**
-  - Detects PetitParser projects (single packages, Flutter apps, Pub Workspaces with `resolution: workspace`, and independent multi-package repos) and offers a Workspace-Trust-gated, non-nagging prompt to enable `petitparser_analyzer_plugin`.
+  - Detects PetitParser projects (single packages, Flutter apps, Pub Workspaces with `resolution: workspace`, and independent multi-package repos) and offers a Workspace-Trust-gated, non-nagging prompt to enable `petitparser_tools`.
   - Performs comment- and formatting-preserving YAML patching directly in TypeScript (no IDE server startup required), checks for shadowing nested `analysis_options.yaml` files, optionally updates `.vscode/extensions.json`, and restarts the Dart Analysis Server automatically.
   - Commands:
     - `PetitParser: Enable in Project`
@@ -15,7 +15,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 - **Inline CodeLens:**
   - Consistent quick actions (`Railroad`, `Dependencies`, `Play`, `Inspect`, `Sample`, `Debug`), incoming & outgoing reference counts (`N in · M out`, `macro (N) · M in`), and compact status badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, macros, and standalone parsers.
 - **Two Native Sidebar TreeViews + Problems Panel Integration:**
-  - **Parsers & Productions:** Lists grammars, mixins, implicit multi-production parsers (such as `uri.dart` with `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment`), parameterized macros, standalone/inline parsers, and workspace scan results (`PetitParser: Scan Workspace for Parsers`). Recommendations are published directly to VS Code's standard **Problems** panel (deduplicated against `petitparser_analyzer_plugin` diagnostics).
+  - **Parsers & Productions:** Lists grammars, mixins, implicit multi-production parsers (such as `uri.dart` with `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment`), parameterized macros, standalone/inline parsers, and workspace scan results (`PetitParser: Scan Workspace for Parsers`). Recommendations are published directly to VS Code's standard **Problems** panel (deduplicated against `petitparser_tools` diagnostics).
   - **Production Inspector (Cursor-Synced):** Automatically updates as the cursor moves across Dart productions to display **Calling productions**, **Called productions**, **First consumers** (`>|`), **Following consumers** (`|>`), and **Properties** (production name, nullability, reachability, recursion/cycles, and `OpaqueParser` fidelity) with one-click navigation.
 - **Separate Railroad & Dependencies Webviews (`ViewColumn.Beside`):**
   - Both panels default to **100% zoom** (with cursor-anchored pan/zoom and click-to-reset 100%) and **follow editor/sidebar selection automatically** across files, grammars, and productions, with a **Pin** toggle in the toolbar to lock onto the current target.
@@ -38,7 +38,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 | Setting | Default | Description |
 | :--- | :---: | :--- |
 | `petitparser.codeLens.enabled` | `true` | Enable inline CodeLens actions and badges on PetitParser Dart declarations. |
-| `petitparser.onboarding.promptToEnableAnalyzerPlugin` | `true` | Prompt once per trusted workspace when `petitparser_analyzer_plugin` is not yet configured. |
+| `petitparser.onboarding.promptToEnableAnalyzerPlugin` | `true` | Prompt once per trusted workspace when `petitparser_tools` is not yet configured. |
 | `petitparser.onboarding.pluginVersion` | `^0.1.0` | Default version constraint written to `analysis_options.yaml`. |
 | `petitparser.play.allowLiveDart` | `false` | *(Restricted — requires Workspace Trust)* Allow opt-in Live Dart Mode execution in Play and `Debug in Dart`. |
 | `petitparser.play.maxDebugSteps` | `20000` | Maximum chronological time-travel debugger step events retained per Play run (`0` disables recording; max `200000`). |
@@ -48,7 +48,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 | `petitparser.server.idleTimeoutSeconds` | `600` | Idle shutdown timeout for `petitparser_ide_server` (seconds; `0` disables). |
 | `petitparser.server.useCachedSnapshot` | `true` | Compile and cache Dart kernel snapshots (`.dill`) in `globalStorageUri` keyed by extension and SDK version. |
 | `petitparser.server.dartExecutable` | `""` | Optional override path to the Dart SDK executable. |
-| `petitparser.server.packagePath` | `""` | Optional override path to a local `packages/petitparser_ide_server` checkout. |
+| `petitparser.server.packagePath` | `""` | Optional override path to a local `petitparser_tools` checkout. |
 
 ## Development
 

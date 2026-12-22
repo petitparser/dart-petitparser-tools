@@ -373,7 +373,7 @@ describe('buildRecommendationDiagnosticSpecs (Problems window integration)', () 
       new Map([
         [
           path.resolve('/repo/lib/a.dart'),
-          [{ code: 'petitparser_analyzer_plugin/left_recursion', line: 4 }],
+          [{ code: 'petitparser_tools/left_recursion', line: 4 }],
         ],
       ]),
     );

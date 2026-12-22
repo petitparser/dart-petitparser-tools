@@ -6,23 +6,11 @@ import { isMap, parseDocument } from 'yaml';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const vscodeRoot = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(vscodeRoot, '..');
-const packagesRoot = path.join(repoRoot, 'packages');
 const serverOutRoot = path.join(vscodeRoot, 'server');
 
-const PACKAGES_TO_BUNDLE = [
-  {
-    name: 'petitparser_static_analysis',
-    dirs: ['lib'],
-    files: ['LICENSE'],
-    rewriteStaticAnalysisPath: false,
-  },
-  {
-    name: 'petitparser_ide_server',
-    dirs: ['bin', 'lib'],
-    files: ['LICENSE'],
-    rewriteStaticAnalysisPath: true,
-  },
-];
+const PACKAGE_NAME = 'petitparser_tools';
+const DIRS_TO_COPY = ['bin', 'lib'];
+const FILES_TO_COPY = ['LICENSE'];
 
 function copyDirRecursive(srcDir, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
@@ -49,83 +37,64 @@ function copyDirRecursive(srcDir, destDir) {
   return count;
 }
 
-function rewriteBundledPubspec(rawYaml, { rewriteStaticAnalysisPath }) {
+function rewriteBundledPubspec(rawYaml) {
   const doc = parseDocument(rawYaml);
   if (!isMap(doc.contents)) {
     throw new Error('Expected pubspec.yaml root to be a YAML mapping.');
   }
-  // Remove workspace-only and test-only sections and mark as non-publishable
-  // so the bundled VSIX runtime pair is completely self-contained.
-  doc.delete('resolution');
+  // Remove test-only sections and mark as non-publishable so the bundled VSIX
+  // runtime package is completely self-contained.
   doc.delete('dev_dependencies');
   doc.set('publish_to', 'none');
-
-  if (rewriteStaticAnalysisPath) {
-    const deps = doc.get('dependencies', true);
-    if (!isMap(deps)) {
-      throw new Error('Expected dependencies mapping in petitparser_ide_server pubspec.yaml.');
-    }
-    deps.set('petitparser_static_analysis', {
-      path: '../petitparser_static_analysis',
-    });
-  }
-
   return doc.toString();
 }
 
 function main() {
   fs.rmSync(serverOutRoot, { recursive: true, force: true });
-  fs.mkdirSync(serverOutRoot, { recursive: true });
+  const destPkgDir = path.join(serverOutRoot, PACKAGE_NAME);
+  fs.mkdirSync(destPkgDir, { recursive: true });
 
+  const pubspecPath = path.join(repoRoot, 'pubspec.yaml');
+  if (!fs.existsSync(pubspecPath)) {
+    throw new Error(`Missing root pubspec.yaml at ${pubspecPath}`);
+  }
+
+  let copiedFiles = 0;
+  for (const dirName of DIRS_TO_COPY) {
+    const srcDir = path.join(repoRoot, dirName);
+    if (fs.existsSync(srcDir)) {
+      copiedFiles += copyDirRecursive(srcDir, path.join(destPkgDir, dirName));
+    }
+  }
+
+  for (const fileName of FILES_TO_COPY) {
+    const srcFile = path.join(repoRoot, fileName);
+    if (fs.existsSync(srcFile)) {
+      fs.copyFileSync(srcFile, path.join(destPkgDir, fileName));
+      copiedFiles++;
+    }
+  }
+
+  const pubspecSrc = fs.readFileSync(pubspecPath, 'utf8');
+  const pubspecRewritten = rewriteBundledPubspec(pubspecSrc);
+  fs.writeFileSync(
+    path.join(destPkgDir, 'pubspec.yaml'),
+    pubspecRewritten,
+    'utf8',
+  );
+  copiedFiles++;
+
+  const versionMatch = pubspecSrc.match(/^version:\s*(.+)$/m);
+  const version = versionMatch ? versionMatch[1].trim() : 'unknown';
   const manifest = {
     bundledAt: new Date().toISOString(),
-    packages: {},
+    packages: {
+      [PACKAGE_NAME]: {
+        version,
+        files: copiedFiles,
+      },
+    },
   };
-
-  for (const pkg of PACKAGES_TO_BUNDLE) {
-    const srcPkgDir = path.join(packagesRoot, pkg.name);
-    const destPkgDir = path.join(serverOutRoot, pkg.name);
-    if (!fs.existsSync(srcPkgDir)) {
-      throw new Error(`Missing source package directory: ${srcPkgDir}`);
-    }
-    fs.mkdirSync(destPkgDir, { recursive: true });
-
-    let copiedFiles = 0;
-    for (const dirName of pkg.dirs) {
-      const srcDir = path.join(srcPkgDir, dirName);
-      if (fs.existsSync(srcDir)) {
-        copiedFiles += copyDirRecursive(srcDir, path.join(destPkgDir, dirName));
-      }
-    }
-
-    for (const fileName of pkg.files) {
-      const srcFile = path.join(srcPkgDir, fileName);
-      if (fs.existsSync(srcFile)) {
-        fs.copyFileSync(srcFile, path.join(destPkgDir, fileName));
-        copiedFiles++;
-      }
-    }
-
-    const pubspecSrc = fs.readFileSync(
-      path.join(srcPkgDir, 'pubspec.yaml'),
-      'utf8',
-    );
-    const pubspecRewritten = rewriteBundledPubspec(pubspecSrc, {
-      rewriteStaticAnalysisPath: pkg.rewriteStaticAnalysisPath,
-    });
-    fs.writeFileSync(
-      path.join(destPkgDir, 'pubspec.yaml'),
-      pubspecRewritten,
-      'utf8',
-    );
-    copiedFiles++;
-
-    const versionMatch = pubspecSrc.match(/^version:\s*(.+)$/m);
-    manifest.packages[pkg.name] = {
-      version: versionMatch ? versionMatch[1].trim() : 'unknown',
-      files: copiedFiles,
-    };
-  }
 
   fs.writeFileSync(
     path.join(serverOutRoot, 'BUNDLE_MANIFEST.json'),
@@ -142,10 +111,9 @@ function main() {
     'utf8',
   );
 
-  const summary = Object.entries(manifest.packages)
-    .map(([name, info]) => `${name}@${info.version} (${info.files} files)`)
-    .join(', ');
-  console.log(`Bundled VSIX server packages into server/: ${summary}`);
+  console.log(
+    `Bundled VSIX server package into server/${PACKAGE_NAME}: ${PACKAGE_NAME}@${version} (${copiedFiles} files)`,
+  );
 }
 
 main();

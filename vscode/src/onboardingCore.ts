@@ -11,7 +11,7 @@ import {
   YAMLSeq,
 } from 'yaml';
 
-export const PLUGIN_PACKAGE_NAME = 'petitparser_analyzer_plugin';
+export const PLUGIN_PACKAGE_NAME = 'petitparser_tools';
 export const DEFAULT_PLUGIN_VERSION = '^0.1.0';
 export const VSCODE_EXTENSION_ID = 'lukas-renggli.petitparser-tools';
 export const MIN_DART_SDK: readonly [number, number, number] = [3, 10, 0];
@@ -170,7 +170,7 @@ export function extractIncludes(doc: Document): string[] {
 }
 
 /**
- * Inspects whether `petitparser_analyzer_plugin` is configured in the given
+ * Inspects whether `petitparser_tools` is configured in the given
  * `analysis_options.yaml` text and returns its current `diagnostics:` map.
  */
 export function inspectPluginConfig(
@@ -231,7 +231,7 @@ export function inspectPluginConfig(
 }
 
 /**
- * Comment- and formatting-preserving enablement of `petitparser_analyzer_plugin`
+ * Comment- and formatting-preserving enablement of `petitparser_tools`
  * in `analysis_options.yaml`.
  */
 export function enablePlugin(
@@ -355,7 +355,7 @@ export function enablePlugin(
 
 /**
  * Sets or removes individual diagnostic rules under
- * `plugins: petitparser_analyzer_plugin: diagnostics:` while preserving comments
+ * `plugins: petitparser_tools: diagnostics:` while preserving comments
  * and sibling configuration.
  *
  * Pass `null` for a rule value to remove an override and revert to the plugin
@@ -402,10 +402,10 @@ export function configureDiagnostics(
 }
 
 /**
- * Removes `petitparser_analyzer_plugin` from `analysis_options.yaml`.
+ * Removes `petitparser_tools` from `analysis_options.yaml`.
  *
  * Preserves sibling plugins and `dependency_overrides:`. When
- * `petitparser_analyzer_plugin` was the sole key under `plugins:`, deletes the
+ * `petitparser_tools` was the sole key under `plugins:`, deletes the
  * entire `plugins:` key cleanly so it is never left as a bare empty `plugins:`
  * null scalar (which sets `clearsExisting: true` in `package:analyzer`).
  */
@@ -550,7 +550,7 @@ export function addIncludeToNested(
 
 /**
  * Checks whether any local `include:` chain from `baseDir` already declares
- * `petitparser_analyzer_plugin` under top-level `plugins:`.
+ * `petitparser_tools` under top-level `plugins:`.
  */
 export function findIncludedPluginCollision(
   baseDir: string,
@@ -624,7 +624,7 @@ export function resolveTargetRoots(startDirs: readonly string[]): TargetRoot[] {
 /**
  * Finds all nested `analysis_options.yaml` files below `rootDir` that do not
  * transitively `include:` the root `analysis_options.yaml` and do not declare
- * `petitparser_analyzer_plugin` with a valid source under `plugins:`.
+ * `petitparser_tools` with a valid source under `plugins:`.
  */
 export function findShadowingNestedOptions(rootDir: string): ShadowingOptionsFile[] {
   const normalizedRoot = path.resolve(rootDir);

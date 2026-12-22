@@ -31,7 +31,7 @@ export class RecommendationDiagnosticsManager implements vscode.Disposable {
 
   constructor() {
     // Re-deduplicate asynchronously whenever the Dart Analysis Server
-    // (`petitparser_analyzer_plugin`) publishes or clears diagnostics for a
+    // (`petitparser_tools`) publishes or clears diagnostics for a
     // file we are currently tracking.
     this.diagnosticChangeListener = vscode.languages.onDidChangeDiagnostics(
       (event) => {

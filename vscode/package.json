@@ -302,12 +302,12 @@
         "petitparser.onboarding.promptToEnableAnalyzerPlugin": {
           "type": "boolean",
           "default": true,
-          "description": "Prompt once per trusted workspace when a PetitParser project does not yet configure petitparser_analyzer_plugin in analysis_options.yaml."
+          "description": "Prompt once per trusted workspace when a PetitParser project does not yet configure petitparser_tools in analysis_options.yaml."
         },
         "petitparser.onboarding.pluginVersion": {
           "type": "string",
           "default": "^0.1.0",
-          "description": "Default pub version constraint inserted when enabling petitparser_analyzer_plugin in analysis_options.yaml."
+          "description": "Default pub version constraint inserted when enabling petitparser_tools in analysis_options.yaml."
         },
         "petitparser.play.allowLiveDart": {
           "type": "boolean",
@@ -361,7 +361,7 @@
         "petitparser.server.packagePath": {
           "type": "string",
           "default": "",
-          "description": "Optional override path to a local packages/petitparser_ide_server checkout."
+          "description": "Optional override path to a local petitparser_tools checkout."
         }
       }
     }

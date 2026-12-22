@@ -1,6 +1,6 @@
 # Ready-to-Apply Snippet for `petitparser/dart-petitparser` `README.md`
 
-> **Note:** Apply these snippets to `petitparser/dart-petitparser` once the VS Code extension and `pub.dev` packages are published.
+> **Note:** Apply these snippets to `petitparser/dart-petitparser` once the VS Code extension and `pub.dev` package (`petitparser_tools`) are published.
 
 ## 1. Header Badge
 
@@ -23,14 +23,18 @@ Add near the Quick Start / Debugging sections of `README.md`:
 
 - **VS Code:** Install **[PetitParser Tools](vscode:extension/lukas-renggli.petitparser-tools)** and run **`PetitParser: Enable in Project`** to enable the analyzer plugin automatically.
 - **CLI (any Dart or Flutter project):**
+
   ```bash
   dart pub global activate petitparser_tools
   petitparser_tools init
   ```
+
 - **CI / IntelliJ / Android Studio (`analysis_options.yaml`):**
+
   ```yaml
   plugins:
-    petitparser_analyzer_plugin: ^0.1.0
+    petitparser_tools: ^0.1.0
   ```
+
   No `pubspec.yaml` changes or dependency version conflicts — `dart analyze` and `flutter analyze` resolve the plugin automatically.
 ```

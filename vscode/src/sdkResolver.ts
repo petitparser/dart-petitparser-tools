@@ -120,12 +120,13 @@ export async function resolveDartSdk(
 }
 
 /**
- * Locates the `petitparser_ide_server` Dart package directory:
+ * Locates the `petitparser_tools` Dart package directory containing
+ * `bin/petitparser_ide_server.dart` and `bin/petitparser_mcp_server.dart`:
  * 1. Explicit `petitparser.server.packagePath` setting
- * 2. Sibling monorepo checkout (`<extensionPath>/../packages/petitparser_ide_server`)
- * 3. Bundled copy inside the extension (`<extensionPath>/server/petitparser_ide_server`)
- * 4. Any open workspace folder containing `packages/petitparser_ide_server`
- * 5. Fallback to `dart pub global run petitparser_ide_server:...`
+ * 2. Parent repository checkout (`<extensionPath>/..`)
+ * 3. Bundled copy inside the extension (`<extensionPath>/server/petitparser_tools`)
+ * 4. Any open workspace folder containing `bin/petitparser_ide_server.dart`
+ * 5. Fallback to `dart pub global run petitparser_tools:...`
  */
 export function resolveServerLocation(options: {
   configuredPackagePath?: string;
@@ -137,14 +138,11 @@ export function resolveServerLocation(options: {
     candidates.push(path.resolve(options.configuredPackagePath.trim()));
   }
   candidates.push(
-    path.resolve(options.extensionPath, '..', 'packages', 'petitparser_ide_server'),
-    path.resolve(options.extensionPath, 'server', 'petitparser_ide_server'),
+    path.resolve(options.extensionPath, '..'),
+    path.resolve(options.extensionPath, 'server', 'petitparser_tools'),
   );
   for (const folder of options.workspaceFolders ?? []) {
-    candidates.push(
-      path.resolve(folder, 'packages', 'petitparser_ide_server'),
-      path.resolve(folder),
-    );
+    candidates.push(path.resolve(folder));
   }
 
   for (const candidate of candidates) {
@@ -159,23 +157,19 @@ export function resolveServerLocation(options: {
 }
 
 /**
- * Computes a fast deterministic fingerprint of `petitparser_ide_server`
- * (and sibling workspace packages when running inside a monorepo checkout) so
- * cached snapshots automatically rebuild if Dart server sources change.
+ * Computes a fast deterministic fingerprint of `petitparser_tools` (`bin/`,
+ * `lib/`, and `pubspec.yaml`) so cached snapshots automatically rebuild if Dart
+ * server sources change.
  */
 export function computePackageFingerprint(packageDir: string): string {
   const hash = crypto.createHash('sha256');
-  const roots = [packageDir];
-  const siblingStatic = path.resolve(
-    packageDir,
-    '..',
-    'petitparser_static_analysis',
-  );
-  if (fs.existsSync(siblingStatic)) {
-    roots.push(siblingStatic);
+  const files: string[] = [];
+
+  const pubspecPath = path.join(packageDir, 'pubspec.yaml');
+  if (fs.existsSync(pubspecPath)) {
+    files.push(pubspecPath);
   }
 
-  const files: string[] = [];
   const collect = (dir: string): void => {
     let entries: fs.Dirent[];
     try {
@@ -191,17 +185,17 @@ export function computePackageFingerprint(packageDir: string): string {
           continue;
         }
         collect(full);
-      } else if (
-        entry.isFile() &&
-        (entry.name.endsWith('.dart') || entry.name === 'pubspec.yaml')
-      ) {
+      } else if (entry.isFile() && entry.name.endsWith('.dart')) {
         files.push(full);
       }
     }
   };
 
-  for (const root of roots) {
-    collect(root);
+  for (const subDir of ['bin', 'lib']) {
+    const fullSubDir = path.join(packageDir, subDir);
+    if (fs.existsSync(fullSubDir)) {
+      collect(fullSubDir);
+    }
   }
   files.sort();
 
@@ -252,11 +246,11 @@ export async function buildServerLaunchSpec(options: {
         'pub',
         'global',
         'run',
-        `petitparser_ide_server:${binaryName}`,
+        `petitparser_tools:${binaryName}`,
         ...extraArgs,
       ],
       usedSnapshot: false,
-      description: `dart pub global run petitparser_ide_server:${binaryName}`,
+      description: `dart pub global run petitparser_tools:${binaryName}`,
     };
   }
 
@@ -272,7 +266,7 @@ export async function buildServerLaunchSpec(options: {
   // `.dart_tool/package_config.json`, materialize a writable package resolution
   // directory inside `globalStorageDir/server-env/<cacheKey>/`.
   const hasLocalPackageConfig =
-    findExistingPackageConfigForPackage(packageDir, 'petitparser_ide_server') !==
+    findExistingPackageConfigForPackage(packageDir, 'petitparser_tools') !==
     null;
   let explicitPackagesPath: string | undefined;
   let packagesAttempted = false;
@@ -445,7 +439,7 @@ export function findExistingPackageConfigForPackage(
 /**
  * Prepares a writable pub resolution directory under
  * `<globalStorageDir>/server-env/<cacheKey>/` pointing at the read-only bundled
- * `petitparser_ide_server` package, runs `dart pub get --no-precompile`, and
+ * `petitparser_tools` package, runs `dart pub get --no-precompile`, and
  * returns the resulting `.dart_tool/package_config.json` path.
  */
 async function ensureBundledServerPackageConfig(options: {
@@ -471,19 +465,19 @@ async function ensureBundledServerPackageConfig(options: {
     const normalizedPkgPath = path.resolve(options.packageDir).replace(/\\/g, '/');
     const sdkConstraint = readSdkConstraint(options.packageDir) ?? '^3.14.0';
     const syntheticPubspec = [
-      'name: petitparser_ide_server_runtime_env',
+      'name: petitparser_tools_runtime_env',
       'publish_to: none',
       'environment:',
       `  sdk: ${JSON.stringify(sdkConstraint)}`,
       'dependencies:',
-      '  petitparser_ide_server:',
+      '  petitparser_tools:',
       `    path: ${JSON.stringify(normalizedPkgPath)}`,
       '',
     ].join('\n');
     fs.writeFileSync(path.join(envDir, 'pubspec.yaml'), syntheticPubspec, 'utf8');
 
     options.log?.(
-      `Resolving bundled petitparser_ide_server dependencies in ${envDir}...`,
+      `Resolving bundled petitparser_tools dependencies in ${envDir}...`,
     );
     try {
       await execFileAsync(
@@ -493,7 +487,7 @@ async function ensureBundledServerPackageConfig(options: {
       );
     } catch (err) {
       throw new BundledServerResolutionError(
-        `Failed to resolve bundled petitparser_ide_server dependencies in globalStorageUri ` +
+        `Failed to resolve bundled petitparser_tools dependencies in globalStorageUri ` +
           `(ensure network access or a populated Dart pub cache, and Dart SDK >= 3.14): ${String(err)}`,
       );
     }

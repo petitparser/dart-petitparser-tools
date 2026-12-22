@@ -1,0 +1,23 @@
+/// Static analysis, analyzer plugin, IDE/MCP server, and CLI for PetitParser.
+library;
+
+export 'main.dart' show plugin;
+export 'src/cli/cli_runner.dart';
+export 'src/cli/constants.dart';
+export 'src/cli/doctor.dart';
+export 'src/cli/options_patcher.dart';
+export 'src/cli/pub_dev_client.dart';
+export 'src/cli/root_resolver.dart';
+export 'src/cli/vscode_helper.dart';
+export 'src/plugin/plugin.dart' show PetitParserPlugin;
+export 'src/server/ide_service.dart';
+export 'src/server/idle_monitor.dart';
+export 'src/server/live_dart_debug_harness.dart';
+export 'src/server/live_dart_eligibility.dart';
+export 'src/server/live_dart_runner.dart';
+export 'src/server/mcp_server.dart';
+export 'src/server/rpc_framing.dart';
+export 'src/server/rpc_server.dart';
+export 'src/server/worker_isolate.dart';
+export 'src/server/workspace_manager.dart';
+export 'src/static_analysis/static_analysis.dart';

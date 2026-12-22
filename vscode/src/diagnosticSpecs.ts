@@ -30,7 +30,7 @@ export interface DiagnosticSpec {
  * Pure helper converting `ParserDiscovery` recommendations into Problems-window
  * diagnostic specs while filtering out Static Mode meta-notices and
  * deduplicating against diagnostics already published by the Dart Analysis
- * Server (`petitparser_analyzer_plugin`).
+ * Server (`petitparser_tools`).
  */
 export function buildRecommendationDiagnosticSpecs(
   recommendations: readonly RecommendationPayload[],
@@ -58,7 +58,7 @@ export function buildRecommendationDiagnosticSpecs(
     );
 
     // Deduplicate against diagnostics already emitted by Dart Analysis Server
-    // (`petitparser_analyzer_plugin`) at the same file & line with the same code.
+    // (`petitparser_tools`) at the same file & line with the same code.
     const existing = existingByFile.get(normalizedFile) ?? [];
     const duplicatedByAnalyzer = existing.some(
       (d) =>

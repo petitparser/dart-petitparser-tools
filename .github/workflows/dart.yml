@@ -1,0 +1,134 @@
+name: Dart CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: "Analyze & Format"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - name: "Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Dart Analyzer"
+        run: dart analyze --fatal-infos .
+      - name: "Dart Formatter"
+        run: dart format --output=none --set-exit-if-changed .
+
+  test:
+    name: "Test (VM)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - name: "Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Run Tests"
+        run: dart test --platform vm --timeout=2x
+
+  coverage:
+    name: "Coverage"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - name: "Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Collect coverage"
+        run: |
+          dart pub global activate coverage
+          dart pub global run coverage:test_with_coverage -- --timeout=2x
+      - name: "Upload coverage"
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  publish-dry-run:
+    name: "Pub Publish Dry-Run"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - name: "Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Validate pub.dev package"
+        run: dart pub publish --dry-run
+
+  vscode-package:
+    name: "VS Code Typecheck, Build & VSIX"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: vscode/package-lock.json
+      - name: "Install Dependencies"
+        working-directory: vscode
+        run: npm ci
+      - name: "Typecheck"
+        working-directory: vscode
+        run: npm run typecheck
+      - name: "Build & Bundle Server"
+        working-directory: vscode
+        run: npm run vscode:prepublish
+      - name: "Package Universal VSIX"
+        working-directory: vscode
+        run: npx --yes @vscode/vsce package --no-dependencies -o petitparser-tools-ci.vsix
+
+  vscode-test:
+    name: "VS Code Test (RPC, MCP & VSIX)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: "~/.pub-cache/hosted"
+          key: "os:ubuntu-latest;pub-cache-hosted;dart:stable"
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: vscode/package-lock.json
+      - name: "Dart Dependencies"
+        run: dart pub upgrade --no-precompile
+      - name: "Install VS Code Dependencies"
+        working-directory: vscode
+        run: npm ci
+      - name: "Build & Bundle Server"
+        working-directory: vscode
+        run: npm run vscode:prepublish
+      - name: "Run Extension Tests"
+        working-directory: vscode
+        run: npm test

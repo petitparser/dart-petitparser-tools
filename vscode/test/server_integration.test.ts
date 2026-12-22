@@ -63,7 +63,7 @@ describe('Live integration with petitparser_ide_server and cached kernel snapsho
       workspaceFolders: [REPO_ROOT],
     });
     assert.equal(location.kind, 'package');
-    assert.ok(location.packageDir?.endsWith('petitparser_ide_server'));
+    assert.equal(location.packageDir, REPO_ROOT);
 
     const globalStorageDir = fs.mkdtempSync(
       path.join(os.tmpdir(), 'pp-vscode-storage-'),
@@ -72,21 +72,14 @@ describe('Live integration with petitparser_ide_server and cached kernel snapsho
     fs.mkdirSync(staleDir, { recursive: true });
     fs.writeFileSync(path.join(staleDir, 'old.dill'), 'stale');
 
-    const sampleFile = path.join(
-      REPO_ROOT,
-      'packages',
-      'petitparser_static_analysis',
-      'lib',
-      'petitparser_static_analysis.dart',
-    );
-    // Create a clean virtual overlay Dart grammar file inside an existing
-    // package directory so package:petitparser resolves cleanly!
+    const sampleFile = path.join(REPO_ROOT, 'lib', 'petitparser_tools.dart');
+    // Create a clean virtual overlay Dart grammar file inside the root package
+    // directory so package:petitparser resolves cleanly!
     const virtualGrammarPath = path.join(
       REPO_ROOT,
-      'packages',
-      'petitparser_ide_server',
       'lib',
       'src',
+      'server',
       '_vscode_test_virtual_grammar.dart',
     );
 
@@ -1021,12 +1014,12 @@ class Holder {
       assert.equal(location.kind, 'package');
       assert.equal(
         location.packageDir,
-        path.join(destServerDir, 'petitparser_ide_server'),
+        path.join(destServerDir, 'petitparser_tools'),
       );
       assert.equal(
         findExistingPackageConfigForPackage(
           location.packageDir!,
-          'petitparser_ide_server',
+          'petitparser_tools',
         ),
         null,
       );
@@ -1111,7 +1104,7 @@ class Holder {
       // Extension directory must remain clean (never polluted with .dart_tool).
       assert.equal(
         fs.existsSync(
-          path.join(destServerDir, 'petitparser_ide_server', '.dart_tool'),
+          path.join(destServerDir, 'petitparser_tools', '.dart_tool'),
         ),
         false,
       );
@@ -1160,10 +1153,10 @@ class Holder {
           allowCompile: true,
           log: (m) => failLogs.push(m),
         }),
-        /Failed to resolve bundled petitparser_ide_server dependencies/,
+        /Failed to resolve bundled petitparser_tools dependencies/,
       );
       const pubGetLogs = failLogs.filter((l) =>
-        l.includes('Resolving bundled petitparser_ide_server dependencies'),
+        l.includes('Resolving bundled petitparser_tools dependencies'),
       );
       assert.equal(
         pubGetLogs.length,
