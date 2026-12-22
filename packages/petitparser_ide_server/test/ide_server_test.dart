@@ -141,8 +141,8 @@ void main() {
         check(rule['hasOpaque']).equals(false);
       }
 
-      // Static Mode Playground runs across all 3 files with zero OpaqueParser!
-      final play1 = await service.runPlayground(
+      // Static Mode Play runs across all 3 files with zero OpaqueParser!
+      final play1 = await service.runPlay(
         filePath: grammarPath,
         input: '(1 + 2) + foo',
       );
@@ -171,14 +171,14 @@ mixin LexicalTokens on GrammarDefinition {
 ''',
       );
 
-      final playHex = await service.runPlayground(
+      final playHex = await service.runPlay(
         filePath: grammarPath,
         input: '0xFF + foo',
       );
       check(playHex['isSuccess']).equals(true);
       check(playHex['isFullMatch']).equals(true);
 
-      final playDecimalAfterOverlay = await service.runPlayground(
+      final playDecimalAfterOverlay = await service.runPlay(
         filePath: grammarPath,
         input: '123',
       );
@@ -186,7 +186,7 @@ mixin LexicalTokens on GrammarDefinition {
 
       // Removing the overlay reverts immediately to disk contents.
       await service.removeOverlay(filePath: lexicalPath);
-      final playDecimalRestored = await service.runPlayground(
+      final playDecimalRestored = await service.runPlay(
         filePath: grammarPath,
         input: '123',
       );
@@ -228,7 +228,7 @@ mixin LexicalTokens on GrammarDefinition {
       },
     );
 
-    test('ruleSets, railroadSvg, dependencyGraph, optimizerDiff, codeLens, and '
+    test('ruleSets, railroadSvg, dependencyGraph, codeLens, and '
         'diagnostics work coherently on multi-file grammar', () async {
       final grammarPath = p.normalize(
         p.absolute(p.join(pkgDir.path, 'lib', 'grammar.dart')),
@@ -282,15 +282,6 @@ mixin LexicalTokens on GrammarDefinition {
       check(dg['dot'] as String).contains('digraph');
       check(dg['mermaid'] as String).contains('flowchart TD');
 
-      // Optimizer diff (executed in worker isolate).
-      final opt = await service.optimizerDiff(
-        filePath: grammarPath,
-        includeBeforeAfterSvg: true,
-      );
-      check(opt['beforeNodeCount'] as int).isGreaterThan(0);
-      check(opt['beforeSvg'] as String).contains('<svg');
-      check(opt['afterSvg'] as String).contains('<svg');
-
       // CodeLens & diagnostics (also verify unnormalized paths work!).
       final unnormalizedPath = p.join(
         pkgDir.path,
@@ -340,292 +331,7 @@ mixin LexicalTokens on GrammarDefinition {
       await check(
         service.generateSamples(filePath: grammarPath, ruleName: 'token'),
       ).throws<ArgumentError>();
-
-      // Emit sample unit test (auto-detects package:test, then package:checks
-      // when pubspec declares checks, and computes surgical append edits).
-      final emittedTest = await service.emitSampleTest(
-        filePath: grammarPath,
-        input: genSamples.first['text'] as String,
-        expectedSuccess: true,
-      );
-      check(emittedTest['assertionStyle']).equals('test');
-      check(emittedTest['targetFileExists']).equals(false);
-      check(emittedTest['importUri'])
-          .equals('package:sample_grammar_pkg/grammar.dart');
-      check(emittedTest['fullFileContent'] as String)
-          .contains('CalcGrammar().build()');
-
-      // Add checks to pubspec.yaml and create an existing test file to verify
-      // checks auto-detection + surgical appendEdits.
-      final pubspecFile = File(p.join(pkgDir.path, 'pubspec.yaml'));
-      pubspecFile.writeAsStringSync(
-        '${pubspecFile.readAsStringSync()}\ndev_dependencies:\n  checks: ^0.4.0\n  test: ^1.30.0\n',
-      );
-      final suggestedPath = emittedTest['suggestedTestFilePath'] as String;
-      File(suggestedPath)
-        ..createSync(recursive: true)
-        ..writeAsStringSync('''
-import 'package:test/test.dart';
-
-void main() {
-  group('CalcGrammar', () {
-    test('existing', () {
-      expect(1, 1);
     });
-  });
-}
-''');
-
-      final emittedChecks = await service.emitSampleTest(
-        filePath: grammarPath,
-        ruleName: 'expr',
-        input: '1 + 2',
-        expectedSuccess: true,
-        matchedPosition: 5,
-      );
-      check(emittedChecks['assertionStyle']).equals('checks');
-      check(emittedChecks['targetFileExists']).equals(true);
-      check(emittedChecks['testCode'] as String)
-          .contains('definition.buildFrom(ref0(definition.expr))');
-      check(emittedChecks['testCode'] as String).contains('check(result)');
-      check((emittedChecks['appendEdits'] as List).length).equals(2);
-    });
-
-    test(
-      'emitSampleTest handles getters, rejects private/local/non-instantiable '
-      'targets, respects dirty buffers, and emitted tests pass dart test',
-      () async {
-        final gettersPath = p.normalize(
-          p.absolute(p.join(pkgDir.path, 'lib', 'getters.dart')),
-        );
-        File(gettersPath).writeAsStringSync(r'''
-import 'package:petitparser/petitparser.dart';
-
-class ExprGrammar extends GrammarDefinition<Object?> {
-  @override
-  Parser start() => ref0(term).end();
-
-  Parser term() => digit().plus().flatten();
-
-  Parser _privateRule() => char('x');
-}
-
-class _PrivateGrammar extends GrammarDefinition<Object?> {
-  @override
-  Parser start() => digit().end();
-}
-
-Parser<String> get topLevelGetter => letter().plus().flatten();
-
-Parser<String> buildTopLevelFn() => digit().plus().flatten();
-
-Parser<String> get _privateParser => char('a');
-
-class Holder {
-  static Parser<String> get staticGetter => letter().plus().flatten();
-  static Parser<String> staticMethod() => digit().plus().flatten();
-  Parser<String> get instanceGetter => word().plus().flatten();
-}
-
-mixin NonInstantiableMixin {
-  Parser<String> get instMember => digit().plus().flatten();
-}
-
-void helperWithLocal() {
-  final localP = char('z').plus();
-  localP.parse('zzz');
-}
-''');
-
-        // 1. Top-level getter must NOT emit parentheses.
-        final topGetterEmit = await service.emitSampleTest(
-          filePath: gettersPath,
-          parserName: 'topLevelGetter',
-          input: 'hello',
-          expectedSuccess: true,
-          matchedPosition: 5,
-          assertionStyle: 'checks',
-        );
-        check(topGetterEmit['testCode'] as String)
-            .contains('final parser = topLevelGetter;');
-        check(
-          (topGetterEmit['testCode'] as String).contains('topLevelGetter()'),
-        ).isFalse;
-
-        // 2. Class static getter must NOT emit parentheses.
-        final classGetterEmit = await service.emitSampleTest(
-          filePath: gettersPath,
-          parserName: 'Holder.staticGetter',
-          input: 'abc',
-          expectedSuccess: true,
-          matchedPosition: 3,
-          assertionStyle: 'test',
-        );
-        check(classGetterEmit['testCode'] as String)
-            .contains('final parser = Holder.staticGetter;');
-        check(
-          (classGetterEmit['testCode'] as String).contains('staticGetter()'),
-        ).isFalse;
-
-        // 3. Class instance getter emits Holder().instanceGetter (no trailing ()).
-        final instGetterEmit = await service.emitSampleTest(
-          filePath: gettersPath,
-          parserName: 'Holder.instanceGetter',
-          input: 'a1',
-          expectedSuccess: true,
-          matchedPosition: 2,
-          assertionStyle: 'test',
-        );
-        check(instGetterEmit['testCode'] as String)
-            .contains('final parser = Holder().instanceGetter;');
-
-        // 4. Rejects private grammar, private rule, private parser, and
-        //    non-instantiable mixin instance member.
-        await check(
-          service.emitSampleTest(
-            filePath: gettersPath,
-            grammarName: '_PrivateGrammar',
-            input: '1',
-            expectedSuccess: true,
-          ),
-        ).throws<ArgumentError>();
-        await check(
-          service.emitSampleTest(
-            filePath: gettersPath,
-            grammarName: 'ExprGrammar',
-            ruleName: '_privateRule',
-            input: 'x',
-            expectedSuccess: true,
-          ),
-        ).throws<ArgumentError>();
-        await check(
-          service.emitSampleTest(
-            filePath: gettersPath,
-            parserName: '_privateParser',
-            input: 'a',
-            expectedSuccess: true,
-          ),
-        ).throws<ArgumentError>();
-        await check(
-          service.emitSampleTest(
-            filePath: gettersPath,
-            parserName: 'NonInstantiableMixin.instMember',
-            input: '1',
-            expectedSuccess: true,
-          ),
-        ).throws<ArgumentError>();
-
-        // 5. Dirty unsaved buffer passed via existingTestFileContent computes
-        //    exact offsets without reading stale disk contents.
-        final testPath = p.normalize(
-          p.absolute(p.join(pkgDir.path, 'test', 'getters_test.dart')),
-        );
-        File(testPath)
-          ..createSync(recursive: true)
-          ..writeAsStringSync('void main() {}\n');
-        const dirtyBuffer = '''
-import 'package:checks/checks.dart';
-import 'package:petitparser/petitparser.dart';
-import 'package:test/test.dart';
-import 'package:sample_grammar_pkg/getters.dart';
-
-void main() {
-  // Unsaved in-memory comment!
-  group('ExprGrammar', () {
-    test('seed', () {
-      final parser = ExprGrammar().build();
-      check(parser.parse('9')).isA<Success<dynamic>>();
-    });
-  });
-}
-''';
-        final dirtyEmit = await service.emitSampleTest(
-          filePath: gettersPath,
-          grammarName: 'ExprGrammar',
-          ruleName: 'term',
-          input: '123',
-          expectedSuccess: true,
-          matchedPosition: 3,
-          assertionStyle: 'checks',
-          targetTestFilePath: testPath,
-          existingTestFileContent: dirtyBuffer,
-        );
-        final edits = (dirtyEmit['appendEdits'] as List)
-            .cast<Map<String, Object?>>();
-        var updated = dirtyBuffer;
-        for (final e in edits.reversed) {
-          final offset = e['offset'] as int;
-          final length = e['length'] as int;
-          final newText = e['newText'] as String;
-          updated = updated.replaceRange(offset, offset + length, newText);
-        }
-        check(updated).contains('// Unsaved in-memory comment!');
-        check(updated).contains('definition.buildFrom(ref0(definition.term))');
-
-        // 6. Write generated tests (checks + test + getters + surgical append)
-        //    and actually execute `dart test` inside pkgDir to prove they
-        //    compile cleanly and pass!
-        File(testPath).writeAsStringSync(updated);
-        final getterTestPath = p.normalize(
-          p.absolute(
-            p.join(pkgDir.path, 'test', 'getters_standalone_test.dart'),
-          ),
-        );
-        File(getterTestPath)
-            .writeAsStringSync(topGetterEmit['fullFileContent'] as String);
-        final classGetterTestPath = p.normalize(
-          p.absolute(p.join(pkgDir.path, 'test', 'getters_class_test.dart')),
-        );
-        File(classGetterTestPath)
-            .writeAsStringSync(classGetterEmit['fullFileContent'] as String);
-
-        final instGetterTestPath = p.normalize(
-          p.absolute(p.join(pkgDir.path, 'test', 'getters_instance_test.dart')),
-        );
-        File(instGetterTestPath)
-            .writeAsStringSync(instGetterEmit['fullFileContent'] as String);
-
-        // Ensure pubspec declares test/checks dev_dependencies and
-        // sample_grammar_pkg itself is resolvable in the temp package_config.
-        File(p.join(pkgDir.path, 'pubspec.yaml')).writeAsStringSync('''
-name: sample_grammar_pkg
-environment:
-  sdk: ^3.10.0
-dependencies:
-  petitparser: ^7.3.0
-dev_dependencies:
-  checks: ^0.4.0
-  test: ^1.30.0
-''');
-        final pkgConfigFile = File(
-          p.join(pkgDir.path, '.dart_tool', 'package_config.json'),
-        );
-        final pkgConfigJson = jsonDecode(
-          pkgConfigFile.readAsStringSync(),
-        ) as Map<String, Object?>;
-        final pkgs = (pkgConfigJson['packages'] as List)
-            .cast<Map<String, Object?>>();
-        pkgs.add({
-          'name': 'sample_grammar_pkg',
-          'rootUri': Uri.directory(pkgDir.path).toString(),
-          'packageUri': 'lib/',
-          'languageVersion': '3.10',
-        });
-        pkgConfigFile.writeAsStringSync(jsonEncode(pkgConfigJson));
-
-        final runTests = await Process.run(Platform.resolvedExecutable, [
-          'test',
-          testPath,
-          getterTestPath,
-          classGetterTestPath,
-          instGetterTestPath,
-        ], workingDirectory: pkgDir.path);
-        check(
-          runTests.exitCode,
-          because: 'stdout:\n${runTests.stdout}\nstderr:\n${runTests.stderr}',
-        ).equals(0);
-      },
-    );
 
     test('resolves part / part of files with unsaved overlay edits on the part '
         'file and discovers files using .build() without .parse()', () async {
@@ -663,7 +369,7 @@ Object makeParser() {
 }
 ''');
 
-      final res1 = await service.runPlayground(filePath: partPath, input: '42');
+      final res1 = await service.runPlay(filePath: partPath, input: '42');
       check(res1['isSuccess']).equals(true);
 
       await service.setOverlay(
@@ -676,11 +382,8 @@ mixin PartMixin on GrammarDefinition {
 }
 ''',
       );
-      final res2 = await service.runPlayground(
-        filePath: partPath,
-        input: 'abc',
-      );
-      final res3 = await service.runPlayground(filePath: partPath, input: '42');
+      final res2 = await service.runPlay(filePath: partPath, input: 'abc');
+      final res3 = await service.runPlay(filePath: partPath, input: '42');
       check(res2['isSuccess']).equals(true);
       check(res3['isSuccess']).equals(false);
 
@@ -865,7 +568,7 @@ mixin PartMixin on GrammarDefinition {
       pkgDir.deleteSync(recursive: true);
     });
 
-    test('handles ping, inspectGrammar, discoverParsers, runPlayground, '
+    test('handles ping, inspectGrammar, discoverParsers, runPlay, '
         'idle shutdown, and shutdown', () async {
       final pipe = StreamChannelController<String>();
       final server = PetitParserRpcServer(
@@ -893,7 +596,7 @@ mixin PartMixin on GrammarDefinition {
           await client.sendRequest('petitparser/ping') as Map<String, Object?>;
       check(ping['ok']).equals(true);
 
-      final play = await client.sendRequest('petitparser/runPlayground', {
+      final play = await client.sendRequest('petitparser/runPlay', {
         'filePath': grammarPath,
         'input': '1 + 2',
       }) as Map<String, Object?>;
@@ -990,7 +693,7 @@ class SlowGrammar extends GrammarDefinition {
           jsonEncode({
             'jsonrpc': '2.0',
             'id': 77,
-            'method': 'petitparser/runPlayground',
+            'method': 'petitparser/runPlay',
             'params': {
               'filePath': slowPath,
               'input': 'aaaaaaaaaaaaaaaaaaaaaaaaaaa!',
@@ -1058,7 +761,7 @@ class SlowGrammar extends GrammarDefinition {
       check(toolNames).contains('petitparser_inspect_grammar');
       check(toolNames).contains('petitparser_rule_sets');
       check(toolNames).contains('petitparser_dependency_graph');
-      check(toolNames).contains('petitparser_optimizer_diff');
+      check(toolNames.contains('petitparser_optimizer_diff')).isFalse;
       check(toolNames).contains('petitparser_run_sample');
       check(toolNames).contains('petitparser_generate_samples');
       final runSampleTool = toolsResult.tools.firstWhere(

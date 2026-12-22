@@ -506,7 +506,7 @@ void main() {
 
       // Security gate: mode='live' without allowLiveDart: true MUST fail.
       await check(
-        service.runPlayground(
+        service.runPlay(
           filePath: richFile,
           grammarName: 'RichCalcGrammar',
           input: '2+4',
@@ -515,7 +515,7 @@ void main() {
       ).throws<ArgumentError>();
 
       // Static Mode skips .where() so odd number '3' succeeds in Static Mode!
-      final staticOdd = await service.runPlayground(
+      final staticOdd = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '3',
@@ -526,7 +526,7 @@ void main() {
       check((staticOdd['skippedActionKinds'] as List)).contains('.where');
 
       // Live Dart Mode enforces real .where() and rejects odd number '3'!
-      final liveOdd = await service.runPlayground(
+      final liveOdd = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '3',
@@ -540,7 +540,7 @@ void main() {
           .contains('even number required');
 
       // Second run reuses the warm resident runner (< cold startup!) and builds real SumExpr AST!
-      final liveEven = await service.runPlayground(
+      final liveEven = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '2 + 4 + 6',
@@ -589,7 +589,7 @@ void main() {
 
       // Switching rules on the SAME warm runner (no restart!):
       // 1) Dynamic keyword set in `identifier`
-      final kwFail = await service.runPlayground(
+      final kwFail = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'identifier',
@@ -600,7 +600,7 @@ void main() {
       check(kwFail['warmRunnerReused']).equals(true);
       check(kwFail['isSuccess']).equals(false);
 
-      final idOk = await service.runPlayground(
+      final idOk = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'identifier',
@@ -613,7 +613,7 @@ void main() {
       check(idOk['valuePreview']).equals('myVar');
 
       // 2) Custom Parser<T> subclass `BalancedParensParser` in `parens`
-      final parensOk = await service.runPlayground(
+      final parensOk = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'parens',
@@ -625,7 +625,7 @@ void main() {
       check(parensOk['isSuccess']).equals(true);
       check(parensOk['valuePreview']).equals('((a)(b))');
 
-      final parensFail = await service.runPlayground(
+      final parensFail = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'parens',
@@ -637,7 +637,7 @@ void main() {
       check(parensFail['failureMessage'] as String).contains('unclosed');
 
       // 3) Optimized mode preserves labels and executes cleanly.
-      final liveOpt = await service.runPlayground(
+      final liveOpt = await service.runPlay(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '10+20',
@@ -656,7 +656,7 @@ void main() {
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
 
       // ParameterizedGrammar via factories map (`petitparser.liveDart.factories`).
-      final paramRes = await service.runPlayground(
+      final paramRes = await service.runPlay(
         filePath: richFile,
         grammarName: 'ParameterizedGrammar',
         input: 'ID:1234',
@@ -670,7 +670,7 @@ void main() {
       check(paramRes['valuePreview']).equals('ID:1234');
 
       // Abstract BaseGrammar via ConcreteSubGrammar() factory.
-      final absRes = await service.runPlayground(
+      final absRes = await service.runPlay(
         filePath: richFile,
         grammarName: 'BaseGrammar',
         input: 'hello',
@@ -682,7 +682,7 @@ void main() {
       check(absRes['valuePreview']).equals('hello');
 
       // Standalone parser `topLevelEven` (enforces .where()).
-      final standaloneOk = await service.runPlayground(
+      final standaloneOk = await service.runPlay(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '42',
@@ -693,7 +693,7 @@ void main() {
       check(standaloneOk['valueType']).equals('int');
       check(standaloneOk['valuePreview']).equals('42');
 
-      final standaloneFail = await service.runPlayground(
+      final standaloneFail = await service.runPlay(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '41',
@@ -709,7 +709,7 @@ void main() {
           .replaceFirst("message: 'must be even'", "message: 'EVEN_ONLY_V2'");
       File(richFile).writeAsStringSync(updatedContent);
 
-      final afterSave = await service.runPlayground(
+      final afterSave = await service.runPlay(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '41',
@@ -725,7 +725,7 @@ void main() {
       final unsafeFile = p.join(pkgDir.path, 'lib', 'unsafe_grammar.dart');
 
       // 1. Fatal left recursion blocked in live Stage 1 before .parse().
-      final lr = await service.runPlayground(
+      final lr = await service.runPlay(
         filePath: unsafeFile,
         grammarName: 'LeftRecGrammar',
         input: 'aaa',
@@ -738,7 +738,7 @@ void main() {
           .equals('left_recursion');
 
       // 2. Fatal nullable repeater blocked in live Stage 1.
-      final nr = await service.runPlayground(
+      final nr = await service.runPlay(
         filePath: unsafeFile,
         grammarName: 'NullableRepeatGrammar',
         input: 'aaa',
@@ -750,7 +750,7 @@ void main() {
           .equals('nullable_repeater');
 
       // 3. Throwing user .map() returns structured runtimeError AND keeps warm runner alive!
-      final thrown1 = await service.runPlayground(
+      final thrown1 = await service.runPlay(
         filePath: unsafeFile,
         grammarName: 'ThrowingMapGrammar',
         input: '!',
@@ -760,7 +760,7 @@ void main() {
       check(thrown1['isSuccess']).equals(false);
       check(thrown1['runtimeError'] as String).contains('boom from user map');
 
-      final thrown2 = await service.runPlayground(
+      final thrown2 = await service.runPlay(
         filePath: unsafeFile,
         grammarName: 'ThrowingMapGrammar',
         input: '?',
@@ -772,7 +772,7 @@ void main() {
 
       // 4. Infinite loop inside user .map() is killed by wall-clock timeout!
       await check(
-        service.runPlayground(
+        service.runPlay(
           filePath: unsafeFile,
           grammarName: 'InfiniteMapGrammar',
           input: '!',
@@ -783,7 +783,7 @@ void main() {
       ).throws<WorkerTimeoutException>();
 
       // 5. Pool recovers cleanly and subsequent runs succeed.
-      final recovered = await service.runPlayground(
+      final recovered = await service.runPlay(
         filePath: unsafeFile,
         grammarName: 'InfiniteMapGrammar',
         input: 'safe-non-match',
@@ -850,14 +850,14 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
 
       // 1. TypedMapGrammar: nested labels + exact originSpan + concurrent cold boot coalescing.
       final concurrent = await Future.wait([
-        service.runPlayground(
+        service.runPlay(
           filePath: edgeFile,
           grammarName: 'TypedMapGrammar',
           input: '21',
           mode: 'live',
           allowLiveDart: true,
         ),
-        service.runPlayground(
+        service.runPlay(
           filePath: edgeFile,
           grammarName: 'TypedMapGrammar',
           input: '10',
@@ -890,7 +890,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       check(firstSpan['label']).equals('TypedMapGrammar.start');
 
       // 2. Default grammarName: null reuses the same warm runner as explicit TypedMapGrammar.
-      final defaultReuse = await service.runPlayground(
+      final defaultReuse = await service.runPlay(
         filePath: edgeFile,
         input: '5',
         mode: 'live',
@@ -903,7 +903,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       File(helperFile).writeAsStringSync(
         File(helperFile).readAsStringSync().replaceFirst('BoxV1', 'BoxV2'),
       );
-      final afterHelperEdit = await service.runPlayground(
+      final afterHelperEdit = await service.runPlay(
         filePath: edgeFile,
         grammarName: 'TypedMapGrammar',
         input: '5',
@@ -914,7 +914,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       check(afterHelperEdit['valuePreview']).equals('BoxV2(10)');
 
       // 4. ChainedRefGrammar keeps start invoked once and preserves expr + term labels.
-      final chained = await service.runPlayground(
+      final chained = await service.runPlay(
         filePath: edgeFile,
         grammarName: 'ChainedRefGrammar',
         input: '1+2+3',
@@ -933,7 +933,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       ).equals(1);
 
       // 5. CustomBuildGrammar executes overridden build().
-      final customBuild = await service.runPlayground(
+      final customBuild = await service.runPlay(
         filePath: edgeFile,
         grammarName: 'CustomBuildGrammar',
         input: 'abc',
@@ -944,7 +944,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       check(customBuild['valuePreview']).equals('WRAPPED:abc');
 
       // 6. ExpressionBuilder grammar executes with proper precedence.
-      final ebRes = await service.runPlayground(
+      final ebRes = await service.runPlay(
         filePath: edgeFile,
         grammarName: 'ExprBuilderGrammar',
         input: '2 + 3 * 4',
@@ -956,7 +956,7 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
 
       // 7. GenericBoxGrammar<int>() executes via factoryExpression.
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
-      final genRes = await service.runPlayground(
+      final genRes = await service.runPlay(
         filePath: richFile,
         grammarName: 'GenericBoxGrammar',
         input: '123',
@@ -988,7 +988,7 @@ void main() {
       );
       check(exElig['eligible']).equals(true);
       check(exElig['factoryKey']).equals('example/calc.dart#ExampleGrammar');
-      final exRun = await service.runPlayground(
+      final exRun = await service.runPlay(
         filePath: exampleFile,
         input: '777',
         mode: 'live',
@@ -1013,7 +1013,7 @@ class SplitGrammar extends GrammarDefinition<String> {
 part of 'split_grammar.dart';
 Parser<String> _makeGreeting() => string('hi_v1');
 ''');
-      final splitV1 = await service.runPlayground(
+      final splitV1 = await service.runPlay(
         filePath: splitMain,
         input: 'hi_v1',
         mode: 'live',
@@ -1032,7 +1032,7 @@ Parser<String> _makeGreeting() => string('hi_v1');
       File(splitPart).writeAsStringSync(
         "part of 'split_grammar.dart';\nParser<String> _makeGreeting() => string('hi_v2');\n",
       );
-      final splitV2 = await service.runPlayground(
+      final splitV2 = await service.runPlay(
         filePath: splitMain,
         input: 'hi_v2',
         mode: 'live',
@@ -1053,7 +1053,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
       );
       check(factoryOnlyElig['eligible']).equals(true);
       check(factoryOnlyElig['targetKind']).equals('factory');
-      final factoryOnlyRun = await service.runPlayground(
+      final factoryOnlyRun = await service.runPlay(
         filePath: factoryOnlyFile,
         input: 'X5',
         mode: 'live',
@@ -1093,7 +1093,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
         final ping = await client.sendRequest(
           'petitparser/ping',
         ) as Map<String, Object?>;
-        check(ping['protocolVersion']).equals(2);
+        check(ping['protocolVersion']).equals(3);
         check((ping['capabilities'] as List))
             .contains('checkLiveDartEligibility');
         check((ping['capabilities'] as List)).contains('liveDartMode');
@@ -1107,7 +1107,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
 
         // Live mode rejected when allowLiveDart is omitted/false.
         await check(
-          client.sendRequest('petitparser/runPlayground', {
+          client.sendRequest('petitparser/runPlay', {
             'filePath': richFile,
             'grammarName': 'RichCalcGrammar',
             'input': '2+4',
@@ -1116,7 +1116,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
         ).throws<rpc.RpcException>();
 
         // Live mode succeeds when allowLiveDart: true.
-        final live = await client.sendRequest('petitparser/runPlayground', {
+        final live = await client.sendRequest('petitparser/runPlay', {
           'filePath': richFile,
           'grammarName': 'RichCalcGrammar',
           'input': '2+4',
@@ -1135,7 +1135,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
 
         // Cancel an infinite Live Dart loop via $/cancelRequest -> -32800!
         final unsafeFile = p.join(pkgDir.path, 'lib', 'unsafe_grammar.dart');
-        final cancelPending = client.sendRequest('petitparser/runPlayground', {
+        final cancelPending = client.sendRequest('petitparser/runPlay', {
           'filePath': unsafeFile,
           'grammarName': 'InfiniteMapGrammar',
           'input': '!',
@@ -1255,6 +1255,137 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
           await mcpServer.shutdown();
         }
       }
+    });
+
+    test('runs Live Dart Mode and Debug Harness cleanly on implicit top-level grammars, SeparatedRepeatingParser, bounded repeaters, and public field auxiliary productions', () async {
+      final service = PetitParserIdeService();
+      addTearDown(service.dispose);
+      final uriLikeFile = p.join(pkgDir.path, 'lib', 'implicit_uri.dart');
+      File(uriLikeFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+final uri = seq2(
+  _scheme.skip(after: ':'.toParser()),
+  _path,
+).map2((scheme, path) => '$scheme|$path');
+
+final _scheme = letter().plusString();
+final _path = pattern('^#').starString();
+''');
+
+      final queryLikeFile = p.join(pkgDir.path, 'lib', 'implicit_query.dart');
+      File(queryLikeFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+final query = _param
+    .plusSeparated('&'.toParser())
+    .map((list) => list.elements);
+
+final _param = seq2(
+  pattern('^=&').starString(),
+  pattern('^&').starString().skip(before: '='.toParser()).optional(),
+);
+
+final boundedNullable = char('a').optional().repeat(0, 3);
+''');
+
+      final fieldAuxFile = p.join(pkgDir.path, 'lib', 'field_aux_grammar.dart');
+      File(fieldAuxFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+class FieldAuxGrammar extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => seq2(type, char(':')).map2((t, _) => t).end();
+
+  final type = letter().plusString(message: 'type expected');
+}
+''');
+
+      // 1. Implicit top-level grammar (`uri.dart`-style): Live Dart + Debug Harness.
+      final uriLive = await service.runPlay(
+        filePath: uriLikeFile,
+        grammarName: 'uri',
+        ruleName: 'uri',
+        input: 'https:/hello',
+        mode: 'live',
+        allowLiveDart: true,
+      );
+      check(uriLive['mode']).equals('live');
+      check(uriLive['isSuccess']).equals(true);
+      check(uriLive['isFullMatch']).equals(true);
+      check(uriLive['valuePreview']).equals('https|/hello');
+
+      final uriDebug = await service.prepareDebugHarness(
+        filePath: uriLikeFile,
+        grammarName: 'uri',
+        ruleName: 'uri',
+        input: 'https:/hello',
+        allowLiveDart: true,
+      );
+      check(uriDebug['eligible']).equals(true);
+      final uriDebugSrc = File(uriDebug['scriptPath']! as String)
+          .readAsStringSync();
+      check(uriDebugSrc.contains('target_lib.')).isFalse;
+      await service.cleanupDebugHarness(
+        scriptPath: uriDebug['scriptPath']! as String,
+      );
+
+      // 2. SeparatedRepeatingParser with nullable delegate + non-nullable
+      // separator (`query.dart`) and bounded nullable repeater must NOT be
+      // falsely blocked in Live Dart Mode!
+      final queryLive = await service.runPlay(
+        filePath: queryLikeFile,
+        grammarName: 'query',
+        ruleName: 'query',
+        input: 'a=1&b=2',
+        mode: 'live',
+        allowLiveDart: true,
+      );
+      check(queryLive['fatalErrors'] as List).isEmpty;
+      check(queryLive['isSuccess']).equals(true);
+      check(queryLive['isFullMatch']).equals(true);
+
+      final boundedLive = await service.runPlay(
+        filePath: queryLikeFile,
+        parserName: 'boundedNullable',
+        input: 'aa',
+        mode: 'live',
+        allowLiveDart: true,
+      );
+      check(boundedLive['fatalErrors'] as List).isEmpty;
+      check(boundedLive['isSuccess']).equals(true);
+
+      // 3. Public Parser field promoted to auxiliary production on a
+      // GrammarDefinition (e.g. BibTeXDefinition.type) runs in Live Dart Mode
+      // and generates a targeted Debug Harness (not silently falling back to start).
+      final fieldLive = await service.runPlay(
+        filePath: fieldAuxFile,
+        grammarName: 'FieldAuxGrammar',
+        ruleName: 'type',
+        input: 'article',
+        mode: 'live',
+        allowLiveDart: true,
+      );
+      check(fieldLive['mode']).equals('live');
+      check(fieldLive['isSuccess']).equals(true);
+      check(fieldLive['isFullMatch']).equals(true);
+      check(fieldLive['valuePreview']).equals('article');
+
+      final fieldDebug = await service.prepareDebugHarness(
+        filePath: fieldAuxFile,
+        grammarName: 'FieldAuxGrammar',
+        ruleName: 'type',
+        input: 'article',
+        allowLiveDart: true,
+      );
+      check(fieldDebug['eligible']).equals(true);
+      final fieldDebugSrc = File(fieldDebug['scriptPath']! as String)
+          .readAsStringSync();
+      check(fieldDebugSrc)
+          .contains('_ppDefinition.buildFrom(_ppDefinition.type)');
+      await service.cleanupDebugHarness(
+        scriptPath: fieldDebug['scriptPath']! as String,
+      );
     });
   });
 }

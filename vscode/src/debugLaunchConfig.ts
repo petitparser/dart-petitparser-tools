@@ -1,6 +1,6 @@
 import {
-  PlaygroundDebugStepOutcome,
-  PlaygroundDebugStepPhase,
+  PlayDebugStepOutcome,
+  PlayDebugStepPhase,
   PrepareDebugHarnessResult,
 } from './types';
 
@@ -22,7 +22,7 @@ export interface DartDebugLaunchConfig {
 }
 
 /**
- * Clamps the configured `petitparser.playground.maxDebugSteps` setting to a
+ * Clamps the configured `petitparser.play.maxDebugSteps` setting to a
  * safe non-negative integer bounded by [0, MAX_ALLOWED_DEBUG_STEPS].
  */
 export function clampMaxDebugSteps(raw: unknown): number {
@@ -62,8 +62,8 @@ export interface DebugStepDecorationSummary {
   stepIndex: number;
   totalSteps: number;
   label: string;
-  phase: PlaygroundDebugStepPhase;
-  outcome: PlaygroundDebugStepOutcome;
+  phase: PlayDebugStepPhase;
+  outcome: PlayDebugStepOutcome;
   startPosition: number;
   endPosition: number;
   position: number;

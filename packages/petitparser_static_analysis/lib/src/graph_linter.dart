@@ -1195,7 +1195,10 @@ abstract final class GraphCorrectnessLinter {
     ParserOriginMap origins,
     List<GraphIssue> output,
   ) {
-    if (grammar.isMixin || grammar.isAbstract || grammar.hasExternalMixin) {
+    if (grammar.isMixin ||
+        grammar.isAbstract ||
+        grammar.isImplicit ||
+        grammar.hasExternalMixin) {
       return;
     }
     final startKey = grammar.startRuleKey;

@@ -29,6 +29,7 @@ final class LiveDartEligibilityResult {
     this.isGrammarTarget = false,
     this.overridesBuild = false,
     this.publicRuleNames = const [],
+    this.publicFieldRuleNames = const [],
     this.resolvedRuleName,
     this.libraryPath,
     this.watchedFiles = const [],
@@ -95,9 +96,13 @@ final class LiveDartEligibilityResult {
   /// Whether the target `GrammarDefinition` overrides `build()` or `buildFrom()`.
   final bool overridesBuild;
 
-  /// All public zero-arg production rule names on the target grammar (used to
-  /// build a static rule-dispatch switch and label map in the warm runner).
+  /// All public zero-arg production method names on the target grammar (used to
+  /// build a static production-dispatch switch and label map in the warm runner).
   final List<String> publicRuleNames;
+
+  /// All public `Parser` field/getter names on the target grammar that were
+  /// promoted to auxiliary productions (dispatched via `def.buildFrom(def.name)`).
+  final List<String> publicFieldRuleNames;
 
   /// Resolved rule name to run when targeting a grammar.
   final String? resolvedRuleName;
@@ -403,6 +408,30 @@ abstract final class LiveDartEligibilityChecker {
         ? '${grammar.name}.$resolvedRule'
         : grammar.name;
 
+    // Implicit grammars (connected top-level parser variables/getters/functions
+    // like `uri.dart`, or non-grammar class parser members) are instantiated
+    // directly as standalone expressions rather than `GrammarDefinition.build()`.
+    if (grammar.isImplicit) {
+      return _checkImplicitGrammar(
+        bundle: bundle,
+        grammar: grammar,
+        libraryPath: libraryPath,
+        importUri: importUri,
+        factoryKeyPrefix: factoryKeyPrefix,
+        relFromPkg: relFromPkg,
+        resolvedRule: resolvedRule ?? grammar.name,
+        explicitFactory: explicitFactory,
+        factories: factories,
+        hasFlutterImport: hasFlutterImport,
+        flutterUri: flutterUri,
+        hasUnsavedChanges: hasUnsavedChanges,
+        unsavedFiles: unsavedFiles,
+        packageConfigPath: packageConfigPath,
+        packageConfigRoot: packageConfigRoot,
+        watchedFiles: watchedFiles,
+      );
+    }
+
     final matchedFactory = _lookupFactory(
       explicitFactory: explicitFactory,
       factories: factories,
@@ -424,6 +453,18 @@ abstract final class LiveDartEligibilityChecker {
                   bundle.libraryElement,
                 )))
           key.name,
+    ];
+    final publicFieldRuleNames = <String>[
+      if (classElement != null)
+        for (final key in grammar.rules.keys)
+          if (!key.name.startsWith('_') &&
+              !publicRuleNames.contains(key.name) &&
+              _isPublicParserGetter(
+                classElement,
+                key.name,
+                bundle.libraryElement,
+              ))
+            key.name,
     ];
 
     // 1. Validate rule selection upfront (parameterized / missing / private).
@@ -487,6 +528,30 @@ abstract final class LiveDartEligibilityChecker {
           packageConfigRoot: packageConfigRoot,
         );
       }
+      if (classElement != null &&
+          !publicRuleNames.contains(ruleName) &&
+          !publicFieldRuleNames.contains(ruleName)) {
+        return LiveDartEligibilityResult(
+          eligible: false,
+          reasonKind: 'auxiliary_rule',
+          message:
+              "Production '$ruleName' is an external or non-member helper "
+              "referenced by '${grammar.name}' and cannot be invoked directly "
+              "on '${grammar.name}' in Live Dart Mode. Select a public "
+              "production on '${grammar.name}' or stay in Static Mode.",
+          targetKind: 'grammar',
+          targetLabel: targetLabel,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          factoryExpression: matchedFactory,
+          suggestedFactories: const [],
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: hasFlutterImport,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+        );
+      }
     }
 
     // 2. Environment prerequisites: Flutter transitive imports, disk file, package_config.json.
@@ -529,6 +594,7 @@ abstract final class LiveDartEligibilityChecker {
         isGrammarTarget: true,
         overridesBuild: overridesBuild,
         publicRuleNames: publicRuleNames,
+        publicFieldRuleNames: publicFieldRuleNames,
         resolvedRuleName: resolvedRule,
         libraryPath: libraryPath,
         watchedFiles: watchedFiles,
@@ -634,8 +700,318 @@ abstract final class LiveDartEligibilityChecker {
       isGrammarTarget: true,
       overridesBuild: overridesBuild,
       publicRuleNames: publicRuleNames,
+      publicFieldRuleNames: publicFieldRuleNames,
       resolvedRuleName: resolvedRule,
       libraryPath: libraryPath,
+      watchedFiles: watchedFiles,
+    );
+  }
+
+  static LiveDartEligibilityResult _checkImplicitGrammar({
+    required ResolvedGrammarBundle bundle,
+    required EvaluatedGrammar grammar,
+    required String libraryPath,
+    required String importUri,
+    required String factoryKeyPrefix,
+    required String relFromPkg,
+    required String resolvedRule,
+    required String? explicitFactory,
+    required Map<String, String>? factories,
+    required bool hasFlutterImport,
+    required String? flutterUri,
+    required bool hasUnsavedChanges,
+    required List<String> unsavedFiles,
+    required String? packageConfigPath,
+    required String? packageConfigRoot,
+    required List<String> watchedFiles,
+  }) {
+    final factoryKey = '$factoryKeyPrefix#$resolvedRule';
+    final matchedFactory =
+        _lookupFactory(
+          explicitFactory: explicitFactory,
+          factories: factories,
+          importUri: importUri,
+          relFromPkg: relFromPkg,
+          basename: p.basename(libraryPath),
+          symbolName: resolvedRule,
+        ) ??
+        _lookupFactory(
+          explicitFactory: explicitFactory,
+          factories: factories,
+          importUri: importUri,
+          relFromPkg: relFromPkg,
+          basename: p.basename(libraryPath),
+          symbolName: grammar.name,
+        );
+
+    final envFailure = _checkEnvironment(
+      libraryPath: libraryPath,
+      importUri: importUri,
+      targetKind: matchedFactory != null ? 'factory' : 'standalone',
+      targetLabel: resolvedRule,
+      factoryKey: factoryKey,
+      factoryExpression: matchedFactory,
+      hasFlutterImport: hasFlutterImport,
+      flutterUri: flutterUri,
+      hasUnsavedChanges: hasUnsavedChanges,
+      unsavedFiles: unsavedFiles,
+      packageConfigPath: packageConfigPath,
+      packageConfigRoot: packageConfigRoot,
+      watchedFiles: watchedFiles,
+    );
+    if (envFailure != null) return envFailure;
+
+    if (matchedFactory != null) {
+      return LiveDartEligibilityResult(
+        eligible: true,
+        targetKind: 'factory',
+        targetLabel: resolvedRule,
+        libraryImportUri: importUri,
+        factoryKey: factoryKey,
+        factoryExpression: matchedFactory,
+        suggestedFactories: const [],
+        hasUnsavedChanges: hasUnsavedChanges,
+        unsavedFiles: unsavedFiles,
+        hasFlutterImport: false,
+        packageConfigPath: packageConfigPath,
+        packageConfigRoot: packageConfigRoot,
+        instantiationExpression: matchedFactory,
+        isGrammarTarget: false,
+        libraryPath: libraryPath,
+        watchedFiles: watchedFiles,
+      );
+    }
+
+    if (resolvedRule.startsWith('_')) {
+      return LiveDartEligibilityResult(
+        eligible: false,
+        reasonKind: 'private_declaration',
+        message:
+            "Production '$resolvedRule' is library-private and cannot be "
+            'imported by the Live Dart harness. Select a public production '
+            'or stay in Static Mode.',
+        targetKind: 'standalone',
+        targetLabel: resolvedRule,
+        libraryImportUri: importUri,
+        factoryKey: factoryKey,
+        suggestedFactories: const [],
+        hasUnsavedChanges: hasUnsavedChanges,
+        unsavedFiles: unsavedFiles,
+        hasFlutterImport: false,
+        packageConfigPath: packageConfigPath,
+        packageConfigRoot: packageConfigRoot,
+        watchedFiles: watchedFiles,
+      );
+    }
+
+    // Check top-level variable/getter/function first (harness imports the
+    // library unprefixed via `import '$escapedUri' hide main;`).
+    for (final v in bundle.libraryElement.topLevelVariables) {
+      if (v.name == resolvedRule) {
+        return LiveDartEligibilityResult(
+          eligible: true,
+          targetKind: 'standalone',
+          targetLabel: resolvedRule,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          suggestedFactories: [resolvedRule],
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: false,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+          instantiationExpression: resolvedRule,
+          isGrammarTarget: false,
+          libraryPath: libraryPath,
+          watchedFiles: watchedFiles,
+        );
+      }
+    }
+    for (final g in bundle.libraryElement.getters) {
+      if (g.name == resolvedRule) {
+        return LiveDartEligibilityResult(
+          eligible: true,
+          targetKind: 'standalone',
+          targetLabel: resolvedRule,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          suggestedFactories: [resolvedRule],
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: false,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+          instantiationExpression: resolvedRule,
+          isGrammarTarget: false,
+          libraryPath: libraryPath,
+          watchedFiles: watchedFiles,
+        );
+      }
+    }
+    for (final fn in bundle.libraryElement.topLevelFunctions) {
+      if (fn.name == resolvedRule) {
+        return LiveDartEligibilityResult(
+          eligible: true,
+          targetKind: 'standalone',
+          targetLabel: resolvedRule,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          suggestedFactories: ['$resolvedRule()'],
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: false,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+          instantiationExpression: '$resolvedRule()',
+          isGrammarTarget: false,
+          libraryPath: libraryPath,
+          watchedFiles: watchedFiles,
+        );
+      }
+    }
+
+    // Check implicit member grammars declared on a non-grammar public class.
+    if (!grammar.name.startsWith('_')) {
+      final ownerClass = _findClassElement(bundle.libraryElement, grammar.name);
+      if (ownerClass != null) {
+        for (final field in ownerClass.fields) {
+          if (field.isStatic && field.name == resolvedRule) {
+            final expr = '${grammar.name}.$resolvedRule';
+            return LiveDartEligibilityResult(
+              eligible: true,
+              targetKind: 'standalone',
+              targetLabel: expr,
+              libraryImportUri: importUri,
+              factoryKey: factoryKey,
+              suggestedFactories: [expr],
+              hasUnsavedChanges: hasUnsavedChanges,
+              unsavedFiles: unsavedFiles,
+              hasFlutterImport: false,
+              packageConfigPath: packageConfigPath,
+              packageConfigRoot: packageConfigRoot,
+              instantiationExpression: expr,
+              isGrammarTarget: false,
+              libraryPath: libraryPath,
+              watchedFiles: watchedFiles,
+            );
+          }
+        }
+        for (final getter in ownerClass.getters) {
+          if (getter.isStatic && getter.name == resolvedRule) {
+            final expr = '${grammar.name}.$resolvedRule';
+            return LiveDartEligibilityResult(
+              eligible: true,
+              targetKind: 'standalone',
+              targetLabel: expr,
+              libraryImportUri: importUri,
+              factoryKey: factoryKey,
+              suggestedFactories: [expr],
+              hasUnsavedChanges: hasUnsavedChanges,
+              unsavedFiles: unsavedFiles,
+              hasFlutterImport: false,
+              packageConfigPath: packageConfigPath,
+              packageConfigRoot: packageConfigRoot,
+              instantiationExpression: expr,
+              isGrammarTarget: false,
+              libraryPath: libraryPath,
+              watchedFiles: watchedFiles,
+            );
+          }
+        }
+        for (final method in ownerClass.methods) {
+          if (method.isStatic &&
+              method.name == resolvedRule &&
+              method.formalParameters.every((p) => p.isOptional)) {
+            final expr = '${grammar.name}.$resolvedRule()';
+            return LiveDartEligibilityResult(
+              eligible: true,
+              targetKind: 'standalone',
+              targetLabel: '${grammar.name}.$resolvedRule',
+              libraryImportUri: importUri,
+              factoryKey: factoryKey,
+              suggestedFactories: [expr],
+              hasUnsavedChanges: hasUnsavedChanges,
+              unsavedFiles: unsavedFiles,
+              hasFlutterImport: false,
+              packageConfigPath: packageConfigPath,
+              packageConfigRoot: packageConfigRoot,
+              instantiationExpression: expr,
+              isGrammarTarget: false,
+              libraryPath: libraryPath,
+              watchedFiles: watchedFiles,
+            );
+          }
+        }
+        final ctorCheck = _inspectClassInstantiation(ownerClass);
+        if (ctorCheck.canAutoInstantiate) {
+          if (_isZeroArgCallableMethod(
+            ownerClass,
+            resolvedRule,
+            bundle.libraryElement,
+          )) {
+            final expr = '${grammar.name}().$resolvedRule()';
+            return LiveDartEligibilityResult(
+              eligible: true,
+              targetKind: 'standalone',
+              targetLabel: '${grammar.name}.$resolvedRule',
+              libraryImportUri: importUri,
+              factoryKey: factoryKey,
+              suggestedFactories: [expr],
+              hasUnsavedChanges: hasUnsavedChanges,
+              unsavedFiles: unsavedFiles,
+              hasFlutterImport: false,
+              packageConfigPath: packageConfigPath,
+              packageConfigRoot: packageConfigRoot,
+              instantiationExpression: expr,
+              isGrammarTarget: false,
+              libraryPath: libraryPath,
+              watchedFiles: watchedFiles,
+            );
+          }
+          if (_isPublicParserGetter(
+            ownerClass,
+            resolvedRule,
+            bundle.libraryElement,
+          )) {
+            final expr = '${grammar.name}().$resolvedRule';
+            return LiveDartEligibilityResult(
+              eligible: true,
+              targetKind: 'standalone',
+              targetLabel: '${grammar.name}.$resolvedRule',
+              libraryImportUri: importUri,
+              factoryKey: factoryKey,
+              suggestedFactories: [expr],
+              hasUnsavedChanges: hasUnsavedChanges,
+              unsavedFiles: unsavedFiles,
+              hasFlutterImport: false,
+              packageConfigPath: packageConfigPath,
+              packageConfigRoot: packageConfigRoot,
+              instantiationExpression: expr,
+              isGrammarTarget: false,
+              libraryPath: libraryPath,
+              watchedFiles: watchedFiles,
+            );
+          }
+        }
+      }
+    }
+
+    return LiveDartEligibilityResult(
+      eligible: false,
+      reasonKind: 'target_not_found',
+      message:
+          "Production '$resolvedRule' could not be resolved as a public "
+          'top-level declaration for Live Dart Mode.',
+      targetKind: 'standalone',
+      targetLabel: resolvedRule,
+      libraryImportUri: importUri,
+      factoryKey: factoryKey,
+      suggestedFactories: const [],
+      hasUnsavedChanges: hasUnsavedChanges,
+      unsavedFiles: unsavedFiles,
+      hasFlutterImport: false,
+      packageConfigPath: packageConfigPath,
+      packageConfigRoot: packageConfigRoot,
       watchedFiles: watchedFiles,
     );
   }
@@ -1304,6 +1680,17 @@ abstract final class LiveDartEligibilityChecker {
     final method = cls.thisType.lookUpMethod(methodName, lib);
     if (method == null) return false;
     return method.formalParameters.every((p) => p.isOptional);
+  }
+
+  static bool _isPublicParserGetter(
+    ClassElement cls,
+    String getterName,
+    LibraryElement lib,
+  ) {
+    if (getterName.startsWith('_')) return false;
+    final getter = cls.thisType.lookUpGetter(getterName, lib);
+    if (getter == null) return false;
+    return PetitParserTypeChecker.isParserType(getter.returnType);
   }
 
   static bool _classOverridesBuild(ClassElement cls) {

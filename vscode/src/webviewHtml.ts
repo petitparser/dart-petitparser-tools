@@ -73,6 +73,10 @@ export const SHARED_WEBVIEW_CSS = `
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -175,6 +179,12 @@ button.pp-primary:hover:not(:disabled) {
 button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+button.pp-pin-btn[aria-pressed="true"] {
+  background: var(--vscode-button-background, #0284c7);
+  color: var(--vscode-button-foreground, #ffffff);
+  border-color: transparent;
 }
 
 :focus-visible {
@@ -297,10 +307,14 @@ main.pp-main {
   stroke-width: 2;
 }
 
-.pp-canvas-viewport svg .pp-active-rule > text.pp-rr-heading,
-.pp-canvas-viewport svg [data-rule].pp-active-highlight rect {
+.pp-canvas-viewport svg .pp-active-rule > text.pp-rr-rule-title {
+  fill: var(--pp-accent);
+  font-weight: 700;
+}
+
+.pp-canvas-viewport svg [data-rule].pp-active-rule rect {
   stroke: var(--pp-accent);
-  stroke-width: 2.2;
+  stroke-width: 2.5;
 }
 
 .pp-status-bar {

@@ -23,7 +23,7 @@ const int kRpcLiveDartErrorCode = -32002;
 const int kRpcInvalidParamsErrorCode = -32602;
 
 /// Companion IDE JSON-RPC server exposing `petitparser/*` analysis, discovery,
-/// visualization, optimizer diff, and cancelable Static Mode Playground
+/// visualization and cancelable Static Mode / Live Dart Play
 /// endpoints over a [StreamChannel<String>].
 final class PetitParserRpcServer {
   PetitParserRpcServer(
@@ -45,7 +45,7 @@ final class PetitParserRpcServer {
     _registerMethods();
   }
 
-  /// Shared analysis/graph/playground service backing this RPC server.
+  /// Shared analysis/graph/Play service backing this RPC server.
   final PetitParserIdeService service;
 
   /// Whether [close] should also dispose [service].
@@ -110,8 +110,7 @@ final class PetitParserRpcServer {
   }
 
   static const Set<String> _cancelableMethods = {
-    'petitparser/runPlayground',
-    'petitparser/optimizerDiff',
+    'petitparser/runPlay',
     'petitparser/generateSamples',
   };
 
@@ -200,8 +199,6 @@ final class PetitParserRpcServer {
         filePath: _optString(map, 'filePath'),
         directoryPath: _optString(map, 'directoryPath'),
         includeDependencies: _optBool(map, 'includeDependencies') ?? true,
-        includeOptimizerRecommendations:
-            _optBool(map, 'includeOptimizerRecommendations') ?? true,
         includeSharedSubparserRecommendations:
             _optBool(map, 'includeSharedSubparserRecommendations') ?? true,
       );
@@ -229,7 +226,6 @@ final class PetitParserRpcServer {
         ruleName: _optString(map, 'ruleName'),
         parserName: _optString(map, 'parserName'),
         allRules: _optBool(map, 'allRules') ?? false,
-        optimized: _optBool(map, 'optimized') ?? false,
         includeStyles: _optBool(map, 'includeStyles') ?? true,
         idPrefix: _optString(map, 'idPrefix') ?? 'pp-rr',
       );
@@ -245,19 +241,6 @@ final class PetitParserRpcServer {
         format: _optString(map, 'format') ?? 'svg',
         includeStyles: _optBool(map, 'includeStyles') ?? true,
         idPrefix: _optString(map, 'idPrefix') ?? 'pp-dg',
-      );
-    });
-
-    _registerTracked('petitparser/optimizerDiff', (map, cancelToken) {
-      final timeoutMs = _optInt(map, 'timeoutMs');
-      return service.optimizerDiff(
-        filePath: _reqString(map, 'filePath'),
-        grammarName: _optString(map, 'grammarName'),
-        parserName: _optString(map, 'parserName'),
-        ruleName: _optString(map, 'ruleName'),
-        includeBeforeAfterSvg: _optBool(map, 'includeBeforeAfterSvg') ?? false,
-        timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
-        cancelToken: cancelToken,
       );
     });
 
@@ -296,9 +279,9 @@ final class PetitParserRpcServer {
       );
     });
 
-    _registerTracked('petitparser/runPlayground', (map, cancelToken) {
+    _registerTracked('petitparser/runPlay', (map, cancelToken) {
       final timeoutMs = _optInt(map, 'timeoutMs');
-      return service.runPlayground(
+      return service.runPlay(
         filePath: _reqString(map, 'filePath'),
         input: _reqString(map, 'input'),
         grammarName: _optString(map, 'grammarName'),
@@ -334,25 +317,6 @@ final class PetitParserRpcServer {
         maxVerificationSteps: _optInt(map, 'maxVerificationSteps') ?? 50000,
         timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
         cancelToken: cancelToken,
-      );
-    });
-
-    _registerTracked('petitparser/emitSampleTest', (map, _) {
-      return service.emitSampleTest(
-        filePath: _reqString(map, 'filePath'),
-        input: _reqString(map, 'input'),
-        expectedSuccess: _reqBool(map, 'expectedSuccess'),
-        grammarName: _optString(map, 'grammarName'),
-        ruleName: _optString(map, 'ruleName'),
-        parserName: _optString(map, 'parserName'),
-        isFullMatch: _optBool(map, 'isFullMatch') ?? true,
-        matchedPosition: _optInt(map, 'matchedPosition'),
-        failurePosition: _optInt(map, 'failurePosition'),
-        failureMessage: _optString(map, 'failureMessage'),
-        testName: _optString(map, 'testName'),
-        assertionStyle: _optString(map, 'assertionStyle') ?? 'auto',
-        targetTestFilePath: _optString(map, 'targetTestFilePath'),
-        existingTestFileContent: _optString(map, 'existingTestFileContent'),
       );
     });
 
@@ -422,12 +386,6 @@ final class PetitParserRpcServer {
     if (v == null) return null;
     if (v is String) return v;
     throw rpc.RpcException.invalidParams('Expected string for "$key".');
-  }
-
-  static bool _reqBool(Map<String, Object?> map, String key) {
-    final v = map[key];
-    if (v is bool) return v;
-    throw rpc.RpcException.invalidParams('Missing required boolean "$key".');
   }
 
   static bool? _optBool(Map<String, Object?> map, String key) {

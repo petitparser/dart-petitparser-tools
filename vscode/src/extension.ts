@@ -3,46 +3,57 @@ import * as vscode from 'vscode';
 
 import { PetitParserCodeLensProvider } from './codeLensProvider';
 import { PetitParserDebugLauncher } from './debugLauncher';
+import { DependenciesPanelManager } from './dependenciesPanel';
+import { RecommendationDiagnosticsManager } from './diagnostics';
 import { PetitParserMcpProvider } from './mcpProvider';
 import {
   disposeNavigationResources,
   findRuleAtPosition,
+  findTargetAtPosition,
   revealSpan,
 } from './navigation';
 import { OnboardingManager } from './onboarding';
-import { PlaygroundPanelManager } from './playgroundPanel';
+import { PlayPanelManager } from './playPanel';
+import { RailroadPanelManager } from './railroadPanel';
 import { PetitParserServerClient } from './serverClient';
 import {
+  ProductionInspectorTreeDataProvider,
   ProductionsNode,
   ProductionsTreeDataProvider,
-  RuleInspectorTreeDataProvider,
 } from './treeViews';
 import {
   looksLikePetitParserDart,
+  ParserTarget,
   SpanPayload,
-  VisualizerTab,
-  VisualizerTarget,
 } from './types';
-import { VisualizerPanelManager } from './visualizerPanel';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('PetitParser Tools');
   const serverClient = new PetitParserServerClient(context, output);
+  const diagnostics = new RecommendationDiagnosticsManager();
   const onboarding = new OnboardingManager(context, serverClient);
   const codeLensProvider = new PetitParserCodeLensProvider(serverClient);
-  const productionsProvider = new ProductionsTreeDataProvider(serverClient);
-  const ruleInspectorProvider = new RuleInspectorTreeDataProvider(serverClient);
-  const visualizer = new VisualizerPanelManager(context, serverClient);
-  const playground = new PlaygroundPanelManager(context, serverClient);
+  const productionsProvider = new ProductionsTreeDataProvider(
+    serverClient,
+    diagnostics,
+  );
+  const productionInspectorProvider = new ProductionInspectorTreeDataProvider(
+    serverClient,
+    context.extensionUri,
+  );
+  const railroad = new RailroadPanelManager(context, serverClient);
+  const dependencies = new DependenciesPanelManager(context, serverClient);
+  const play = new PlayPanelManager(context, serverClient);
   const debugLauncher = new PetitParserDebugLauncher(serverClient, {
-    isSessionLiveDartApproved: () => playground.isSessionLiveDartApproved,
-    approveSessionLiveDart: () => playground.approveSessionLiveDart(),
+    isSessionLiveDartApproved: () => play.isSessionLiveDartApproved,
+    approveSessionLiveDart: () => play.approveSessionLiveDart(),
     configureFactory: (target) =>
-      playground.configureLiveDartFactory(target, {
-        switchPlaygroundToLive: false,
+      play.configureLiveDartFactory(target, {
+        switchPlayToLive: false,
       }),
   });
-  playground.setDebugInDartHandler(async (req) => {
+
+  play.setDebugInDartHandler(async (req) => {
     await debugLauncher.launch({
       target: req.target,
       input: req.input,
@@ -50,6 +61,33 @@ export function activate(context: vscode.ExtensionContext): void {
       promptForInput: false,
     });
   });
+
+  railroad.setOnProductionSelected((target) => {
+    if (target.ruleName) {
+      void productionInspectorProvider.inspectProduction({
+        filePath: target.filePath,
+        grammarName: target.grammarName,
+        ruleName: target.ruleName,
+      });
+    }
+    if (dependencies.isOpen) {
+      void dependencies.followSelection(target);
+    }
+  });
+
+  dependencies.setOnProductionSelected((target) => {
+    if (target.ruleName) {
+      void productionInspectorProvider.inspectProduction({
+        filePath: target.filePath,
+        grammarName: target.grammarName,
+        ruleName: target.ruleName,
+      });
+    }
+    if (railroad.isOpen) {
+      void railroad.followSelection(target);
+    }
+  });
+
   const mcpProvider = new PetitParserMcpProvider(context, serverClient);
 
   const productionsView = vscode.window.createTreeView(
@@ -59,10 +97,10 @@ export function activate(context: vscode.ExtensionContext): void {
       showCollapseAll: true,
     },
   );
-  const ruleInspectorView = vscode.window.createTreeView(
-    'petitparser.ruleInspector',
+  const productionInspectorView = vscode.window.createTreeView(
+    'petitparser.productionInspector',
     {
-      treeDataProvider: ruleInspectorProvider,
+      treeDataProvider: productionInspectorProvider,
       showCollapseAll: true,
     },
   );
@@ -70,13 +108,15 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     output,
     serverClient,
+    diagnostics,
     codeLensProvider,
     productionsProvider,
-    ruleInspectorProvider,
+    productionInspectorProvider,
     productionsView,
-    ruleInspectorView,
-    visualizer,
-    playground,
+    productionInspectorView,
+    railroad,
+    dependencies,
+    play,
     debugLauncher,
     mcpProvider,
     vscode.languages.registerCodeLensProvider(
@@ -86,8 +126,17 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // ---------------------------------------------------------------------------
-  // Internal navigation commands (used by TreeView items)
+  // Internal selection & navigation commands (used by TreeView items)
   // ---------------------------------------------------------------------------
+
+  const followSelectionInPanels = (target: ParserTarget): void => {
+    if (railroad.isOpen) {
+      void railroad.followSelection(target);
+    }
+    if (dependencies.isOpen) {
+      void dependencies.followSelection(target);
+    }
+  };
 
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -99,28 +148,74 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     ),
     vscode.commands.registerCommand(
-      'petitparser._selectAndRevealRule',
+      'petitparser._selectGrammar',
       async (payload?: {
         filePath: string;
         grammarName: string;
-        ruleName: string;
+        ruleName?: string;
         span?: SpanPayload;
       }) => {
         if (!payload) return;
         if (payload.span) {
           await revealSpan(payload.span);
         }
-        await ruleInspectorProvider.inspectRule({
+        if (payload.ruleName) {
+          await productionInspectorProvider.inspectProduction({
+            filePath: payload.filePath,
+            grammarName: payload.grammarName,
+            ruleName: payload.ruleName,
+          });
+        }
+        followSelectionInPanels({
           filePath: payload.filePath,
           grammarName: payload.grammarName,
           ruleName: payload.ruleName,
         });
-        if (visualizer.isOpen) {
-          await visualizer.syncCursorRule(
-            payload.filePath,
-            payload.grammarName,
-            payload.ruleName,
-          );
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser._selectAndRevealProduction',
+      async (payload?: {
+        filePath: string;
+        grammarName: string;
+        ruleName: string;
+        span?: SpanPayload;
+        isMacro?: boolean;
+      }) => {
+        if (!payload) return;
+        if (payload.span) {
+          await revealSpan(payload.span);
+        }
+        await productionInspectorProvider.inspectProduction({
+          filePath: payload.filePath,
+          grammarName: payload.grammarName,
+          ruleName: payload.ruleName,
+        });
+        if (!payload.isMacro) {
+          followSelectionInPanels({
+            filePath: payload.filePath,
+            grammarName: payload.grammarName,
+            ruleName: payload.ruleName,
+          });
+        }
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser._selectStandalone',
+      async (payload?: {
+        filePath: string;
+        parserName?: string;
+        span?: SpanPayload;
+      }) => {
+        if (!payload) return;
+        if (payload.span) {
+          await revealSpan(payload.span);
+        }
+        if (payload.parserName) {
+          followSelectionInPanels({
+            filePath: payload.filePath,
+            parserName: payload.parserName,
+          });
         }
       },
     ),
@@ -147,8 +242,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('petitparser.restartIdeServer', async () => {
       await serverClient.restart();
       codeLensProvider.refresh();
-      await productionsProvider.refreshForEditor(vscode.window.activeTextEditor);
-      await ruleInspectorProvider.refresh();
+      await productionsProvider.refreshForEditor(
+        vscode.window.activeTextEditor,
+      );
+      await productionInspectorProvider.refresh();
       void vscode.window.showInformationMessage(
         'PetitParser IDE server restarted.',
       );
@@ -156,40 +253,12 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // ---------------------------------------------------------------------------
-  // Visualizer, Playground, Rule Inspector & Discovery commands
+  // Railroad, Dependencies, Play, Production Inspector & Discovery commands
   // ---------------------------------------------------------------------------
 
-  const openVisualizerTab = async (
-    arg: unknown,
-    tab?: VisualizerTab,
-  ): Promise<void> => {
-    const target = resolveCommandTarget(arg, productionsProvider);
-    if (!target) {
-      void vscode.window.showInformationMessage(
-        'Open a Dart file importing package:petitparser first.',
-      );
-      return;
-    }
-    await visualizer.open(target, tab);
-  };
-
   context.subscriptions.push(
-    vscode.commands.registerCommand('petitparser.openVisualizer', (arg?: unknown) =>
-      openVisualizerTab(arg),
-    ),
-    vscode.commands.registerCommand('petitparser.openRailroad', (arg?: unknown) =>
-      openVisualizerTab(arg, 'railroad'),
-    ),
     vscode.commands.registerCommand(
-      'petitparser.openDependencyGraph',
-      (arg?: unknown) => openVisualizerTab(arg, 'dependency'),
-    ),
-    vscode.commands.registerCommand(
-      'petitparser.openOptimizerDiff',
-      (arg?: unknown) => openVisualizerTab(arg, 'optimizer'),
-    ),
-    vscode.commands.registerCommand(
-      'petitparser.openPlayground',
+      'petitparser.openRailroad',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
         if (!target) {
@@ -198,7 +267,33 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
-        await playground.open(target);
+        await railroad.open(target);
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.openDependencies',
+      async (arg?: unknown) => {
+        const target = resolveCommandTarget(arg, productionsProvider);
+        if (!target) {
+          void vscode.window.showInformationMessage(
+            'Open a Dart file importing package:petitparser first.',
+          );
+          return;
+        }
+        await dependencies.open(target);
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.openPlay',
+      async (arg?: unknown) => {
+        const target = resolveCommandTarget(arg, productionsProvider);
+        if (!target) {
+          void vscode.window.showInformationMessage(
+            'Open a Dart file importing package:petitparser first.',
+          );
+          return;
+        }
+        await play.open(target);
       },
     ),
     vscode.commands.registerCommand(
@@ -211,15 +306,14 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
-        const sameFileAsPlayground =
-          Boolean(playground.currentFilePath) &&
-          path.resolve(playground.currentFilePath) ===
-            path.resolve(target.filePath);
+        const sameFileAsPlay =
+          Boolean(play.currentFilePath) &&
+          path.resolve(play.currentFilePath) === path.resolve(target.filePath);
         await debugLauncher.launch({
           target,
           promptForInput: true,
-          defaultInput: sameFileAsPlayground ? playground.currentInput : '',
-          optimized: sameFileAsPlayground ? playground.currentOptimized : false,
+          defaultInput: sameFileAsPlay ? play.currentInput : '',
+          optimized: sameFileAsPlay ? play.currentOptimized : false,
         });
       },
     ),
@@ -233,20 +327,14 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
-        await playground.openWithGeneratedSample(target);
-      },
-    ),
-    vscode.commands.registerCommand(
-      'petitparser.saveSampleAsTest',
-      async () => {
-        await playground.saveCurrentSampleAsTest();
+        await play.openWithGeneratedSample(target);
       },
     ),
     vscode.commands.registerCommand(
       'petitparser.configureLiveDartFactory',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
-        await playground.configureLiveDartFactory(target ?? undefined);
+        await play.configureLiveDartFactory(target ?? undefined);
       },
     ),
     vscode.commands.registerCommand(
@@ -261,34 +349,43 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     ),
     vscode.commands.registerCommand(
-      'petitparser.inspectRule',
+      'petitparser.inspectProduction',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
         if (!target || !target.ruleName) {
           void vscode.window.showInformationMessage(
-            'Place the cursor on a GrammarDefinition production or select one in Productions & Parsers.',
+            'Place the cursor on a production or select one in Parsers & Productions.',
           );
           return;
         }
-        await ruleInspectorProvider.inspectRule({
+        await productionInspectorProvider.inspectProduction({
           filePath: target.filePath,
           grammarName: target.grammarName,
           ruleName: target.ruleName,
         });
-        await vscode.commands.executeCommand('petitparser.ruleInspector.focus');
+        followSelectionInPanels({
+          filePath: target.filePath,
+          grammarName: target.grammarName,
+          ruleName: target.ruleName,
+        });
+        await vscode.commands.executeCommand(
+          'petitparser.productionInspector.focus',
+        );
       },
     ),
     vscode.commands.registerCommand('petitparser.refreshTrees', async () => {
       codeLensProvider.refresh();
-      await productionsProvider.refreshForEditor(vscode.window.activeTextEditor);
-      await ruleInspectorProvider.refresh();
+      await productionsProvider.refreshForEditor(
+        vscode.window.activeTextEditor,
+      );
+      await productionInspectorProvider.refresh();
     }),
     vscode.commands.registerCommand(
       'petitparser.filterProductions',
       async () => {
         const query = await vscode.window.showInputBox({
-          title: 'Filter Productions, Parsers & Recommendations',
-          prompt: 'Enter substring to filter by rule, parser, or recommendation code',
+          title: 'Filter Parsers & Productions',
+          prompt: 'Enter substring to filter by production or parser name',
           value: productionsProvider.currentFilter,
         });
         if (query !== undefined) {
@@ -296,9 +393,12 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       },
     ),
-    vscode.commands.registerCommand('petitparser.clearProductionsFilter', () => {
-      productionsProvider.setFilter('');
-    }),
+    vscode.commands.registerCommand(
+      'petitparser.clearProductionsFilter',
+      () => {
+        productionsProvider.setFilter('');
+      },
+    ),
     vscode.commands.registerCommand(
       'petitparser.scanWorkspaceParsers',
       async () => {
@@ -318,7 +418,10 @@ export function activate(context: vscode.ExtensionContext): void {
               description: f.uri.fsPath,
               fsPath: f.uri.fsPath,
             })),
-            { placeHolder: 'Select workspace folder to scan for PetitParser parsers' },
+            {
+              placeHolder:
+                'Select workspace folder to scan for PetitParser parsers',
+            },
           );
           if (!picked) return;
           targetDir = picked.fsPath;
@@ -332,7 +435,7 @@ export function activate(context: vscode.ExtensionContext): void {
           async () => {
             const report = await productionsProvider.scanWorkspace(targetDir);
             void vscode.window.showInformationMessage(
-              `Discovered ${report.summary.parserCount} parser(s) in ${report.summary.clusterCount} cluster(s) with ${report.summary.recommendationCount} recommendation(s).`,
+              `Discovered ${report.summary.parserCount} parser(s) in ${report.summary.clusterCount} cluster(s). Any findings have been published to Problems.`,
             );
           },
         );
@@ -371,17 +474,74 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   };
 
+  const syncCursorFromEditor = (editor: vscode.TextEditor): void => {
+    const inspect = productionsProvider.currentInspect;
+    if (!inspect) return;
+    if (
+      editor.document.languageId !== 'dart' ||
+      editor.document.uri.scheme !== 'file'
+    ) {
+      return;
+    }
+    const filePath = editor.document.uri.fsPath;
+    if (
+      productionsProvider.currentFilePath &&
+      path.resolve(productionsProvider.currentFilePath) !==
+        path.resolve(filePath)
+    ) {
+      return;
+    }
+
+    const pos = editor.selection.active;
+    const offset = editor.document.offsetAt(pos);
+    const match = findRuleAtPosition(inspect, filePath, offset, pos.line + 1);
+    const target = findTargetAtPosition(
+      inspect,
+      filePath,
+      offset,
+      pos.line + 1,
+    );
+
+    if (match) {
+      void productionInspectorProvider.inspectProduction({
+        filePath,
+        grammarName: match.grammarName,
+        ruleName: match.ruleName,
+      });
+    } else if (
+      target?.ruleName &&
+      (!productionInspectorProvider.selectedTarget ||
+        path.resolve(productionInspectorProvider.selectedTarget.filePath) !==
+          path.resolve(filePath))
+    ) {
+      // Switched to a different PetitParser file while cursor is above the
+      // first production (e.g. on imports) — update Production Inspector so it
+      // doesn't stay stuck on the previous file.
+      void productionInspectorProvider.inspectProduction({
+        filePath,
+        grammarName: target.grammarName,
+        ruleName: target.ruleName,
+      });
+    }
+
+    if (target) {
+      followSelectionInPanels(target);
+    }
+  };
+
   const updateActiveEditorState = async (
     editor: vscode.TextEditor | undefined,
   ): Promise<void> => {
-    // When focus moves to a Webview (Visualizer / Playground) or Output panel,
-    // VS Code fires `onDidChangeActiveTextEditor(undefined)`. Preserve the
-    // sidebar TreeViews as long as a PetitParser editor remains visible (or a
-    // PetitParser Webview is open).
+    // When focus moves to a Webview (Railroad / Dependencies / Play) or Output
+    // panel, VS Code fires `onDidChangeActiveTextEditor(undefined)`. Preserve
+    // the sidebar TreeViews as long as a PetitParser editor remains visible.
     if (!editor) {
       const visible = findVisiblePetitParserEditor();
       serverClient.setClientState({ hasActiveEditor: Boolean(visible) });
-      if (visible && productionsProvider.currentFilePath !== visible.document.uri.fsPath) {
+      if (
+        visible &&
+        productionsProvider.currentFilePath !== visible.document.uri.fsPath
+      ) {
         await productionsProvider.refreshForEditor(visible);
         syncCursorFromEditor(visible);
       }
@@ -397,36 +557,7 @@ export function activate(context: vscode.ExtensionContext): void {
       syncCursorFromEditor(editor);
     } else if (productionsProvider.currentFilePath !== null) {
       await productionsProvider.refreshForEditor(undefined);
-      ruleInspectorProvider.clear();
-    }
-  };
-
-  const syncCursorFromEditor = (editor: vscode.TextEditor): void => {
-    const inspect = productionsProvider.currentInspect;
-    if (!inspect) return;
-    if (
-      editor.document.languageId !== 'dart' ||
-      editor.document.uri.scheme !== 'file'
-    ) {
-      return;
-    }
-    const filePath = editor.document.uri.fsPath;
-    const pos = editor.selection.active;
-    const offset = editor.document.offsetAt(pos);
-    const match = findRuleAtPosition(inspect, filePath, offset, pos.line + 1);
-    if (!match) return;
-
-    void ruleInspectorProvider.inspectRule({
-      filePath,
-      grammarName: match.grammarName,
-      ruleName: match.ruleName,
-    });
-    if (!match.isMacro && visualizer.isOpen) {
-      void visualizer.syncCursorRule(
-        filePath,
-        match.grammarName,
-        match.ruleName,
-      );
+      productionInspectorProvider.clear();
     }
   };
 
@@ -445,7 +576,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (cursorTimer) clearTimeout(cursorTimer);
       cursorTimer = setTimeout(() => {
         syncCursorFromEditor(event.textEditor);
-      }, 180);
+      }, 150);
     }),
 
     vscode.workspace.onDidChangeTextDocument((event) => {
@@ -455,8 +586,11 @@ export function activate(context: vscode.ExtensionContext): void {
       const text = doc.getText();
       const filePath = doc.uri.fsPath;
       const isPetitParser = looksLikePetitParserDart(text);
-      const watchedByPlayground = playground.isWatchingFile(filePath);
-      if (!isPetitParser && !watchedByPlayground) return;
+      if (!isPetitParser) {
+        diagnostics.clearForFile(filePath);
+      }
+      const watchedByPlay = play.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByPlay) return;
 
       const existingTimer = overlayTimers.get(filePath);
       if (existingTimer) clearTimeout(existingTimer);
@@ -479,11 +613,14 @@ export function activate(context: vscode.ExtensionContext): void {
                       );
                 if (activeOrVisible) {
                   await productionsProvider.refreshForEditor(activeOrVisible);
-                  await ruleInspectorProvider.refresh();
+                  await productionInspectorProvider.refresh();
                 }
-                await visualizer.refreshIfShowing(filePath);
+                await Promise.all([
+                  railroad.refreshIfShowing(filePath),
+                  dependencies.refreshIfShowing(filePath),
+                ]);
               }
-              await playground.notifyDocumentChanged(filePath);
+              await play.notifyDocumentChanged(filePath);
             } catch {
               // Transient edit errors are ignored until next keystroke.
             }
@@ -495,16 +632,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (doc.languageId !== 'dart' || doc.uri.scheme !== 'file') return;
       const filePath = doc.uri.fsPath;
-      // Cancel any debounced overlay timer so saving never re-applies a stale
-      // in-memory overlay 220ms after the file was saved cleanly to disk.
       const pendingTimer = overlayTimers.get(filePath);
       if (pendingTimer) {
         clearTimeout(pendingTimer);
         overlayTimers.delete(filePath);
       }
       const isPetitParser = looksLikePetitParserDart(doc.getText());
-      const watchedByPlayground = playground.isWatchingFile(filePath);
-      if (!isPetitParser && !watchedByPlayground) {
+      const watchedByPlay = play.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByPlay) {
         void serverClient.removeOverlay(filePath);
         return;
       }
@@ -519,11 +654,14 @@ export function activate(context: vscode.ExtensionContext): void {
                 );
           if (activeOrVisible) {
             await productionsProvider.refreshForEditor(activeOrVisible);
-            await ruleInspectorProvider.refresh();
+            await productionInspectorProvider.refresh();
           }
-          await visualizer.refreshIfShowing(filePath);
+          await Promise.all([
+            railroad.refreshIfShowing(filePath),
+            dependencies.refreshIfShowing(filePath),
+          ]);
         }
-        await playground.notifyDocumentSaved(filePath);
+        await play.notifyDocumentSaved(filePath);
       });
     }),
 
@@ -542,7 +680,7 @@ export function activate(context: vscode.ExtensionContext): void {
           void productionsProvider.refreshForEditor(fallback);
         } else {
           void productionsProvider.refreshForEditor(undefined);
-          ruleInspectorProvider.clear();
+          productionInspectorProvider.clear();
         }
       }
     }),
@@ -557,16 +695,16 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       }
       if (
-        event.affectsConfiguration('petitparser.playground') ||
+        event.affectsConfiguration('petitparser.play') ||
         event.affectsConfiguration('petitparser.liveDart')
       ) {
-        void playground.notifyConfigurationChanged();
+        void play.notifyConfigurationChanged();
       }
     }),
 
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       void onboarding.maybePromptForOnboarding();
-      playground.notifyWorkspaceTrustChanged();
+      play.notifyWorkspaceTrustChanged();
     }),
 
     {
@@ -592,22 +730,31 @@ export function deactivate(): void {
 function resolveCommandTarget(
   arg: unknown,
   productionsProvider: ProductionsTreeDataProvider,
-): VisualizerTarget | null {
-  // 1. Direct VisualizerTarget (e.g. from CodeLens).
+): ParserTarget | null {
+  // 1. Direct ParserTarget or TreeView node (e.g. from CodeLens or context menu).
   if (arg && typeof arg === 'object' && 'filePath' in arg) {
-    const obj = arg as Partial<VisualizerTarget> & Partial<ProductionsNode>;
+    const obj = arg as Partial<ParserTarget> & Partial<ProductionsNode>;
     if ('kind' in obj) {
       if (obj.kind === 'grammar' && obj.grammar && obj.filePath) {
         return { filePath: obj.filePath, grammarName: obj.grammar.name };
       }
-      if (obj.kind === 'discoveredGrammar' && obj.grammarName && obj.filePath) {
+      if (
+        obj.kind === 'discoveredGrammar' &&
+        obj.grammarName &&
+        obj.filePath
+      ) {
         return { filePath: obj.filePath, grammarName: obj.grammarName };
       }
-      if (obj.kind === 'rule' && obj.rule && obj.grammarName && obj.filePath) {
+      if (
+        obj.kind === 'production' &&
+        obj.production &&
+        obj.grammarName &&
+        obj.filePath
+      ) {
         return {
           filePath: obj.filePath,
           grammarName: obj.grammarName,
-          ruleName: obj.rule.name,
+          ruleName: obj.production.name,
         };
       }
       if (obj.kind === 'standalone' && obj.parserName && obj.filePath) {
@@ -624,7 +771,7 @@ function resolveCommandTarget(
     }
   }
 
-  // 2. Fallback to active or visible Dart editor (and enclosing rule under cursor if any).
+  // 2. Fallback to active or visible Dart editor (and target under cursor if any).
   const candidateEditor =
     vscode.window.activeTextEditor ??
     vscode.window.visibleTextEditors.find(
@@ -643,24 +790,20 @@ function resolveCommandTarget(
     const inspect = productionsProvider.currentInspect;
     if (inspect) {
       const pos = candidateEditor.selection.active;
-      const match = findRuleAtPosition(
+      const target = findTargetAtPosition(
         inspect,
         filePath,
         candidateEditor.document.offsetAt(pos),
         pos.line + 1,
       );
-      if (match) {
-        return {
-          filePath,
-          grammarName: match.grammarName,
-          ruleName: match.isMacro ? undefined : match.ruleName,
-        };
+      if (target) {
+        return target;
       }
     }
     return { filePath };
   }
 
-  // 3. Fallback to the file currently displayed in the Productions TreeView
+  // 3. Fallback to the file currently displayed in Parsers & Productions
   //    (e.g. when a Webview panel has focus).
   if (productionsProvider.currentFilePath) {
     return { filePath: productionsProvider.currentFilePath };

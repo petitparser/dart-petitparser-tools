@@ -1,7 +1,7 @@
 import type {
-  PlaygroundBacktrackHotspotPayload,
-  PlaygroundDebugStepPayload,
-  PlaygroundHeatmapSegmentPayload,
+  PlayBacktrackHotspotPayload,
+  PlayDebugStepPayload,
+  PlayHeatmapSegmentPayload,
 } from '../types';
 import { computeHeatmapLevel } from './canvasController';
 
@@ -67,7 +67,7 @@ export function offsetToLineColumn(
  * at that position so repeated clicks inspect every alternative failure stack.
  */
 export function findFarthestFailureStepIndex(
-  steps: readonly PlaygroundDebugStepPayload[],
+  steps: readonly PlayDebugStepPayload[],
   currentIndex: number | null,
   farthestFailurePosition?: number,
 ): number | null {
@@ -123,8 +123,8 @@ export function findFarthestFailureStepIndex(
  * to the highest `visitCount > 1` revisit or hotspot offset.
  */
 export function findWorstBacktrackCliff(
-  steps: readonly PlaygroundDebugStepPayload[],
-  hotspots?: readonly PlaygroundBacktrackHotspotPayload[],
+  steps: readonly PlayDebugStepPayload[],
+  hotspots?: readonly PlayBacktrackHotspotPayload[],
 ): BacktrackCliffMatch | null {
   if (steps.length === 0) return null;
 
@@ -195,17 +195,17 @@ export function findWorstBacktrackCliff(
 /**
  * Steps forward or backward from `currentIndex` to the next rule breakpoint
  * entry (`phase === 'enter'`) whose `ruleName` or `label` is in
- * `breakpointRules`.
+ * `breakpointProductions`.
  */
 export function findNextBreakpointStepIndex(
-  steps: readonly PlaygroundDebugStepPayload[],
+  steps: readonly PlayDebugStepPayload[],
   currentIndex: number | null,
   breakpointRules: ReadonlySet<string>,
   direction: 'forward' | 'backward',
 ): number | null {
   if (steps.length === 0 || breakpointRules.size === 0) return null;
 
-  const matches = (step: PlaygroundDebugStepPayload): boolean => {
+  const matches = (step: PlayDebugStepPayload): boolean => {
     if (step.phase !== 'enter') return false;
     return (
       (step.ruleName !== undefined && breakpointRules.has(step.ruleName)) ||
@@ -234,7 +234,7 @@ export function findNextBreakpointStepIndex(
  * visible immediately, falling back to `enter`).
  */
 export function findStepIndexForTraceId(
-  steps: readonly PlaygroundDebugStepPayload[],
+  steps: readonly PlayDebugStepPayload[],
   traceId: number,
 ): number | null {
   let enterFallback: number | null = null;
@@ -251,7 +251,7 @@ export function findStepIndexForTraceId(
  * chart) to the nearest index in `steps` via binary search.
  */
 export function findNearestStepIndexForProgressStep(
-  steps: readonly PlaygroundDebugStepPayload[],
+  steps: readonly PlayDebugStepPayload[],
   targetParserStep: number,
 ): number | null {
   if (steps.length === 0) return null;
@@ -298,8 +298,8 @@ export function mapProgressXToStep(
  */
 export function buildSynchronizedInputSegments(
   input: string,
-  heatmap: readonly PlaygroundHeatmapSegmentPayload[],
-  activeStep: PlaygroundDebugStepPayload,
+  heatmap: readonly PlayHeatmapSegmentPayload[],
+  activeStep: PlayDebugStepPayload,
 ): SynchronizedInputView {
   const len = input.length;
   const cursorOffset = Math.max(0, Math.min(activeStep.position, len));

@@ -1,9 +1,13 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { PlaygroundDebugStepOutcome, SpanPayload } from './types';
+import { PlayDebugStepOutcome, SpanPayload } from './types';
 
-export { ActiveRuleMatch, findRuleAtPosition } from './cursorMatch';
+export {
+  ActiveRuleMatch,
+  findRuleAtPosition,
+  findTargetAtPosition,
+} from './cursorMatch';
 
 let highlightDecoration: vscode.TextEditorDecorationType | null = null;
 let highlightClearTimer: NodeJS.Timeout | undefined;
@@ -73,13 +77,13 @@ export function spanToRange(
 
 /**
  * Applies a persistent live highlight decoration on the corresponding `.dart`
- * rule/expression span while stepping in the Level 1 time-travel debugger,
- * preserving focus in the Playground Webview by default.
+ * production/expression span while stepping in the Level 1 time-travel debugger,
+ * preserving focus in the Play Webview by default.
  */
 export async function highlightDebugSpan(
   span: SpanPayload,
   options: {
-    outcome: PlaygroundDebugStepOutcome;
+    outcome: PlayDebugStepOutcome;
     annotation: string;
     preserveFocus?: boolean;
   },
@@ -168,7 +172,7 @@ export function disposeNavigationResources(): void {
 }
 
 function getDebugDecoration(
-  outcome: PlaygroundDebugStepOutcome,
+  outcome: PlayDebugStepOutcome,
 ): vscode.TextEditorDecorationType {
   if (outcome === 'success') {
     if (!debugSuccessDecoration) {

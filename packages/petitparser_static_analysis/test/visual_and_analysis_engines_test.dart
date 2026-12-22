@@ -59,11 +59,16 @@ void main() {
           fastRoot,
           rules: const [FastRemoveDuplicate()],
         );
-        final baselineRemoveDup = allOptimizerRules.firstWhere(
-          (r) =>
-              OptimizerDiff.classifyOptimizeRule(r) ==
-              OptimizerRewriteKind.removeDuplicate,
-        );
+        final baselineRemoveDup = allOptimizerRules.firstWhere((r) {
+          final probe = seq2(char('a'), char('a'));
+          var replaced = false;
+          final _ = optimize(
+            probe,
+            rules: [r],
+            callback: (_, _) => replaced = true,
+          );
+          return replaced;
+        });
         final baselineOptimized = optimize(
           baselineRoot,
           rules: [baselineRemoveDup],
@@ -209,71 +214,6 @@ class CalcGrammar extends GrammarDefinition<Object?> {
       final termFollow = analysis.followSet(termKey);
       check(termFollow).isNotEmpty;
     });
-
-    test(
-      'OptimizerDiff classifies all upstream rules behaviorally, preserves '
-      'rule wrappers, never mutates original graph, and reports Dart spans',
-      () async {
-        // Verify behavioral probing classifies all 9 default rules cleanly.
-        final classified = {
-          for (final rule in allOptimizerRules)
-            OptimizerDiff.classifyOptimizeRule(rule),
-        };
-        check(classified).contains(OptimizerRewriteKind.characterRepeater);
-        check(classified).contains(OptimizerRewriteKind.flattenChoice);
-        check(classified).contains(OptimizerRewriteKind.mergeCharacterChoice);
-        check(classified).contains(OptimizerRewriteKind.mergeStringSequence);
-        check(classified).contains(OptimizerRewriteKind.pruneChoice);
-        check(classified).contains(OptimizerRewriteKind.removeDelegate);
-        check(classified).contains(OptimizerRewriteKind.removeDuplicate);
-        check(classified)
-            .contains(OptimizerRewriteKind.removeUnnecessaryFlatten);
-        check(classified).contains(OptimizerRewriteKind.simplifyCombinators);
-        check(classified.contains(OptimizerRewriteKind.other)).isFalse;
-
-        final units = await _resolveFiles(tempDir, {
-          'opt.dart': r'''
-import 'package:petitparser/petitparser.dart';
-
-class OptGrammar extends GrammarDefinition<Object?> {
-  @override
-  Parser<Object?> start() => (ref0(num) | ref0(ops) | ref0(lit)).end();
-
-  Parser<String> num() => digit().plus().flatten();
-
-  Parser<String> ops() => [char('+'), char('-')].toChoiceParser();
-
-  Parser<String> lit() =>
-      seq2(char('a'), string('bc')).flatten(message: 'abc').skip();
-}
-''',
-        });
-
-        final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
-        final grammar = eval.grammars.single;
-        final beforeStartNodeCount = allParser(grammar.startParser!).length;
-
-        final diff = OptimizerDiff.computeGrammar(grammar);
-
-        // Original graph must NOT be mutated!
-        check(allParser(grammar.startParser!).length)
-            .equals(beforeStartNodeCount);
-
-        // Optimization reduces node count and preserves all rule wrappers.
-        check(diff.afterNodeCount).isLessThan(diff.beforeNodeCount);
-        check(diff.reductionPercent).isGreaterThan(0);
-        check(diff.rewrites).isNotEmpty;
-        check(diff.rewrites.any((r) => r.span != null)).isTrue;
-        check(diff.optimizedRules.length).equals(grammar.rules.length);
-        check(diff.ruleSummaries.length).equals(grammar.rules.length);
-
-        final kinds = {for (final r in diff.rewrites) r.kind};
-        check(kinds).contains(OptimizerRewriteKind.characterRepeater);
-        check(kinds).contains(OptimizerRewriteKind.mergeCharacterChoice);
-        check(kinds).contains(OptimizerRewriteKind.mergeStringSequence);
-        check(kinds).contains(OptimizerRewriteKind.simplifyCombinators);
-      },
-    );
 
     test(
       'RailroadSvgRenderer renders directly from Parser with zero inline hex '
@@ -480,29 +420,6 @@ class DepGrammar extends GrammarDefinition<Object?> {
       final loopSvg = RailroadSvgRenderer.renderParser(looped);
       check(loopSvg.svg).contains('1+');
       check(loopSvg.svg.contains('NaN')).isFalse;
-    });
-
-    test('OptimizerDiff does not fabricate PruneChoice rewrites on mixins '
-        'without start() that contain nullable rules', () async {
-      final units = await _resolveFiles(tempDir, {
-        'mixin_opt.dart': r'''
-import 'package:petitparser/petitparser.dart';
-
-mixin MyMixin on GrammarDefinition<Object?> {
-  Parser<String?> optRule() => char('a').optional();
-
-  Parser<String> otherRule() => char('b');
-}
-''',
-      });
-
-      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
-      final mixinGrammar = eval.grammars.single;
-      final diff = OptimizerDiff.computeGrammar(mixinGrammar);
-
-      check(diff.nodesRemoved).equals(0);
-      check(diff.rewrites).isEmpty;
-      check(diff.optimizedRules.length).equals(2);
     });
 
     test('DependencyGraphModel escapes DOT and Mermaid reserved keywords in '

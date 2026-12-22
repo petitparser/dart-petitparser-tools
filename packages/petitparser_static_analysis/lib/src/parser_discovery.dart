@@ -7,7 +7,6 @@ import 'package:petitparser/reflection.dart';
 
 import 'graph_linter.dart';
 import 'opaque_parser.dart';
-import 'optimizer_diff.dart';
 import 'parser_origin_map.dart';
 import 'symbolic_evaluator.dart';
 import 'type_checker.dart';
@@ -243,7 +242,6 @@ abstract final class ParserDiscovery {
   static ParserDiscoveryReport discover(
     List<CompilationUnit> primaryUnits, {
     Iterable<CompilationUnit> supplementaryUnits = const [],
-    bool includeOptimizerRecommendations = true,
     bool includeSharedSubparserRecommendations = true,
   }) {
     if (primaryUnits.isEmpty) {
@@ -386,7 +384,6 @@ abstract final class ParserDiscovery {
       standaloneAnalyzers: standaloneAnalyzers,
       grammarIdByObj: grammarIdByObj,
       standaloneIdByObj: standaloneIdByObj,
-      includeOptimizerRecommendations: includeOptimizerRecommendations,
       includeSharedSubparserRecommendations:
           includeSharedSubparserRecommendations,
     );
@@ -641,7 +638,6 @@ abstract final class ParserDiscovery {
     required Map<EvaluatedStandaloneParser, Analyzer> standaloneAnalyzers,
     required Map<EvaluatedGrammar, String> grammarIdByObj,
     required Map<EvaluatedStandaloneParser, String> standaloneIdByObj,
-    required bool includeOptimizerRecommendations,
     required bool includeSharedSubparserRecommendations,
   }) {
     final recs = <ParserRecommendation>[];
@@ -775,6 +771,7 @@ abstract final class ParserDiscovery {
       if (discovered.grammar != null &&
           !discovered.grammar!.isMixin &&
           !discovered.grammar!.isAbstract &&
+          !discovered.grammar!.isImplicit &&
           discovered.grammar!.startParser != null) {
         final startAnalyzer =
             grammarAnalyses[discovered.grammar!]?.startAnalyzer;
@@ -851,42 +848,7 @@ abstract final class ParserDiscovery {
         }
       }
 
-      // 2d. OptimizerDiff reduction opportunities.
-      if (includeOptimizerRecommendations && discovered.nodeCount >= 3) {
-        final OptimizerDiffResult? diff;
-        if (discovered.grammar != null &&
-            discovered.grammar!.rules.isNotEmpty) {
-          diff = OptimizerDiff.computeGrammar(discovered.grammar!);
-        } else if (discovered.standalone != null &&
-            discovered.kind != DiscoveredParserKind.grammarBuildCall) {
-          diff = OptimizerDiff.computeParser(
-            discovered.standalone!.parser,
-            origins: evaluation.origins,
-          );
-        } else {
-          diff = null;
-        }
-        if (diff != null && diff.nodesRemoved > 0) {
-          final rewriteKinds = {for (final rw in diff.rewrites) rw.kind.title}
-              .take(3)
-              .join(', ');
-          recs.add(
-            ParserRecommendation(
-              code: 'apply_optimize',
-              category: RecommendationCategory.performance,
-              severity: RecommendationSeverity.info,
-              parserId: discovered.id,
-              parserName: discovered.displayName,
-              message:
-                  "Optimizing '${discovered.displayName}' reduces its parser graph from ${diff.beforeNodeCount} to ${diff.afterNodeCount} nodes (${diff.reductionPercent.toStringAsFixed(1)}% reduction${rewriteKinds.isEmpty ? '' : ': $rewriteKinds'}).",
-              suggestion: 'Apply `optimize(parser)` (from `package:petitparser/reflection.dart`) when building the parser, or simplify the flagged combinators directly in source.',
-              span: discovered.span,
-            ),
-          );
-        }
-      }
-
-      // 2e. Opaque / skipped action transparency notice.
+      // 2d. Opaque / skipped action transparency notice.
       if (discovered.hasOpaque || discovered.skippedActionKinds.isNotEmpty) {
         final details = <String>[
           if (discovered.hasOpaque) 'opaque/dynamic expressions',

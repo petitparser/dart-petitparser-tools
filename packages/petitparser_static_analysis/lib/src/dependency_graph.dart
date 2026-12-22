@@ -737,7 +737,7 @@ abstract final class DependencyGraphSvgRenderer {
   }) {
     if (model.nodes.isEmpty) {
       return _emptySvg(
-        "No rules in '${model.grammarName}'",
+        "No productions in '${model.grammarName}'",
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );

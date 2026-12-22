@@ -61,7 +61,7 @@ final class LiveDartRunnerPool {
   final Duration defaultTimeout;
 
   static const String _protocolPrefix = '__PP_LIVE__:';
-  static const int _templateVersion = 4;
+  static const int _templateVersion = 5;
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
@@ -126,6 +126,7 @@ final class LiveDartRunnerPool {
       watchedFiles: eligibility.watchedFiles,
       instantiationExpr: instantiationExpr,
       publicRuleNames: eligibility.publicRuleNames,
+      publicFieldRuleNames: eligibility.publicFieldRuleNames,
       overridesBuild: eligibility.overridesBuild,
     );
 
@@ -199,6 +200,7 @@ final class LiveDartRunnerPool {
         hasCustomFactory: eligibility.factoryExpression != null,
         overridesBuild: eligibility.overridesBuild,
         publicRuleNames: eligibility.publicRuleNames,
+        publicFieldRuleNames: eligibility.publicFieldRuleNames,
         targetBaseName: grammarClassName ?? eligibility.targetLabel,
         defaultRuleName: eligibility.isGrammarTarget
             ? (eligibility.publicRuleNames.contains('start')
@@ -326,13 +328,15 @@ final class LiveDartRunnerPool {
     required List<String> watchedFiles,
     required String instantiationExpr,
     required List<String> publicRuleNames,
+    required List<String> publicFieldRuleNames,
     required bool overridesBuild,
   }) {
     final buf = StringBuffer()
       ..writeln('v$_templateVersion')
       ..writeln(instantiationExpr)
       ..writeln(overridesBuild)
-      ..writeln(publicRuleNames.join(','));
+      ..writeln(publicRuleNames.join(','))
+      ..writeln(publicFieldRuleNames.join(','));
     for (final path in watchedFiles) {
       final file = File(path);
       buf.write(path);
@@ -661,6 +665,7 @@ String _generateHarnessSource({
   required bool hasCustomFactory,
   required bool overridesBuild,
   required List<String> publicRuleNames,
+  required List<String> publicFieldRuleNames,
   required String targetBaseName,
   required String? defaultRuleName,
 }) {
@@ -695,6 +700,18 @@ String _generateHarnessSource({
         );
       }
     }
+    for (final field in publicFieldRuleNames) {
+      final escapedField = _dartSingleQuoted(field);
+      if (!overridesBuild) {
+        ruleSwitchCases.writeln(
+          '      case $escapedField: return _resolveWithLabels(def.$field, refLabels);',
+        );
+      } else {
+        ruleSwitchCases.writeln(
+          '      case $escapedField: return def.buildFrom(def.$field);',
+        );
+      }
+    }
   }
 
   final buildTargetCode = StringBuffer();
@@ -723,7 +740,7 @@ String _generateHarnessSource({
     buildTargetCode.write(ruleSwitchCases);
     buildTargetCode.writeln('      default:');
     buildTargetCode.writeln(
-      "        throw ArgumentError('Rule \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
+      "        throw ArgumentError('Production \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
     );
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln('  }');
@@ -762,7 +779,7 @@ String _generateHarnessSource({
       buildTargetCode.write(ruleSwitchCases);
       buildTargetCode.writeln('        default:');
       buildTargetCode.writeln(
-        "          throw ArgumentError('Rule \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
+        "          throw ArgumentError('Production \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
       );
       buildTargetCode.writeln('      }');
       buildTargetCode.writeln('    }');
@@ -1334,7 +1351,21 @@ List<Map<String, Object?>> _detectFatalErrors(_pp_ref.Analyzer analyzer) {
       }
     }
 
-    if (node is _pp.RepeatingParser &&
+    if (node is _pp.SeparatedRepeatingParser) {
+      if (node.max == _pp.unbounded &&
+          analyzer.isNullable(node.delegate) &&
+          analyzer.isNullable(node.separator) &&
+          reportedRepeaters.add(node)) {
+        errors.add(<String, Object?>{
+          'kind': 'nullable_repeater',
+          'message':
+              'Execution blocked: separated repeating parser has both a '
+              'nullable delegate and a nullable separator and would loop '
+              'infinitely.',
+        });
+      }
+    } else if (node is _pp.RepeatingParser &&
+        node.max == _pp.unbounded &&
         analyzer.isNullable(node.delegate) &&
         reportedRepeaters.add(node)) {
       errors.add(<String, Object?>{
@@ -1342,16 +1373,6 @@ List<Map<String, Object?>> _detectFatalErrors(_pp_ref.Analyzer analyzer) {
         'message':
             'Execution blocked: repeating parser wraps a nullable delegate '
             'and would loop infinitely.',
-      });
-    } else if (node is _pp.SeparatedRepeatingParser &&
-        (analyzer.isNullable(node.delegate) ||
-            analyzer.isNullable(node.separator)) &&
-        reportedRepeaters.add(node)) {
-      errors.add(<String, Object?>{
-        'kind': 'nullable_repeater',
-        'message':
-            'Execution blocked: separated repeating parser has a nullable '
-            'delegate or separator and would loop infinitely.',
       });
     } else if (node is _pp.TrimmingParser &&
         (analyzer.isNullable(node.left) || analyzer.isNullable(node.right)) &&

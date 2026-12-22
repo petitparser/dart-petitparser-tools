@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
+import { RecommendationDiagnosticsManager } from './diagnostics';
 import { PetitParserServerClient } from './serverClient';
 import {
   AttributedTerminalPayload,
@@ -11,14 +12,13 @@ import {
   InspectGrammarResult,
   looksLikePetitParserDart,
   ParameterizedMacroPayload,
-  RecommendationPayload,
   RuleSetsResult,
   SpanPayload,
   StandaloneParserPayload,
 } from './types';
 
 // =============================================================================
-// TreeView 1: Productions & Parsers (Grammars, Standalone/Inline, Recommendations)
+// TreeView 1: Parsers & Productions (Grammars, Productions, Standalone/Inline)
 // =============================================================================
 
 export type ProductionsNode =
@@ -47,10 +47,10 @@ export type ProductionsNode =
       badges: string[];
     }
   | {
-      kind: 'rule';
+      kind: 'production';
       filePath: string;
       grammarName: string;
-      rule: GrammarRuleSummaryPayload;
+      production: GrammarRuleSummaryPayload;
     }
   | {
       kind: 'macro';
@@ -67,10 +67,6 @@ export type ProductionsNode =
       span: SpanPayload;
       badges: string[];
       canVisualize: boolean;
-    }
-  | {
-      kind: 'recommendation';
-      rec: RecommendationPayload;
     }
   | {
       kind: 'info';
@@ -98,7 +94,10 @@ export class ProductionsTreeDataProvider
   private filterQuery = '';
   private lastError: string | null = null;
 
-  constructor(private readonly serverClient: PetitParserServerClient) {}
+  constructor(
+    private readonly serverClient: PetitParserServerClient,
+    private readonly diagnostics?: RecommendationDiagnosticsManager,
+  ) {}
 
   get currentInspect(): InspectGrammarResult | null {
     return this.activeInspect;
@@ -148,7 +147,6 @@ export class ProductionsTreeDataProvider
         this.serverClient.discoverParsers({
           filePath,
           includeDependencies: true,
-          includeOptimizerRecommendations: true,
           includeSharedSubparserRecommendations: true,
         }),
       ]);
@@ -157,6 +155,7 @@ export class ProductionsTreeDataProvider
       this.activeInspect = inspect;
       this.activeDiscovery = discovery;
       this.lastError = null;
+      this.diagnostics?.updateForFile(filePath, discovery.recommendations);
     } catch (err) {
       if (this.activeFilePath !== filePath) return;
       this.lastError = String(err);
@@ -171,10 +170,10 @@ export class ProductionsTreeDataProvider
     const result = await this.serverClient.discoverParsers({
       directoryPath,
       includeDependencies: true,
-      includeOptimizerRecommendations: true,
       includeSharedSubparserRecommendations: true,
     });
     this.workspaceDiscovery = { directoryPath, result };
+    this.diagnostics?.updateForWorkspace(result.recommendations);
     this.onDidChangeTreeDataEmitter.fire(undefined);
     return result;
   }
@@ -202,20 +201,34 @@ export class ProductionsTreeDataProvider
           g.name,
           vscode.TreeItemCollapsibleState.Expanded,
         );
-        const kindLabel = g.isMixin
-          ? 'mixin'
-          : g.isAbstract
-            ? 'abstract grammar'
-            : 'grammar';
-        item.description = `${kindLabel} · ${g.rules.length} rules`;
+        const kindLabel = g.isImplicit
+          ? 'parser'
+          : g.isMixin
+            ? 'mixin'
+            : g.isAbstract
+              ? 'abstract grammar'
+              : 'grammar';
+        const prodCount = g.rules.length;
+        item.description = `${kindLabel} · ${prodCount} production${prodCount === 1 ? '' : 's'}`;
         item.iconPath = new vscode.ThemeIcon(
-          g.isMixin ? 'symbol-interface' : 'symbol-class',
+          g.isImplicit
+            ? 'symbol-variable'
+            : g.isMixin
+              ? 'symbol-interface'
+              : 'symbol-class',
         );
         item.contextValue = 'grammar';
         item.command = {
-          title: 'Jump to Grammar',
-          command: 'petitparser._revealSpan',
-          arguments: [g.declarationSpan],
+          title: 'Select Grammar',
+          command: 'petitparser._selectGrammar',
+          arguments: [
+            {
+              filePath: element.filePath,
+              grammarName: g.name,
+              ruleName: g.startRule ?? g.rules[0]?.name,
+              span: g.declarationSpan,
+            },
+          ],
         };
         const tooltipParts = [`${g.name} (${kindLabel})`];
         if (g.startRule) tooltipParts.push(`start: ${g.startRule}()`);
@@ -232,7 +245,9 @@ export class ProductionsTreeDataProvider
           element.displayName,
           vscode.TreeItemCollapsibleState.None,
         );
-        const desc = [element.detail, ...element.badges].filter(Boolean).join(' · ');
+        const desc = [element.detail, ...element.badges]
+          .filter(Boolean)
+          .join(' · ');
         item.description = desc;
         item.iconPath = new vscode.ThemeIcon(
           element.isMixin ? 'symbol-interface' : 'symbol-class',
@@ -240,39 +255,45 @@ export class ProductionsTreeDataProvider
         item.contextValue = 'grammar';
         item.tooltip = `${element.displayName}\n${desc}\n${element.filePath}`;
         item.command = {
-          title: 'Jump to Grammar',
-          command: 'petitparser._revealSpan',
-          arguments: [element.span],
-        };
-        return item;
-      }
-      case 'rule': {
-        const r = element.rule;
-        const item = new vscode.TreeItem(
-          r.name,
-          vscode.TreeItemCollapsibleState.None,
-        );
-        const badges: string[] = [];
-        if (r.isLeftRecursive) badges.push('left-rec');
-        else if (r.isCyclic) badges.push('cycle');
-        if (r.isNullable) badges.push('ε');
-        if (!r.isReachableFromStart) badges.push('unreachable');
-        if (r.hasOpaque) badges.push('opaque');
-        if (!r.isDeclaredHere) badges.push('inherited');
-
-        item.description = badges.join(' · ');
-        item.iconPath = ruleStatusIcon(r);
-        item.contextValue = 'rule';
-        item.tooltip = buildRuleTooltip(r);
-        item.command = {
-          title: 'Jump to Production',
-          command: 'petitparser._selectAndRevealRule',
+          title: 'Select Grammar',
+          command: 'petitparser._selectGrammar',
           arguments: [
             {
               filePath: element.filePath,
               grammarName: element.grammarName,
-              ruleName: r.name,
-              span: r.definitionSpan,
+              span: element.span,
+            },
+          ],
+        };
+        return item;
+      }
+      case 'production': {
+        const p = element.production;
+        const item = new vscode.TreeItem(
+          p.name,
+          vscode.TreeItemCollapsibleState.None,
+        );
+        const badges: string[] = [];
+        if (p.isLeftRecursive) badges.push('left-rec');
+        else if (p.isCyclic) badges.push('cycle');
+        if (p.isNullable) badges.push('ε');
+        if (!p.isReachableFromStart) badges.push('unreachable');
+        if (p.hasOpaque) badges.push('opaque');
+        if (!p.isDeclaredHere) badges.push('inherited');
+
+        item.description = badges.join(' · ');
+        item.iconPath = productionStatusIcon(p);
+        item.contextValue = 'production';
+        item.tooltip = buildProductionTooltip(p);
+        item.command = {
+          title: 'Select Production',
+          command: 'petitparser._selectAndRevealProduction',
+          arguments: [
+            {
+              filePath: element.filePath,
+              grammarName: element.grammarName,
+              ruleName: p.name,
+              span: p.definitionSpan,
             },
           ],
         };
@@ -288,14 +309,15 @@ export class ProductionsTreeDataProvider
         item.iconPath = new vscode.ThemeIcon('symbol-function');
         item.contextValue = 'macro';
         item.command = {
-          title: 'Jump to Macro',
-          command: 'petitparser._selectAndRevealRule',
+          title: 'Select Macro',
+          command: 'petitparser._selectAndRevealProduction',
           arguments: [
             {
               filePath: element.filePath,
               grammarName: element.grammarName,
               ruleName: m.name,
               span: m.definitionSpan,
+              isMacro: true,
             },
           ],
         };
@@ -306,7 +328,9 @@ export class ProductionsTreeDataProvider
           element.displayName,
           vscode.TreeItemCollapsibleState.None,
         );
-        const desc = [element.detail, ...element.badges].filter(Boolean).join(' · ');
+        const desc = [element.detail, ...element.badges]
+          .filter(Boolean)
+          .join(' · ');
         item.description = desc;
         item.iconPath = new vscode.ThemeIcon(
           element.canVisualize ? 'symbol-variable' : 'code',
@@ -314,33 +338,16 @@ export class ProductionsTreeDataProvider
         item.contextValue = element.canVisualize ? 'standalone' : 'inlineParser';
         item.tooltip = `${element.displayName}\n${desc}\n${element.filePath}`;
         item.command = {
-          title: 'Jump to Parser',
-          command: 'petitparser._revealSpan',
-          arguments: [element.span],
+          title: 'Select Parser',
+          command: 'petitparser._selectStandalone',
+          arguments: [
+            {
+              filePath: element.filePath,
+              parserName: element.canVisualize ? element.parserName : undefined,
+              span: element.span,
+            },
+          ],
         };
-        return item;
-      }
-      case 'recommendation': {
-        const rec = element.rec;
-        const item = new vscode.TreeItem(
-          `${rec.code}: ${rec.parserName}`,
-          vscode.TreeItemCollapsibleState.None,
-        );
-        item.description = rec.message;
-        item.iconPath = severityIcon(rec.severity);
-        item.contextValue = 'recommendation';
-        const md = new vscode.MarkdownString();
-        md.appendMarkdown(`**${rec.code}** (${rec.severity} · ${rec.category})\n\n`);
-        md.appendMarkdown(`${rec.message}\n\n`);
-        md.appendMarkdown(`**Suggestion:** ${rec.suggestion}`);
-        item.tooltip = md;
-        if (rec.span) {
-          item.command = {
-            title: 'Jump to Recommendation',
-            command: 'petitparser._revealSpan',
-            arguments: [rec.span],
-          };
-        }
         return item;
       }
       case 'info': {
@@ -367,13 +374,13 @@ export class ProductionsTreeDataProvider
     }
     if (element.kind === 'grammar') {
       const nodes: ProductionsNode[] = [];
-      for (const rule of element.grammar.rules) {
-        if (this.matchesFilter(rule.name, element.grammar.name)) {
+      for (const production of element.grammar.rules) {
+        if (this.matchesFilter(production.name, element.grammar.name)) {
           nodes.push({
-            kind: 'rule',
+            kind: 'production',
             filePath: element.filePath,
             grammarName: element.grammar.name,
-            rule,
+            production,
           });
         }
       }
@@ -425,7 +432,7 @@ export class ProductionsTreeDataProvider
     }
 
     if (this.activeInspect && this.activeFilePath) {
-      // 1. GrammarDefinitions & mixins in active file.
+      // 1. Grammars (GrammarDefinitions, mixins, and implicit multi-production parsers).
       for (const grammar of this.activeInspect.grammars) {
         const hasMatch =
           !this.filterQuery ||
@@ -448,6 +455,7 @@ export class ProductionsTreeDataProvider
         this.activeFilePath,
         this.activeInspect.standaloneParsers,
         this.activeDiscovery?.parsers ?? [],
+        this.activeInspect.grammars,
       );
       if (standaloneNodes.length > 0) {
         roots.push({
@@ -460,74 +468,25 @@ export class ProductionsTreeDataProvider
           children: standaloneNodes,
         });
       }
-
-      // 3. Collapsible Recommendations node for the active file.
-      const recs = (this.activeDiscovery?.recommendations ?? []).filter((r) =>
-        this.matchesFilter(r.code, r.parserName, r.message),
-      );
-      if (recs.length > 0) {
-        roots.push({
-          kind: 'section',
-          id: `recommendations:${this.activeFilePath}`,
-          label: 'Recommendations',
-          description: `${recs.length}`,
-          icon: 'lightbulb',
-          collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-          children: sortRecommendations(recs).map((rec) => ({
-            kind: 'recommendation',
-            rec,
-          })),
-        });
-      }
     }
 
-    // 4. Optional Workspace Discovery section (populated by `Scan Workspace`).
+    // 3. Optional Workspace Discovery section (populated by `Scan Workspace`).
+    // Recommendations are published to VS Code's Problems window.
     if (this.workspaceDiscovery) {
       const { directoryPath, result } = this.workspaceDiscovery;
-      const wsChildren: ProductionsNode[] = [];
       const wsParsers = result.parsers.filter((p) =>
         this.matchesFilter(p.displayName, p.name, p.kind, p.filePath),
       );
 
       if (wsParsers.length > 0) {
-        wsChildren.push({
-          kind: 'section',
-          id: `ws-parsers:${directoryPath}`,
-          label: 'Discovered Parsers',
-          description: `${wsParsers.length} across ${result.summary.clusterCount} cluster(s)`,
-          icon: 'list-tree',
-          collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-          children: wsParsers.map((p) => discoveredParserToNode(p, directoryPath)),
-        });
-      }
-
-      const wsRecs = result.recommendations.filter((r) =>
-        this.matchesFilter(r.code, r.parserName, r.message),
-      );
-      if (wsRecs.length > 0) {
-        wsChildren.push({
-          kind: 'section',
-          id: `ws-recs:${directoryPath}`,
-          label: 'Workspace Recommendations',
-          description: `${wsRecs.length}`,
-          icon: 'lightbulb',
-          collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-          children: sortRecommendations(wsRecs).map((rec) => ({
-            kind: 'recommendation',
-            rec,
-          })),
-        });
-      }
-
-      if (wsChildren.length > 0) {
         roots.push({
           kind: 'section',
           id: `workspace:${directoryPath}`,
           label: `Workspace Scan (${path.basename(directoryPath)})`,
-          description: `${result.summary.parserCount} parsers · ${result.summary.recommendationCount} recs`,
+          description: `${wsParsers.length} parser${wsParsers.length === 1 ? '' : 's'} · ${result.summary.clusterCount} cluster${result.summary.clusterCount === 1 ? '' : 's'}`,
           icon: 'folder-library',
           collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-          children: wsChildren,
+          children: wsParsers.map((p) => discoveredParserToNode(p, directoryPath)),
         });
       }
     }
@@ -539,15 +498,28 @@ export class ProductionsTreeDataProvider
     filePath: string,
     standalones: StandaloneParserPayload[],
     discovered: DiscoveredParserPayload[],
+    grammars: GrammarPayload[],
   ): ProductionsNode[] {
     const nodes: ProductionsNode[] = [];
     const seenKeys = new Set<string>();
 
-    // First include evaluated standalone parsers (which support Railroad/Playground).
+    // Exclude declarations already promoted into an implicit grammar.
+    for (const g of grammars) {
+      if (!g.isImplicit) continue;
+      for (const r of g.rules) {
+        if (r.definitionSpan) {
+          seenKeys.add(`${r.definitionSpan.filePath}:${r.definitionSpan.offset}`);
+        }
+      }
+    }
+
+    // First include evaluated standalone parsers (which support Railroad/Play).
     for (const s of standalones) {
       const displayName = s.enclosingName ? `${s.enclosingName}.${s.name}` : s.name;
       if (!this.matchesFilter(displayName, s.name, s.kind)) continue;
-      seenKeys.add(`${s.filePath}:${s.span.offset}`);
+      const key = `${s.filePath}:${s.span.offset}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
       const badges: string[] = [`${s.nodeCount} nodes`];
       if (s.hasOpaque) badges.push('opaque');
       nodes.push({
@@ -596,17 +568,22 @@ export class ProductionsTreeDataProvider
 }
 
 // =============================================================================
-// TreeView 2: Cursor-Synced Rule Inspector (Properties, FIRST/FOLLOW, Callers/Callees)
+// TreeView 2: Cursor-Synced Production Inspector
+// Order: Calling productions, Called productions, First consumers, Following consumers, Properties
 // =============================================================================
 
-export type RuleInspectorNode =
+export type ProductionInspectorGroupIcon =
+  | { kind: 'theme'; id: string }
+  | { kind: 'svg'; name: 'first-consumers' | 'following-consumers' };
+
+export type ProductionInspectorNode =
   | {
       kind: 'group';
       id: string;
       label: string;
       description?: string;
-      icon: string;
-      children: RuleInspectorNode[];
+      icon: ProductionInspectorGroupIcon;
+      children: ProductionInspectorNode[];
       collapsibleState?: vscode.TreeItemCollapsibleState;
     }
   | {
@@ -621,7 +598,7 @@ export type RuleInspectorNode =
       terminal: AttributedTerminalPayload;
     }
   | {
-      kind: 'refRule';
+      kind: 'refProduction';
       direction: 'caller' | 'callee';
       ruleName: string;
       grammarName: string;
@@ -634,11 +611,11 @@ export type RuleInspectorNode =
       span: SpanPayload;
     };
 
-export class RuleInspectorTreeDataProvider
-  implements vscode.TreeDataProvider<RuleInspectorNode>
+export class ProductionInspectorTreeDataProvider
+  implements vscode.TreeDataProvider<ProductionInspectorNode>
 {
   private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<
-    RuleInspectorNode | undefined
+    ProductionInspectorNode | undefined
   >();
   public readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event;
 
@@ -651,7 +628,10 @@ export class RuleInspectorTreeDataProvider
   private lastError: string | null = null;
   private requestCounter = 0;
 
-  constructor(private readonly serverClient: PetitParserServerClient) {}
+  constructor(
+    private readonly serverClient: PetitParserServerClient,
+    private readonly extensionUri: vscode.Uri,
+  ) {}
 
   get selectedTarget(): {
     filePath: string;
@@ -668,7 +648,7 @@ export class RuleInspectorTreeDataProvider
     this.onDidChangeTreeDataEmitter.fire(undefined);
   }
 
-  async inspectRule(target: {
+  async inspectProduction(target: {
     filePath: string;
     grammarName?: string;
     ruleName: string;
@@ -710,14 +690,38 @@ export class RuleInspectorTreeDataProvider
     if (!this.target) return;
     const saved = { ...this.target };
     this.currentResult = null;
-    await this.inspectRule(saved);
+    await this.inspectProduction(saved);
   }
 
   dispose(): void {
     this.onDidChangeTreeDataEmitter.dispose();
   }
 
-  getTreeItem(element: RuleInspectorNode): vscode.TreeItem {
+  private resolveGroupIcon(
+    icon: ProductionInspectorGroupIcon,
+  ): vscode.ThemeIcon | { light: vscode.Uri; dark: vscode.Uri } {
+    if (icon.kind === 'theme') {
+      return new vscode.ThemeIcon(icon.id);
+    }
+    return {
+      light: vscode.Uri.joinPath(
+        this.extensionUri,
+        'resources',
+        'icons',
+        'light',
+        `${icon.name}.svg`,
+      ),
+      dark: vscode.Uri.joinPath(
+        this.extensionUri,
+        'resources',
+        'icons',
+        'dark',
+        `${icon.name}.svg`,
+      ),
+    };
+  }
+
+  getTreeItem(element: ProductionInspectorNode): vscode.TreeItem {
     switch (element.kind) {
       case 'group': {
         const item = new vscode.TreeItem(
@@ -726,7 +730,7 @@ export class RuleInspectorTreeDataProvider
         );
         item.id = element.id;
         item.description = element.description;
-        item.iconPath = new vscode.ThemeIcon(element.icon);
+        item.iconPath = this.resolveGroupIcon(element.icon);
         return item;
       }
       case 'property': {
@@ -757,14 +761,14 @@ export class RuleInspectorTreeDataProvider
         );
         if (t.span) {
           item.command = {
-            title: 'Jump to Terminal',
+            title: 'Jump to Consumer',
             command: 'petitparser._revealSpan',
             arguments: [t.span],
           };
         }
         return item;
       }
-      case 'refRule': {
+      case 'refProduction': {
         const item = new vscode.TreeItem(
           element.ruleName,
           vscode.TreeItemCollapsibleState.None,
@@ -773,8 +777,8 @@ export class RuleInspectorTreeDataProvider
           element.direction === 'caller' ? 'call-incoming' : 'call-outgoing',
         );
         item.command = {
-          title: 'Inspect Referenced Rule',
-          command: 'petitparser.inspectRule',
+          title: 'Inspect Referenced Production',
+          command: 'petitparser.inspectProduction',
           arguments: [
             {
               filePath: element.filePath,
@@ -801,7 +805,7 @@ export class RuleInspectorTreeDataProvider
     }
   }
 
-  getChildren(element?: RuleInspectorNode): RuleInspectorNode[] {
+  getChildren(element?: ProductionInspectorNode): ProductionInspectorNode[] {
     if (element) {
       return element.kind === 'group' ? element.children : [];
     }
@@ -823,10 +827,13 @@ export class RuleInspectorTreeDataProvider
 
     const res = this.currentResult;
     if (!res.ok) {
-      const nodes: RuleInspectorNode[] = [
+      const nodes: ProductionInspectorNode[] = [
         {
           kind: 'property',
-          label: res.errorKind === 'parameterized_macro' ? 'Parameterized Macro' : 'Notice',
+          label:
+            res.errorKind === 'parameterized_macro'
+              ? 'Parameterized Macro'
+              : 'Notice',
           value: res.message,
           icon: 'info',
         },
@@ -835,9 +842,9 @@ export class RuleInspectorTreeDataProvider
         nodes.push({
           kind: 'group',
           id: 'macro-callsites',
-          label: 'Call Sites',
+          label: 'Call sites',
           description: `${res.callSites.length}`,
-          icon: 'references',
+          icon: { kind: 'theme', id: 'references' },
           children: res.callSites.map((span, idx) => ({
             kind: 'callSite',
             label: formatSpanLocation(span, idx),
@@ -848,10 +855,29 @@ export class RuleInspectorTreeDataProvider
       return nodes;
     }
 
-    const propChildren: RuleInspectorNode[] = [
+    const callingChildren: ProductionInspectorNode[] = [
+      ...res.callers.map(
+        (name): ProductionInspectorNode => ({
+          kind: 'refProduction',
+          direction: 'caller',
+          ruleName: name,
+          grammarName: res.grammarName,
+          filePath: this.target!.filePath,
+        }),
+      ),
+      ...res.callSites.map(
+        (span, idx): ProductionInspectorNode => ({
+          kind: 'callSite',
+          label: formatSpanLocation(span, idx),
+          span,
+        }),
+      ),
+    ];
+
+    const propChildren: ProductionInspectorNode[] = [
       {
         kind: 'property',
-        label: 'Rule',
+        label: 'Production',
         value: `${res.grammarName}.${res.ruleName}()`,
         icon: 'symbol-method',
         span: res.definitionSpan,
@@ -884,7 +910,7 @@ export class RuleInspectorTreeDataProvider
       },
       {
         kind: 'property',
-        label: 'Static Fidelity',
+        label: 'Static fidelity',
         value: res.hasOpaque
           ? 'Contains OpaqueParser (conservative)'
           : 'Complete static model',
@@ -892,20 +918,47 @@ export class RuleInspectorTreeDataProvider
       },
     ];
 
-    const groups: RuleInspectorNode[] = [
+    const groups: ProductionInspectorNode[] = [
       {
         kind: 'group',
-        id: `props:${res.grammarName}:${res.ruleName}`,
-        label: 'Properties',
-        icon: 'info',
-        children: propChildren,
+        id: `callers:${res.grammarName}:${res.ruleName}`,
+        label: 'Calling productions',
+        description:
+          res.callers.length === 0 && res.callSites.length === 0
+            ? '0'
+            : `${res.callers.length} production${res.callers.length === 1 ? '' : 's'} · ${res.callSites.length} site${res.callSites.length === 1 ? '' : 's'}`,
+        icon: { kind: 'theme', id: 'call-incoming' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+        children:
+          callingChildren.length > 0
+            ? callingChildren
+            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
+      },
+      {
+        kind: 'group',
+        id: `callees:${res.grammarName}:${res.ruleName}`,
+        label: 'Called productions',
+        description: `${res.callees.length}`,
+        icon: { kind: 'theme', id: 'call-outgoing' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+        children:
+          res.callees.length > 0
+            ? res.callees.map((name) => ({
+                kind: 'refProduction',
+                direction: 'callee',
+                ruleName: name,
+                grammarName: res.grammarName,
+                filePath: this.target!.filePath,
+              }))
+            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
       },
       {
         kind: 'group',
         id: `first:${res.grammarName}:${res.ruleName}`,
-        label: 'FIRST Set',
+        label: 'First consumers',
         description: `${res.firstSet.length}`,
-        icon: 'arrow-right',
+        icon: { kind: 'svg', name: 'first-consumers' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
         children:
           res.firstSet.length > 0
             ? res.firstSet.map((terminal) => ({ kind: 'terminal', terminal }))
@@ -921,9 +974,9 @@ export class RuleInspectorTreeDataProvider
       {
         kind: 'group',
         id: `follow:${res.grammarName}:${res.ruleName}`,
-        label: 'FOLLOW Set',
+        label: 'Following consumers',
         description: `${res.followSet.length}`,
-        icon: 'arrow-left',
+        icon: { kind: 'svg', name: 'following-consumers' },
         collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
         children:
           res.followSet.length > 0
@@ -939,47 +992,11 @@ export class RuleInspectorTreeDataProvider
       },
       {
         kind: 'group',
-        id: `callees:${res.grammarName}:${res.ruleName}`,
-        label: 'Callees',
-        description: `${res.callees.length}`,
-        icon: 'call-outgoing',
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-        children:
-          res.callees.length > 0
-            ? res.callees.map((name) => ({
-                kind: 'refRule',
-                direction: 'callee',
-                ruleName: name,
-                grammarName: res.grammarName,
-                filePath: this.target!.filePath,
-              }))
-            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
-      },
-      {
-        kind: 'group',
-        id: `callers:${res.grammarName}:${res.ruleName}`,
-        label: 'Callers & Call Sites',
-        description: `${res.callers.length} rule(s) · ${res.callSites.length} site(s)`,
-        icon: 'call-incoming',
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-        children: [
-          ...res.callers.map(
-            (name): RuleInspectorNode => ({
-              kind: 'refRule',
-              direction: 'caller',
-              ruleName: name,
-              grammarName: res.grammarName,
-              filePath: this.target!.filePath,
-            }),
-          ),
-          ...res.callSites.map(
-            (span, idx): RuleInspectorNode => ({
-              kind: 'callSite',
-              label: formatSpanLocation(span, idx),
-              span,
-            }),
-          ),
-        ],
+        id: `props:${res.grammarName}:${res.ruleName}`,
+        label: 'Properties',
+        icon: { kind: 'theme', id: 'info' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+        children: propChildren,
       },
     ];
 
@@ -991,59 +1008,46 @@ export class RuleInspectorTreeDataProvider
 // Formatting helpers
 // =============================================================================
 
-function ruleStatusIcon(rule: GrammarRuleSummaryPayload): vscode.ThemeIcon {
-  if (rule.isLeftRecursive) {
+function productionStatusIcon(
+  production: GrammarRuleSummaryPayload,
+): vscode.ThemeIcon {
+  if (production.isLeftRecursive) {
     return new vscode.ThemeIcon(
       'error',
       new vscode.ThemeColor('problemsErrorIcon.foreground'),
     );
   }
-  if (!rule.isReachableFromStart) {
+  if (!production.isReachableFromStart) {
     return new vscode.ThemeIcon('circle-slash');
   }
-  if (rule.isCyclic) {
+  if (production.isCyclic) {
     return new vscode.ThemeIcon(
       'sync',
       new vscode.ThemeColor('problemsWarningIcon.foreground'),
     );
   }
-  if (rule.isNullable) {
+  if (production.isNullable) {
     return new vscode.ThemeIcon('circle-outline');
   }
   return new vscode.ThemeIcon('symbol-method');
 }
 
-function severityIcon(severity: string): vscode.ThemeIcon {
-  if (severity === 'error') {
-    return new vscode.ThemeIcon(
-      'error',
-      new vscode.ThemeColor('problemsErrorIcon.foreground'),
-    );
-  }
-  if (severity === 'warning') {
-    return new vscode.ThemeIcon(
-      'warning',
-      new vscode.ThemeColor('problemsWarningIcon.foreground'),
-    );
-  }
-  return new vscode.ThemeIcon(
-    'info',
-    new vscode.ThemeColor('problemsInfoIcon.foreground'),
-  );
-}
-
-function buildRuleTooltip(rule: GrammarRuleSummaryPayload): string {
-  const lines = [`${rule.displayName}()`];
+function buildProductionTooltip(production: GrammarRuleSummaryPayload): string {
+  const lines = [`${production.displayName}()`];
   const flags: string[] = [];
-  if (rule.isNullable) flags.push('nullable (ε)');
-  if (rule.isLeftRecursive) flags.push('left-recursive');
-  else if (rule.isCyclic) flags.push('cyclic');
-  if (!rule.isReachableFromStart) flags.push('unreachable from start()');
-  if (rule.hasOpaque) flags.push('contains OpaqueParser');
-  if (!rule.isDeclaredHere) flags.push('inherited from mixin/superclass');
+  if (production.isNullable) flags.push('nullable (ε)');
+  if (production.isLeftRecursive) flags.push('left-recursive');
+  else if (production.isCyclic) flags.push('cyclic');
+  if (!production.isReachableFromStart) flags.push('unreachable from start()');
+  if (production.hasOpaque) flags.push('contains OpaqueParser');
+  if (!production.isDeclaredHere) flags.push('inherited from mixin/superclass');
   if (flags.length > 0) lines.push(`Status: ${flags.join(', ')}`);
-  if (rule.callees.length > 0) lines.push(`Callees: ${rule.callees.join(', ')}`);
-  if (rule.callers.length > 0) lines.push(`Callers: ${rule.callers.join(', ')}`);
+  if (production.callers.length > 0) {
+    lines.push(`Calling productions: ${production.callers.join(', ')}`);
+  }
+  if (production.callees.length > 0) {
+    lines.push(`Called productions: ${production.callees.join(', ')}`);
+  }
   return lines.join('\n');
 }
 
@@ -1058,13 +1062,14 @@ function discoveredParserToNode(
   if (p.hasOpaque) badges.push('opaque');
 
   if (p.kind === 'grammarClass' || p.kind === 'grammarMixin') {
+    const prodCount = p.ruleCount;
     return {
       kind: 'discoveredGrammar',
       filePath: p.filePath,
       grammarName: p.name,
       displayName: p.displayName,
       isMixin: p.kind === 'grammarMixin',
-      detail: `${p.kind} · ${p.ruleCount} rules`,
+      detail: `${p.kind} · ${prodCount} production${prodCount === 1 ? '' : 's'}`,
       span: p.span,
       badges,
     };
@@ -1081,14 +1086,6 @@ function discoveredParserToNode(
     badges,
     canVisualize: p.kind !== 'inlineExpression' && p.kind !== 'localVariable',
   };
-}
-
-function sortRecommendations(
-  recs: RecommendationPayload[],
-): RecommendationPayload[] {
-  const rank = (s: string): number =>
-    s === 'error' ? 0 : s === 'warning' ? 1 : 2;
-  return [...recs].sort((a, b) => rank(a.severity) - rank(b.severity));
 }
 
 function formatSpanLocation(span: SpanPayload, index: number): string {

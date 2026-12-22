@@ -158,7 +158,8 @@ final class SampleGenerator {
         hasOpaque: false,
         skippedActionKinds: grammar.skippedActionKinds,
         uninhabited: true,
-        reason: "Grammar '${grammar.name}' has no non-parameterized rules.",
+        reason:
+            "Grammar '${grammar.name}' has no non-parameterized productions.",
       );
     }
 
@@ -232,7 +233,7 @@ final class SampleGenerator {
         skippedActionKinds: skippedActionKinds,
         uninhabited: true,
         reason:
-            'Parser produces no finite terminal strings (uninhabited rule, '
+            'Parser produces no finite terminal strings (uninhabited production, '
             'explicit failure(), or ungrounded recursion).',
       );
     }

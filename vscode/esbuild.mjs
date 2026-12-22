@@ -23,8 +23,9 @@ const extensionConfig = {
 /** @type {esbuild.BuildOptions} */
 const webviewConfig = {
   entryPoints: {
-    visualizer: 'src/webview/visualizer.ts',
-    playground: 'src/webview/playground.ts',
+    railroad: 'src/webview/railroad.ts',
+    dependencies: 'src/webview/dependencies.ts',
+    play: 'src/webview/play.ts',
   },
   bundle: true,
   platform: 'browser',

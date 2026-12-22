@@ -1,7 +1,7 @@
 {
   "name": "petitparser-tools",
   "displayName": "PetitParser Tools",
-  "description": "Visualizers, rule inspection, parser discovery, static playground, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
+  "description": "Railroad diagrams, production dependencies, production inspector, interactive Play runner & debugger, parser discovery, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
   "publisher": "lukas-renggli",
   "version": "0.3.0",
   "license": "MIT",
@@ -30,22 +30,23 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Static Mode visualizers, TreeViews, CodeLens, and Playground run safely without executing project code in untrusted workspaces. Opt-in Live Dart Mode and analyzer plugin onboarding require Workspace Trust."
+      "description": "Static Mode Railroad, Dependencies, Play, TreeViews, and CodeLens run safely without executing project code in untrusted workspaces. Opt-in Live Dart Mode and analyzer plugin onboarding require Workspace Trust."
     }
   },
   "activationEvents": [
     "onLanguage:dart",
     "onView:petitparser.productions",
-    "onView:petitparser.ruleInspector",
+    "onView:petitparser.productionInspector",
     "onCommand:petitparser.enableInProject",
     "onCommand:petitparser.enableInProjectWithRecommendation",
     "onCommand:petitparser.configureAnalyzerLints",
     "onCommand:petitparser.removeFromProject",
-    "onCommand:petitparser.openVisualizer",
-    "onCommand:petitparser.openPlayground",
+    "onCommand:petitparser.openRailroad",
+    "onCommand:petitparser.openDependencies",
+    "onCommand:petitparser.openPlay",
+    "onCommand:petitparser.inspectProduction",
     "onCommand:petitparser.debugInDart",
     "onCommand:petitparser.generateSample",
-    "onCommand:petitparser.saveSampleAsTest",
     "onCommand:petitparser.configureLiveDartFactory",
     "onCommand:petitparser.restartLiveDartRunner",
     "onCommand:petitparser.scanWorkspaceParsers"
@@ -65,22 +66,22 @@
       "petitparser": [
         {
           "id": "petitparser.productions",
-          "name": "Productions & Parsers"
+          "name": "Parsers & Productions"
         },
         {
-          "id": "petitparser.ruleInspector",
-          "name": "Rule Inspector"
+          "id": "petitparser.productionInspector",
+          "name": "Production Inspector"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "petitparser.productions",
-        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars, productions, standalone/inline parsers, and recommendations.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "contents": "Open a Dart file importing `package:petitparser` to inspect parsers, productions, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
-        "view": "petitparser.ruleInspector",
-        "contents": "Move the editor cursor onto a `GrammarDefinition` production method or select a rule in **Productions & Parsers** to inspect FIRST/FOLLOW sets, nullability, cycles, callers, and callees."
+        "view": "petitparser.productionInspector",
+        "contents": "Move the editor cursor onto a production or select one in **Parsers & Productions** to inspect calling/called productions, first/following consumers, nullability, and cycles."
       }
     ],
     "mcpServerDefinitionProviders": [
@@ -111,32 +112,20 @@
         "category": "PetitParser"
       },
       {
-        "command": "petitparser.openVisualizer",
-        "title": "Open Grammar Visualizer",
-        "category": "PetitParser",
-        "icon": "$(type-hierarchy-sub)"
-      },
-      {
         "command": "petitparser.openRailroad",
-        "title": "Show Railroad Diagram",
+        "title": "Show Railroad",
         "category": "PetitParser",
         "icon": "$(git-branch)"
       },
       {
-        "command": "petitparser.openDependencyGraph",
-        "title": "Show Dependency Graph",
+        "command": "petitparser.openDependencies",
+        "title": "Show Dependencies",
         "category": "PetitParser",
         "icon": "$(references)"
       },
       {
-        "command": "petitparser.openOptimizerDiff",
-        "title": "Show Optimizer Diff",
-        "category": "PetitParser",
-        "icon": "$(diff)"
-      },
-      {
-        "command": "petitparser.openPlayground",
-        "title": "Open Playground",
+        "command": "petitparser.openPlay",
+        "title": "Open Play",
         "category": "PetitParser",
         "icon": "$(play)"
       },
@@ -153,14 +142,8 @@
         "icon": "$(sparkle)"
       },
       {
-        "command": "petitparser.saveSampleAsTest",
-        "title": "Save Sample as Unit Test",
-        "category": "PetitParser",
-        "icon": "$(beaker)"
-      },
-      {
-        "command": "petitparser.inspectRule",
-        "title": "Inspect Rule (FIRST/FOLLOW)",
+        "command": "petitparser.inspectProduction",
+        "title": "Inspect Production",
         "category": "PetitParser",
         "icon": "$(inspect)"
       },
@@ -172,7 +155,7 @@
       },
       {
         "command": "petitparser.filterProductions",
-        "title": "Filter Productions & Parsers",
+        "title": "Filter Parsers & Productions",
         "category": "PetitParser",
         "icon": "$(filter)"
       },
@@ -184,7 +167,7 @@
       },
       {
         "command": "petitparser.scanWorkspaceParsers",
-        "title": "Scan Workspace for Parsers & Recommendations",
+        "title": "Scan Workspace for Parsers",
         "category": "PetitParser",
         "icon": "$(search)"
       },
@@ -209,88 +192,93 @@
     "menus": {
       "view/title": [
         {
-          "command": "petitparser.openVisualizer",
+          "command": "petitparser.openRailroad",
           "when": "view == petitparser.productions",
           "group": "navigation@1"
         },
         {
-          "command": "petitparser.openPlayground",
+          "command": "petitparser.openDependencies",
           "when": "view == petitparser.productions",
           "group": "navigation@2"
         },
         {
-          "command": "petitparser.filterProductions",
+          "command": "petitparser.openPlay",
           "when": "view == petitparser.productions",
           "group": "navigation@3"
         },
         {
-          "command": "petitparser.scanWorkspaceParsers",
+          "command": "petitparser.filterProductions",
           "when": "view == petitparser.productions",
           "group": "navigation@4"
         },
         {
-          "command": "petitparser.refreshTrees",
-          "when": "view == petitparser.productions || view == petitparser.ruleInspector",
+          "command": "petitparser.scanWorkspaceParsers",
+          "when": "view == petitparser.productions",
           "group": "navigation@5"
+        },
+        {
+          "command": "petitparser.refreshTrees",
+          "when": "view == petitparser.productions || view == petitparser.productionInspector",
+          "group": "navigation@6"
         }
       ],
       "view/item/context": [
         {
           "command": "petitparser.openRailroad",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
           "group": "inline@1"
         },
         {
-          "command": "petitparser.openPlayground",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "command": "petitparser.openPlay",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
           "group": "inline@2"
         },
         {
-          "command": "petitparser.openDependencyGraph",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule)$/",
+          "command": "petitparser.openDependencies",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production)$/",
           "group": "1_visualize@1"
         },
         {
-          "command": "petitparser.openOptimizerDiff",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "command": "petitparser.generateSample",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
           "group": "1_visualize@2"
         },
         {
-          "command": "petitparser.generateSample",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "command": "petitparser.debugInDart",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
           "group": "1_visualize@3"
         },
         {
-          "command": "petitparser.debugInDart",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
-          "group": "1_visualize@4"
-        },
-        {
-          "command": "petitparser.inspectRule",
-          "when": "view == petitparser.productions && viewItem == rule",
+          "command": "petitparser.inspectProduction",
+          "when": "view == petitparser.productions && viewItem == production",
           "group": "2_inspect@1"
         }
       ],
       "editor/context": [
         {
-          "command": "petitparser.openVisualizer",
+          "command": "petitparser.openRailroad",
           "when": "resourceLangId == dart",
           "group": "petitparser@1"
         },
         {
-          "command": "petitparser.openPlayground",
+          "command": "petitparser.openDependencies",
           "when": "resourceLangId == dart",
           "group": "petitparser@2"
         },
         {
-          "command": "petitparser.generateSample",
+          "command": "petitparser.openPlay",
           "when": "resourceLangId == dart",
           "group": "petitparser@3"
         },
         {
-          "command": "petitparser.debugInDart",
+          "command": "petitparser.generateSample",
           "when": "resourceLangId == dart",
           "group": "petitparser@4"
+        },
+        {
+          "command": "petitparser.debugInDart",
+          "when": "resourceLangId == dart",
+          "group": "petitparser@5"
         }
       ]
     },
@@ -300,7 +288,7 @@
         "petitparser.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show inline CodeLens actions and badges (nullable, cyclic, warnings) above GrammarDefinition declarations, production methods, and standalone parsers."
+          "description": "Show inline CodeLens actions and badges (nullable, cyclic, warnings) above grammar declarations, productions, and standalone parsers."
         },
         "petitparser.onboarding.promptToEnableAnalyzerPlugin": {
           "type": "boolean",
@@ -312,18 +300,18 @@
           "default": "^0.1.0",
           "description": "Default pub version constraint inserted when enabling petitparser_analyzer_plugin in analysis_options.yaml."
         },
-        "petitparser.playground.allowLiveDart": {
+        "petitparser.play.allowLiveDart": {
           "type": "boolean",
           "default": false,
           "restricted": true,
           "description": "Allow opt-in Live Dart Mode execution in trusted workspaces (compiles and executes your project's Dart parser in a warm resident runner under .dart_tool/petitparser_ide/)."
         },
-        "petitparser.playground.maxDebugSteps": {
+        "petitparser.play.maxDebugSteps": {
           "type": "integer",
           "default": 20000,
           "minimum": 0,
           "maximum": 200000,
-          "description": "Maximum number of chronological time-travel debugger step events retained per Playground run (0 disables step recording; larger caps retain a few megabytes of ephemeral trace data for deep grammars)."
+          "description": "Maximum number of chronological time-travel debugger step events retained per Play run (0 disables step recording; larger caps retain a few megabytes of ephemeral trace data for deep grammars)."
         },
         "petitparser.liveDart.factories": {
           "type": "object",

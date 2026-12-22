@@ -261,7 +261,6 @@ final class WorkspaceAnalysisManager {
     String? filePath,
     String? directoryPath,
     bool includeDependencies = true,
-    bool includeOptimizerRecommendations = true,
     bool includeSharedSubparserRecommendations = true,
   }) async {
     _checkNotDisposed();
@@ -276,7 +275,6 @@ final class WorkspaceAnalysisManager {
         supplementaryUnits: includeDependencies
             ? bundle.supplementaryUnits
             : const [],
-        includeOptimizerRecommendations: includeOptimizerRecommendations,
         includeSharedSubparserRecommendations:
             includeSharedSubparserRecommendations,
       );
@@ -334,7 +332,6 @@ final class WorkspaceAnalysisManager {
     final report = ParserDiscovery.discover(
       primaryUnits,
       supplementaryUnits: filteredSupplementary,
-      includeOptimizerRecommendations: includeOptimizerRecommendations,
       includeSharedSubparserRecommendations:
           includeSharedSubparserRecommendations,
     );

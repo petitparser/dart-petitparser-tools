@@ -12,7 +12,7 @@ export type LiveDartAccessDecision =
 /**
  * Pure security policy enforcing the two-layer gate required for Live Dart Mode:
  * 1. VS Code Workspace Trust (`vscode.workspace.isTrusted === true`)
- * 2. Explicit user opt-in (`petitparser.playground.allowLiveDart` or explicit
+ * 2. Explicit user opt-in (`petitparser.play.allowLiveDart` or explicit
  *    per-session approval after clicking the Live Dart toggle).
  */
 export function evaluateLiveDartAccess(

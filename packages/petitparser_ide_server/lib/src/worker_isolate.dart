@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:petitparser/petitparser.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
 
 /// Cooperative/preemptive cancellation signal propagated from JSON-RPC
@@ -49,31 +48,8 @@ final class WorkerTimeoutException implements Exception {
       'WorkerTimeoutException: Job timed out after ${timeout.inMilliseconds}ms';
 }
 
-/// Output returned from a worker-isolate Optimizer Diff job.
-final class OptimizerDiffWorkerOutput {
-  const OptimizerDiffWorkerOutput({
-    required this.beforeNodeCount,
-    required this.afterNodeCount,
-    required this.nodesRemoved,
-    required this.reductionPercent,
-    required this.rewrites,
-    required this.ruleSummaries,
-    this.beforeSvg,
-    this.afterSvg,
-  });
-
-  final int beforeNodeCount;
-  final int afterNodeCount;
-  final int nodesRemoved;
-  final double reductionPercent;
-  final List<OptimizerRewrite> rewrites;
-  final List<OptimizerRuleSummary> ruleSummaries;
-  final RailroadSvgResult? beforeSvg;
-  final RailroadSvgResult? afterSvg;
-}
-
 /// Manages a reusable warm worker [Isolate] for CPU-intensive static tasks
-/// (Static Mode Playground execution and Optimizer Diff) that can be
+/// (Static Mode Play execution and sample generation) that can be
 /// **immediately killed and respawned** on `$/cancelRequest` or wall-clock
 /// timeout without blocking the main JSON-RPC / MCP isolate.
 final class CancelableWorkerPool {
@@ -94,73 +70,31 @@ final class CancelableWorkerPool {
   /// verifying warm reuse and kill-and-respawn behavior in tests).
   int get spawnCount => _spawnCount;
 
-  /// Runs a Static Mode Playground pass on [grammar] inside the worker isolate.
-  Future<StaticPlaygroundResult> runGrammarPlayground({
+  /// Runs a Static Mode Play pass on [grammar] inside the worker isolate.
+  Future<StaticPlayResult> runGrammarPlay({
     required EvaluatedGrammar grammar,
     required String input,
     String? ruleName,
-    StaticPlaygroundConfig config = const StaticPlaygroundConfig(),
+    StaticPlayConfig config = const StaticPlayConfig(),
     Duration? timeout,
     CancellationToken? cancelToken,
-  }) => execute<StaticPlaygroundResult>(
-    _buildGrammarPlaygroundJob(
-      grammar,
-      input,
-      ruleName: ruleName,
-      config: config,
-    ),
+  }) => execute<StaticPlayResult>(
+    _buildGrammarPlayJob(grammar, input, ruleName: ruleName, config: config),
     timeout: timeout,
     cancelToken: cancelToken,
   );
 
-  /// Runs a Static Mode Playground pass on a standalone [Parser] inside the
+  /// Runs a Static Mode Play pass on a standalone [Parser] inside the
   /// worker isolate.
-  Future<StaticPlaygroundResult> runStandalonePlayground({
+  Future<StaticPlayResult> runStandalonePlay({
     required EvaluatedStandaloneParser standalone,
     required ParserOriginMap origins,
     required String input,
-    StaticPlaygroundConfig config = const StaticPlaygroundConfig(),
+    StaticPlayConfig config = const StaticPlayConfig(),
     Duration? timeout,
     CancellationToken? cancelToken,
-  }) => execute<StaticPlaygroundResult>(
-    _buildStandalonePlaygroundJob(standalone, origins, input, config: config),
-    timeout: timeout,
-    cancelToken: cancelToken,
-  );
-
-  /// Runs label-preserving [OptimizerDiff] on [grammar] inside the worker
-  /// isolate.
-  Future<OptimizerDiffWorkerOutput> runGrammarOptimizerDiff({
-    required EvaluatedGrammar grammar,
-    bool includeBeforeAfterSvg = false,
-    String? ruleName,
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) => execute<OptimizerDiffWorkerOutput>(
-    _buildGrammarOptimizerDiffJob(
-      grammar,
-      includeBeforeAfterSvg: includeBeforeAfterSvg,
-      ruleName: ruleName,
-    ),
-    timeout: timeout,
-    cancelToken: cancelToken,
-  );
-
-  /// Runs [OptimizerDiff] on a standalone [Parser] inside the worker isolate.
-  Future<OptimizerDiffWorkerOutput> runParserOptimizerDiff({
-    required Parser<dynamic> parser,
-    required ParserOriginMap origins,
-    required String label,
-    bool includeBeforeAfterSvg = false,
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) => execute<OptimizerDiffWorkerOutput>(
-    _buildParserOptimizerDiffJob(
-      parser,
-      origins: origins,
-      label: label,
-      includeBeforeAfterSvg: includeBeforeAfterSvg,
-    ),
+  }) => execute<StaticPlayResult>(
+    _buildStandalonePlayJob(standalone, origins, input, config: config),
     timeout: timeout,
     cancelToken: cancelToken,
   );
@@ -491,14 +425,14 @@ void _workerEntryPoint(SendPort handshakePort) {
   });
 }
 
-StaticPlaygroundResult Function() _buildGrammarPlaygroundJob(
+StaticPlayResult Function() _buildGrammarPlayJob(
   EvaluatedGrammar grammar,
   String input, {
   String? ruleName,
-  required StaticPlaygroundConfig config,
+  required StaticPlayConfig config,
 }) => () {
   grammar.origins.rehashAfterIsolateTransfer();
-  return StaticPlaygroundRunner.runGrammar(
+  return StaticPlayRunner.runGrammar(
     grammar,
     input,
     ruleName: ruleName,
@@ -506,46 +440,18 @@ StaticPlaygroundResult Function() _buildGrammarPlaygroundJob(
   );
 };
 
-StaticPlaygroundResult Function() _buildStandalonePlaygroundJob(
+StaticPlayResult Function() _buildStandalonePlayJob(
   EvaluatedStandaloneParser standalone,
   ParserOriginMap origins,
   String input, {
-  required StaticPlaygroundConfig config,
+  required StaticPlayConfig config,
 }) => () {
   origins.rehashAfterIsolateTransfer();
-  return StaticPlaygroundRunner.runStandalone(
+  return StaticPlayRunner.runStandalone(
     standalone,
     input,
     origins: origins,
     config: config,
-  );
-};
-
-OptimizerDiffWorkerOutput Function() _buildGrammarOptimizerDiffJob(
-  EvaluatedGrammar grammar, {
-  required bool includeBeforeAfterSvg,
-  String? ruleName,
-}) => () {
-  grammar.origins.rehashAfterIsolateTransfer();
-  return _computeGrammarOptimizerDiff(
-    grammar,
-    includeBeforeAfterSvg: includeBeforeAfterSvg,
-    ruleName: ruleName,
-  );
-};
-
-OptimizerDiffWorkerOutput Function() _buildParserOptimizerDiffJob(
-  Parser<dynamic> parser, {
-  required ParserOriginMap origins,
-  required String label,
-  required bool includeBeforeAfterSvg,
-}) => () {
-  origins.rehashAfterIsolateTransfer();
-  return _computeParserOptimizerDiff(
-    parser,
-    origins: origins,
-    label: label,
-    includeBeforeAfterSvg: includeBeforeAfterSvg,
   );
 };
 
@@ -565,94 +471,3 @@ SampleGenerationResult Function() _buildStandaloneSampleJob(
   required SampleGenerationConfig config,
 }) =>
     () => SampleGenerator.generateForStandalone(standalone, config: config);
-
-OptimizerDiffWorkerOutput _computeGrammarOptimizerDiff(
-  EvaluatedGrammar grammar, {
-  required bool includeBeforeAfterSvg,
-  String? ruleName,
-}) {
-  final diff = OptimizerDiff.computeGrammar(grammar);
-  RailroadSvgResult? beforeSvg;
-  RailroadSvgResult? afterSvg;
-
-  if (includeBeforeAfterSvg) {
-    final targetKey = _selectRuleKey(grammar, ruleName);
-    if (targetKey != null) {
-      final beforeWrapper = grammar.rules[targetKey];
-      final afterWrapper = diff.optimizedRules[targetKey];
-      if (beforeWrapper != null) {
-        beforeSvg = RailroadSvgRenderer.renderRule(
-          grammar,
-          targetKey,
-          idPrefix: 'pp-opt-before',
-        );
-      }
-      if (afterWrapper != null) {
-        final Parser<dynamic> afterBody = afterWrapper is LabelParser<dynamic>
-            ? afterWrapper.delegate
-            : afterWrapper;
-        afterSvg = RailroadSvgRenderer.renderParser(
-          afterBody,
-          origins: diff.optimizedOrigins,
-          rootRuleKey: targetKey,
-          idPrefix: 'pp-opt-after',
-        );
-      }
-    }
-  }
-
-  return OptimizerDiffWorkerOutput(
-    beforeNodeCount: diff.beforeNodeCount,
-    afterNodeCount: diff.afterNodeCount,
-    nodesRemoved: diff.nodesRemoved,
-    reductionPercent: diff.reductionPercent,
-    rewrites: diff.rewrites,
-    ruleSummaries: List.unmodifiable(diff.ruleSummaries.values),
-    beforeSvg: beforeSvg,
-    afterSvg: afterSvg,
-  );
-}
-
-OptimizerDiffWorkerOutput _computeParserOptimizerDiff(
-  Parser<dynamic> parser, {
-  required ParserOriginMap origins,
-  required String label,
-  required bool includeBeforeAfterSvg,
-}) {
-  final diff = OptimizerDiff.computeParser(parser, origins: origins);
-  RailroadSvgResult? beforeSvg;
-  RailroadSvgResult? afterSvg;
-  if (includeBeforeAfterSvg) {
-    beforeSvg = RailroadSvgRenderer.renderParser(
-      parser,
-      origins: origins,
-      idPrefix: 'pp-opt-before',
-    );
-    afterSvg = RailroadSvgRenderer.renderParser(
-      diff.optimizedRoot,
-      origins: diff.optimizedOrigins,
-      idPrefix: 'pp-opt-after',
-    );
-  }
-  return OptimizerDiffWorkerOutput(
-    beforeNodeCount: diff.beforeNodeCount,
-    afterNodeCount: diff.afterNodeCount,
-    nodesRemoved: diff.nodesRemoved,
-    reductionPercent: diff.reductionPercent,
-    rewrites: diff.rewrites,
-    ruleSummaries: const [],
-    beforeSvg: beforeSvg,
-    afterSvg: afterSvg,
-  );
-}
-
-RuleKey? _selectRuleKey(EvaluatedGrammar grammar, String? ruleName) {
-  if (ruleName != null) {
-    final lookup = RuleAnalysis(grammar).lookupByName(ruleName);
-    if (lookup is RuleLookupFound) return lookup.key;
-    return null;
-  }
-  if (grammar.startRuleKey != null) return grammar.startRuleKey;
-  if (grammar.rules.isNotEmpty) return grammar.rules.keys.first;
-  return null;
-}

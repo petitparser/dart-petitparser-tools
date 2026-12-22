@@ -1,12 +1,7 @@
-import 'dart:io';
-
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:path/path.dart' as p;
-import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
-import 'package:yaml/yaml.dart';
 
 import 'live_dart_debug_harness.dart';
 import 'live_dart_eligibility.dart';
@@ -14,15 +9,14 @@ import 'live_dart_runner.dart';
 import 'worker_isolate.dart';
 import 'workspace_manager.dart';
 
-/// Shared analysis, parser discovery, visualization, optimizer diff, sample
-/// generation, unit-test emission, and Static Mode Playground service layer
-/// used by **both** [PetitParserRpcServer] (VS Code / IDE JSON-RPC) and
-/// [PetitParserMcpServer] (AI agent MCP tools).
+/// Shared analysis, parser discovery, visualization, sample generation, and
+/// Static / Live Dart Play service layer used by **both** [PetitParserRpcServer]
+/// (VS Code / IDE JSON-RPC) and [PetitParserMcpServer] (AI agent MCP tools).
 final class PetitParserIdeService {
   /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
   /// TypeScript clients can verify wire compatibility with cached or external
   /// IDE server snapshots.
-  static const int protocolVersion = 2;
+  static const int protocolVersion = 3;
 
   /// Capability tokens advertised in `petitparser/ping`.
   static const List<String> capabilities = [
@@ -31,10 +25,8 @@ final class PetitParserIdeService {
     'ruleSets',
     'railroadSvg',
     'dependencyGraph',
-    'optimizerDiff',
-    'runPlayground',
+    'runPlay',
     'generateSamples',
-    'emitSampleTest',
     'checkLiveDartEligibility',
     'liveDartMode',
     'timeTravelDebugger',
@@ -82,14 +74,12 @@ final class PetitParserIdeService {
     String? filePath,
     String? directoryPath,
     bool includeDependencies = true,
-    bool includeOptimizerRecommendations = true,
     bool includeSharedSubparserRecommendations = true,
   }) async {
     final (:report, :lineInfos) = await workspace.discoverParsers(
       filePath: filePath,
       directoryPath: directoryPath,
       includeDependencies: includeDependencies,
-      includeOptimizerRecommendations: includeOptimizerRecommendations,
       includeSharedSubparserRecommendations:
           includeSharedSubparserRecommendations,
     );
@@ -317,14 +307,13 @@ final class PetitParserIdeService {
   }
 
   /// Renders a theme-aware Railroad Diagram SVG (zero inline hex colors) for
-  /// a single production rule, all rules in a grammar, or a standalone parser.
+  /// a single production, all productions in a grammar, or a standalone parser.
   Future<Map<String, Object?>> railroadSvg({
     required String filePath,
     String? grammarName,
     String? ruleName,
     String? parserName,
     bool allRules = false,
-    bool optimized = false,
     bool includeStyles = true,
     String idPrefix = 'pp-rr',
   }) async {
@@ -334,23 +323,15 @@ final class PetitParserIdeService {
         (bundle.evaluation.grammars.isEmpty &&
             bundle.evaluation.standaloneParsers.isNotEmpty)) {
       final standalone = _selectStandalone(bundle, parserName);
-      var target = standalone.parser;
-      var origins = bundle.evaluation.origins;
-      if (optimized) {
-        final diff = OptimizerDiff.computeParser(target, origins: origins);
-        target = diff.optimizedRoot;
-        origins = diff.optimizedOrigins;
-      }
       final rendered = RailroadSvgRenderer.renderParser(
-        target,
-        origins: origins,
+        standalone.parser,
+        origins: bundle.evaluation.origins,
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );
       return {
         'targetKind': 'standalone',
         'targetName': standalone.name,
-        'optimized': optimized,
         'svg': rendered.svg,
         'width': rendered.width,
         'height': rendered.height,
@@ -374,7 +355,6 @@ final class PetitParserIdeService {
         'targetKind': 'grammar',
         'grammarName': grammar.name,
         'allRules': true,
-        'optimized': false,
         'svg': rendered.svg,
         'width': rendered.width,
         'height': rendered.height,
@@ -402,38 +382,21 @@ final class PetitParserIdeService {
       resolvedKey = grammar.rules.keys.first;
     } else {
       throw ArgumentError(
-        "Grammar '${grammar.name}' has no non-parameterized rules to render.",
+        "Grammar '${grammar.name}' has no non-parameterized productions to render.",
       );
     }
 
-    final RailroadSvgResult rendered;
-    if (optimized) {
-      final diff = OptimizerDiff.computeGrammar(grammar);
-      final optWrapper = diff.optimizedRules[resolvedKey];
-      final Parser<dynamic> body = optWrapper is LabelParser<dynamic>
-          ? optWrapper.delegate
-          : (optWrapper ?? grammar.rules[resolvedKey]!);
-      rendered = RailroadSvgRenderer.renderParser(
-        body,
-        origins: diff.optimizedOrigins,
-        rootRuleKey: resolvedKey,
-        includeStyles: includeStyles,
-        idPrefix: idPrefix,
-      );
-    } else {
-      rendered = RailroadSvgRenderer.renderRule(
-        grammar,
-        resolvedKey,
-        includeStyles: includeStyles,
-        idPrefix: idPrefix,
-      );
-    }
+    final rendered = RailroadSvgRenderer.renderRule(
+      grammar,
+      resolvedKey,
+      includeStyles: includeStyles,
+      idPrefix: idPrefix,
+    );
 
     return {
       'targetKind': 'rule',
       'grammarName': grammar.name,
       'ruleName': resolvedKey.name,
-      'optimized': optimized,
       'svg': rendered.svg,
       'width': rendered.width,
       'height': rendered.height,
@@ -536,81 +499,6 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Runs label-preserving [OptimizerDiff] inside the cancelable worker
-  /// [Isolate].
-  Future<Map<String, Object?>> optimizerDiff({
-    required String filePath,
-    String? grammarName,
-    String? parserName,
-    String? ruleName,
-    bool includeBeforeAfterSvg = false,
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) async {
-    final bundle = await workspace.resolveLibrary(filePath);
-    final OptimizerDiffWorkerOutput output;
-    final String targetName;
-
-    if (parserName != null ||
-        (bundle.evaluation.grammars.isEmpty &&
-            bundle.evaluation.standaloneParsers.isNotEmpty)) {
-      final standalone = _selectStandalone(bundle, parserName);
-      targetName = standalone.name;
-      output = await workerPool.runParserOptimizerDiff(
-        parser: standalone.parser,
-        origins: bundle.evaluation.origins,
-        label: standalone.name,
-        includeBeforeAfterSvg: includeBeforeAfterSvg,
-        timeout: timeout,
-        cancelToken: cancelToken,
-      );
-    } else {
-      final grammar = _selectGrammar(bundle, grammarName);
-      targetName = grammar.name;
-      output = await workerPool.runGrammarOptimizerDiff(
-        grammar: grammar,
-        includeBeforeAfterSvg: includeBeforeAfterSvg,
-        ruleName: ruleName,
-        timeout: timeout,
-        cancelToken: cancelToken,
-      );
-    }
-
-    return {
-      'targetName': targetName,
-      'beforeNodeCount': output.beforeNodeCount,
-      'afterNodeCount': output.afterNodeCount,
-      'nodesRemoved': output.nodesRemoved,
-      'reductionPercent': double.parse(
-        output.reductionPercent.toStringAsFixed(2),
-      ),
-      'rewrites': [
-        for (final rw in output.rewrites)
-          {
-            'kind': rw.kind.name,
-            'title': rw.kind.title,
-            if (rw.kind.relatedLintRule != null)
-              'relatedLintRule': rw.kind.relatedLintRule,
-            'description': rw.description,
-            if (rw.owningRule != null) 'owningRule': rw.owningRule!.name,
-            if (rw.span != null) 'span': bundle.serializeSpan(rw.span!),
-          },
-      ],
-      'ruleSummaries': [
-        for (final rs in output.ruleSummaries)
-          {
-            'ruleName': rs.ruleKey.name,
-            'beforeNodeCount': rs.beforeNodeCount,
-            'afterNodeCount': rs.afterNodeCount,
-            'nodesRemoved': rs.nodesRemoved,
-            'rewriteCount': rs.rewrites.length,
-          },
-      ],
-      if (output.beforeSvg != null) 'beforeSvg': output.beforeSvg!.svg,
-      if (output.afterSvg != null) 'afterSvg': output.afterSvg!.svg,
-    };
-  }
-
   /// Purely static `ClassElement` / `LibraryElement` eligibility check for Live
   /// Dart Mode (executes zero user Dart code).
   Future<Map<String, Object?>> checkLiveDartEligibility({
@@ -690,10 +578,10 @@ final class PetitParserIdeService {
     return {'ok': true, 'removed': removed};
   }
 
-  /// Executes the fused single-pass Playground in either safe **Static Mode**
+  /// Executes the fused single-pass Play runner in either safe **Static Mode**
   /// (default, zero arbitrary user Dart code execution) or opt-in **Live Dart
   /// Mode** (requiring [allowLiveDart] == `true` in a trusted workspace).
-  Future<Map<String, Object?>> runPlayground({
+  Future<Map<String, Object?>> runPlay({
     required String filePath,
     required String input,
     String? grammarName,
@@ -718,7 +606,7 @@ final class PetitParserIdeService {
       throw ArgumentError.value(
         mode,
         'mode',
-        'Unsupported playground mode "$mode". Expected "static" or "live".',
+        'Unsupported play mode "$mode". Expected "static" or "live".',
       );
     }
 
@@ -729,7 +617,7 @@ final class PetitParserIdeService {
           'workspace to execute project Dart code.',
         );
       }
-      return _runLiveDartPlayground(
+      return _runLiveDartPlay(
         filePath: filePath,
         input: input,
         grammarName: grammarName,
@@ -749,7 +637,7 @@ final class PetitParserIdeService {
     }
 
     final bundle = await workspace.resolveLibrary(filePath);
-    final config = StaticPlaygroundConfig(
+    final config = StaticPlayConfig(
       maxSteps: maxSteps,
       labeledOnly: labeledOnly,
       optimized: optimized,
@@ -758,12 +646,12 @@ final class PetitParserIdeService {
       maxDebugSteps: effectiveMaxDebugSteps,
     );
 
-    final StaticPlaygroundResult result;
+    final StaticPlayResult result;
     if (parserName != null ||
         (bundle.evaluation.grammars.isEmpty &&
             bundle.evaluation.standaloneParsers.isNotEmpty)) {
       final standalone = _selectStandalone(bundle, parserName);
-      result = await workerPool.runStandalonePlayground(
+      result = await workerPool.runStandalonePlay(
         standalone: standalone,
         origins: bundle.evaluation.origins,
         input: input,
@@ -773,7 +661,7 @@ final class PetitParserIdeService {
       );
     } else {
       final grammar = _selectGrammar(bundle, grammarName);
-      // Validate rule lookup upfront so parameterized/missing errors are
+      // Validate production lookup upfront so parameterized/missing errors are
       // surfaced cleanly with exact structured details.
       if (ruleName != null) {
         final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
@@ -783,7 +671,7 @@ final class PetitParserIdeService {
           throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
         }
       }
-      result = await workerPool.runGrammarPlayground(
+      result = await workerPool.runGrammarPlay(
         grammar: grammar,
         input: input,
         ruleName: ruleName,
@@ -793,10 +681,10 @@ final class PetitParserIdeService {
       );
     }
 
-    return _serializePlaygroundResult(result, bundle);
+    return _serializePlayResult(result, bundle);
   }
 
-  Future<Map<String, Object?>> _runLiveDartPlayground({
+  Future<Map<String, Object?>> _runLiveDartPlay({
     required String filePath,
     required String input,
     String? grammarName,
@@ -888,10 +776,10 @@ final class PetitParserIdeService {
 
     // Render the identical theme-aware Progress SVG chart in Dart.
     final rawProgress = payload['progress'] as List<Object?>? ?? const [];
-    final progressPoints = <PlaygroundProgressPoint>[
+    final progressPoints = <PlayProgressPoint>[
       for (final item in rawProgress)
         if (item is Map)
-          PlaygroundProgressPoint(
+          PlayProgressPoint(
             step: (item['step'] as num?)?.toInt() ?? 0,
             position: (item['position'] as num?)?.toInt() ?? 0,
             isSuccess: item['isSuccess'] == true,
@@ -1123,185 +1011,8 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Emits a Dart unit test (`package:checks` or `package:test` auto-detected
-  /// from `pubspec.yaml`) for a Playground sample input, along with surgical
-  /// append edits if the destination test file already exists.
-  Future<Map<String, Object?>> emitSampleTest({
-    required String filePath,
-    required String input,
-    required bool expectedSuccess,
-    String? grammarName,
-    String? ruleName,
-    String? parserName,
-    bool isFullMatch = true,
-    int? matchedPosition,
-    int? failurePosition,
-    String? failureMessage,
-    String? testName,
-    String assertionStyle = 'auto',
-    String? targetTestFilePath,
-    String? existingTestFileContent,
-  }) async {
-    final normalizedPath = p.normalize(p.absolute(filePath));
-    final bundle = await workspace.resolveLibrary(normalizedPath);
-
-    final pkgRoot = _findNearestPackageRoot(normalizedPath, bundle.contextRoot);
-    final pubspecFile = File(p.join(pkgRoot, 'pubspec.yaml'));
-    final pubspecContent = pubspecFile.existsSync()
-        ? pubspecFile.readAsStringSync()
-        : null;
-    final packageName = _readPackageName(pubspecContent);
-
-    final style = switch (assertionStyle.toLowerCase()) {
-      'checks' => AssertionStyle.checks,
-      'test' => AssertionStyle.test,
-      'auto' => UnitTestEmitter.detectAssertionStyleFromPubspec(pubspecContent),
-      _ => throw ArgumentError.value(
-        assertionStyle,
-        'assertionStyle',
-        'Unsupported assertionStyle "$assertionStyle". Expected auto, checks, or test.',
-      ),
-    };
-
-    final suggestedTestFilePath = _suggestTestFilePath(
-      libraryPath: bundle.libraryPath,
-      packageRoot: pkgRoot,
-    );
-    final effectiveTestFilePath = targetTestFilePath != null
-        ? p.normalize(p.absolute(targetTestFilePath))
-        : suggestedTestFilePath;
-
-    final importUri = _computeImportUri(
-      libraryPath: bundle.libraryPath,
-      packageRoot: pkgRoot,
-      packageName: packageName,
-      testFilePath: effectiveTestFilePath,
-    );
-
-    final UnitTestTargetKind targetKind;
-    String? resolvedGrammarName;
-    String? resolvedRuleName;
-    String? resolvedParserName;
-    String? enclosingName;
-    var isStaticMember = true;
-
-    final isExternalLibrary =
-        p.normalize(p.absolute(effectiveTestFilePath)) !=
-        p.normalize(p.absolute(bundle.libraryPath));
-
-    if (parserName != null ||
-        (grammarName == null &&
-            ruleName == null &&
-            bundle.evaluation.grammars.isEmpty &&
-            bundle.evaluation.standaloneParsers.isNotEmpty)) {
-      final standalone = _selectStandalone(bundle, parserName);
-      final classified = _classifyStandaloneForTest(
-        bundle,
-        standalone,
-        isExternalLibrary: isExternalLibrary,
-      );
-      resolvedParserName = standalone.name;
-      enclosingName = standalone.enclosingName;
-      isStaticMember = classified.isStatic;
-      targetKind = classified.targetKind;
-    } else {
-      final grammar = _selectGrammar(bundle, grammarName);
-      if (grammar.isMixin || grammar.isAbstract) {
-        throw ArgumentError(
-          "Cannot directly instantiate ${grammar.isMixin ? 'mixin' : 'abstract class'} "
-          "'${grammar.name}' in a unit test. Select a concrete GrammarDefinition subclass.",
-        );
-      }
-      if (isExternalLibrary && grammar.name.startsWith('_')) {
-        throw ArgumentError(
-          "Cannot import library-private grammar '${grammar.name}' into "
-          'an external unit test file.',
-        );
-      }
-      resolvedGrammarName = grammar.name;
-      if (ruleName != null && ruleName != grammar.startRuleKey?.name) {
-        final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
-        if (lookup is RuleLookupParameterized) {
-          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
-        } else if (lookup is RuleLookupNotFound) {
-          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
-        }
-        if (isExternalLibrary && ruleName.startsWith('_')) {
-          throw ArgumentError(
-            "Cannot invoke library-private production '$ruleName' on "
-            "'${grammar.name}' from an external unit test file.",
-          );
-        }
-        targetKind = UnitTestTargetKind.grammarRule;
-        resolvedRuleName = ruleName;
-      } else {
-        targetKind = UnitTestTargetKind.grammarStart;
-        resolvedRuleName = grammar.startRuleKey?.name;
-      }
-    }
-
-    final existingFile = File(effectiveTestFilePath);
-    final overlayContent = workspace.getOverlayContent(effectiveTestFilePath);
-    final existingContent =
-        existingTestFileContent ??
-        overlayContent ??
-        (existingFile.existsSync() ? existingFile.readAsStringSync() : null);
-    final targetFileExists = existingContent != null;
-
-    final emitted = UnitTestEmitter.emit(
-      UnitTestSpec(
-        targetKind: targetKind,
-        grammarName: resolvedGrammarName,
-        ruleName: resolvedRuleName,
-        parserName: resolvedParserName,
-        enclosingName: enclosingName,
-        isStaticMember: isStaticMember,
-        input: input,
-        expectedSuccess: expectedSuccess,
-        isFullMatch: isFullMatch,
-        matchedPosition: matchedPosition,
-        failurePosition: failurePosition,
-        failureMessage: failureMessage,
-        testName: testName,
-        importUri: importUri,
-        assertionStyle: style,
-      ),
-      existingFileContent: existingContent,
-    );
-
-    final existingLineInfo = existingContent == null
-        ? null
-        : LineInfo.fromContent(existingContent);
-
-    return {
-      'assertionStyle': emitted.assertionStyle.name,
-      'suggestedTestFilePath': suggestedTestFilePath,
-      'targetTestFilePath': effectiveTestFilePath,
-      'targetFileExists': targetFileExists,
-      'importUri': importUri,
-      'groupName': emitted.groupName,
-      'testName': emitted.testName,
-      'testCode': emitted.testBlock,
-      'fullFileContent': emitted.fullFileContent,
-      'missingImports': emitted.missingImports,
-      'appendEdits': [
-        for (final edit in emitted.appendEdits)
-          () {
-            final loc = existingLineInfo?.getLocation(edit.offset);
-            return {
-              'offset': edit.offset,
-              'length': edit.length,
-              'newText': edit.newText,
-              if (loc != null) 'line': loc.lineNumber,
-              if (loc != null) 'column': loc.columnNumber,
-            };
-          }(),
-      ],
-    };
-  }
-
   /// Fast CodeLens metadata for [filePath]: grammars, mixins, individual
-  /// production rules with lightweight nullability/cycle/macro/warning badges,
+  /// productions with lightweight nullability/cycle/macro/warning badges,
   /// and standalone parsers.
   Future<Map<String, Object?>> codeLens({required String filePath}) async {
     final normalizedPath = p.normalize(p.absolute(filePath));
@@ -1320,7 +1031,7 @@ final class PetitParserIdeService {
 
     final lenses = <Map<String, Object?>>[];
     for (final grammar in bundle.evaluation.grammars) {
-      if (grammar.filePath == normalizedPath) {
+      if (!grammar.isImplicit && grammar.filePath == normalizedPath) {
         lenses.add({
           'kind': grammar.isMixin ? 'grammarMixin' : 'grammarClass',
           'grammarName': grammar.name,
@@ -1466,6 +1177,7 @@ final class PetitParserIdeService {
       'filePath': grammar.filePath,
       'isMixin': grammar.isMixin,
       'isAbstract': grammar.isAbstract,
+      'isImplicit': grammar.isImplicit,
       'hasExternalMixin': grammar.hasExternalMixin,
       'declarationSpan': bundle.serializeSpan(grammar.declarationSpan),
       if (grammar.startRuleKey != null) 'startRule': grammar.startRuleKey!.name,
@@ -1506,11 +1218,11 @@ final class PetitParserIdeService {
     };
   }
 
-  Map<String, Object?> _serializePlaygroundResult(
-    StaticPlaygroundResult r,
+  Map<String, Object?> _serializePlayResult(
+    StaticPlayResult r,
     ResolvedGrammarBundle bundle,
   ) {
-    Map<String, Object?> serializeTrace(PlaygroundTraceNode node) => {
+    Map<String, Object?> serializeTrace(PlayTraceNode node) => {
       'id': node.id,
       'label': node.label,
       if (node.ruleKey != null) 'ruleName': node.ruleKey!.name,
@@ -1624,7 +1336,7 @@ final class PetitParserIdeService {
   }
 
   static Map<String, Object?> _serializeDebugSteps(
-    List<PlaygroundDebugStep> steps,
+    List<PlayDebugStep> steps,
     bool truncated,
     ResolvedGrammarBundle bundle,
   ) {
@@ -1751,198 +1463,5 @@ final class PetitParserIdeService {
       if (endLoc != null) 'endColumn': endLoc.columnNumber,
       if (span.label != null) 'label': span.label,
     };
-  }
-
-  static String _findNearestPackageRoot(String filePath, String fallbackRoot) {
-    var current = p.dirname(p.normalize(p.absolute(filePath)));
-    final limit = p.normalize(p.absolute(fallbackRoot));
-    while (true) {
-      if (File(p.join(current, 'pubspec.yaml')).existsSync()) {
-        return current;
-      }
-      if (current == limit) break;
-      final parent = p.dirname(current);
-      if (parent == current) break;
-      current = parent;
-    }
-    return limit;
-  }
-
-  static String? _readPackageName(String? pubspecContent) {
-    if (pubspecContent == null || pubspecContent.isEmpty) return null;
-    try {
-      final doc = loadYaml(pubspecContent);
-      if (doc is YamlMap && doc['name'] is String) {
-        return doc['name'] as String;
-      }
-    } catch (_) {
-      // Ignore malformed pubspec.yaml; fall back to relative import.
-    }
-    return null;
-  }
-
-  static String _suggestTestFilePath({
-    required String libraryPath,
-    required String packageRoot,
-  }) {
-    final normalizedLib = p.normalize(p.absolute(libraryPath));
-    final libDir = p.join(packageRoot, 'lib');
-    if (p.isWithin(libDir, normalizedLib)) {
-      final rel = p.relative(normalizedLib, from: libDir);
-      final withoutExt = rel.endsWith('.dart')
-          ? rel.substring(0, rel.length - 5)
-          : rel;
-      return p.normalize(
-        p.join(packageRoot, 'test', '${withoutExt}_test.dart'),
-      );
-    }
-    final base = p.basenameWithoutExtension(normalizedLib);
-    return p.normalize(p.join(packageRoot, 'test', '${base}_test.dart'));
-  }
-
-  static String _computeImportUri({
-    required String libraryPath,
-    required String packageRoot,
-    required String? packageName,
-    required String testFilePath,
-  }) {
-    final normalizedLib = p.normalize(p.absolute(libraryPath));
-    final libDir = p.join(packageRoot, 'lib');
-    if (packageName != null &&
-        packageName.isNotEmpty &&
-        p.isWithin(libDir, normalizedLib)) {
-      final rel = p.posix.joinAll(
-        p.split(p.relative(normalizedLib, from: libDir)),
-      );
-      return 'package:$packageName/$rel';
-    }
-    final rel = p.relative(normalizedLib, from: p.dirname(testFilePath));
-    return p.posix.joinAll(p.split(rel));
-  }
-
-  static ({UnitTestTargetKind targetKind, bool isStatic})
-  _classifyStandaloneForTest(
-    ResolvedGrammarBundle bundle,
-    EvaluatedStandaloneParser standalone, {
-    required bool isExternalLibrary,
-  }) {
-    if (standalone.kind == StandaloneParserKind.localVariable ||
-        standalone.kind == StandaloneParserKind.inlineInvocation ||
-        standalone.kind == StandaloneParserKind.grammarBuildCall) {
-      throw ArgumentError(
-        'Cannot emit a direct unit test for ${standalone.kind.name} '
-        "'${standalone.name}' because it is not a top-level or member declaration. "
-        'Extract it to a top-level declaration or GrammarDefinition first.',
-      );
-    }
-
-    if (isExternalLibrary) {
-      if (standalone.name.startsWith('_')) {
-        throw ArgumentError(
-          "Cannot import library-private parser '${standalone.name}' into "
-          'an external unit test file.',
-        );
-      }
-      if (standalone.enclosingName != null &&
-          standalone.enclosingName!.startsWith('_')) {
-        throw ArgumentError(
-          "Cannot access member '${standalone.name}' on library-private "
-          "declaration '${standalone.enclosingName}' from an external unit test file.",
-        );
-      }
-    }
-
-    if (standalone.kind == StandaloneParserKind.topLevelVariable) {
-      return (
-        targetKind: UnitTestTargetKind.standaloneVariable,
-        isStatic: true,
-      );
-    }
-
-    if (standalone.kind == StandaloneParserKind.topLevelFunction) {
-      for (final unit in bundle.primaryUnits) {
-        for (final decl in unit.declarations) {
-          if (decl is FunctionDeclaration &&
-              decl.name.lexeme == standalone.name) {
-            return (
-              targetKind: decl.isGetter
-                  ? UnitTestTargetKind.standaloneVariable
-                  : UnitTestTargetKind.standaloneFunction,
-              isStatic: true,
-            );
-          }
-        }
-      }
-      return (
-        targetKind: UnitTestTargetKind.standaloneFunction,
-        isStatic: true,
-      );
-    }
-
-    // classField or classMethod (inside class, mixin, or extension).
-    for (final unit in bundle.primaryUnits) {
-      for (final decl in unit.declarations) {
-        final String? ownerName;
-        final List<ClassMember>? members;
-        final bool instantiable;
-        if (decl is ClassDeclaration) {
-          ownerName = decl.namePart.typeName.lexeme;
-          final body = decl.body;
-          members = body is BlockClassBody ? body.members : null;
-          instantiable = decl.abstractKeyword == null;
-        } else if (decl is MixinDeclaration) {
-          ownerName = decl.name.lexeme;
-          members = decl.body.members;
-          instantiable = false;
-        } else if (decl is ExtensionDeclaration) {
-          ownerName = decl.name?.lexeme;
-          members = decl.body.members;
-          instantiable = false;
-        } else {
-          continue;
-        }
-        if (ownerName != standalone.enclosingName || members == null) continue;
-
-        for (final member in members) {
-          if (member is FieldDeclaration) {
-            for (final v in member.fields.variables) {
-              if (v.name.lexeme == standalone.name) {
-                if (!member.isStatic && !instantiable) {
-                  throw ArgumentError(
-                    "Cannot instantiate non-instantiable '$ownerName' to access "
-                    "instance field '${standalone.name}' in a unit test.",
-                  );
-                }
-                return (
-                  targetKind: UnitTestTargetKind.classField,
-                  isStatic: member.isStatic,
-                );
-              }
-            }
-          } else if (member is MethodDeclaration &&
-              member.name.lexeme == standalone.name) {
-            if (!member.isStatic && !instantiable) {
-              throw ArgumentError(
-                "Cannot instantiate non-instantiable '$ownerName' to access "
-                "instance member '${standalone.name}' in a unit test.",
-              );
-            }
-            return (
-              targetKind: member.isGetter
-                  ? UnitTestTargetKind.classField
-                  : UnitTestTargetKind.classMethod,
-              isStatic: member.isStatic,
-            );
-          }
-        }
-      }
-    }
-
-    return (
-      targetKind: standalone.kind == StandaloneParserKind.classMethod
-          ? UnitTestTargetKind.classMethod
-          : UnitTestTargetKind.classField,
-      isStatic: true,
-    );
   }
 }

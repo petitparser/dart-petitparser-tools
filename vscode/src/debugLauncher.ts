@@ -8,10 +8,10 @@ import {
   sanitizeLiveDartFactories,
 } from './liveDartPolicy';
 import { PetitParserServerClient } from './serverClient';
-import { VisualizerTarget } from './types';
+import { ParserTarget } from './types';
 
 export interface DebugInDartRequest {
-  target: VisualizerTarget;
+  target: ParserTarget;
   input?: string;
   optimized?: boolean;
   /**
@@ -26,7 +26,7 @@ export interface DebugInDartRequest {
 export interface DebugLauncherHooks {
   isSessionLiveDartApproved: () => boolean;
   approveSessionLiveDart: () => void;
-  configureFactory: (target: VisualizerTarget) => Promise<boolean>;
+  configureFactory: (target: ParserTarget) => Promise<boolean>;
 }
 
 /**
@@ -68,9 +68,9 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
 
     // Enforce the exact same two-layer security gate as Live Dart Mode:
     // 1. Workspace Trust
-    // 2. Explicit setting (`petitparser.playground.allowLiveDart`) or session opt-in.
+    // 2. Explicit setting (`petitparser.play.allowLiveDart`) or session opt-in.
     const settingAllowLiveDart = vscode.workspace
-      .getConfiguration('petitparser.playground')
+      .getConfiguration('petitparser.play')
       .get<boolean>('allowLiveDart', false);
     const access = evaluateLiveDartAccess({
       isWorkspaceTrusted: vscode.workspace.isTrusted,
@@ -106,7 +106,7 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
             ? vscode.ConfigurationTarget.Workspace
             : vscode.ConfigurationTarget.Global;
         await vscode.workspace
-          .getConfiguration('petitparser.playground')
+          .getConfiguration('petitparser.play')
           .update('allowLiveDart', true, scope);
       } else {
         return false;

@@ -157,6 +157,7 @@ final class LiveDartDebugHarnessManager {
       hasCustomFactory: eligibility.factoryExpression != null,
       ruleName: effectiveRule,
       publicRuleNames: eligibility.publicRuleNames,
+      publicFieldRuleNames: eligibility.publicFieldRuleNames,
       targetLabel: eligibility.targetLabel,
       input: input,
       optimized: optimized,
@@ -286,6 +287,7 @@ String generateDebugHarnessSource({
   required bool hasCustomFactory,
   required String? ruleName,
   required List<String> publicRuleNames,
+  List<String> publicFieldRuleNames = const [],
   required String targetLabel,
   required String input,
   required bool optimized,
@@ -300,15 +302,23 @@ String generateDebugHarnessSource({
       ruleName != null &&
       ruleName.isNotEmpty &&
       ruleName != 'start' &&
-      publicRuleNames.contains(ruleName);
+      (publicRuleNames.contains(ruleName) ||
+          publicFieldRuleNames.contains(ruleName));
+  final isFieldRule =
+      canDispatchSpecificRule &&
+      !publicRuleNames.contains(ruleName) &&
+      publicFieldRuleNames.contains(ruleName);
 
   final buildBody = StringBuffer();
   if (isGrammarTarget && !hasCustomFactory) {
     buildBody.writeln('  final _ppDefinition = ($instantiationExpression);');
     if (canDispatchSpecificRule) {
+      final expr = isFieldRule
+          ? '_ppDefinition.$ruleName'
+          : '_pp.ref0(_ppDefinition.$ruleName)';
       buildBody.writeln(
         '  final _pp.Parser<dynamic> _ppParser = '
-        '_ppDefinition.buildFrom(_pp.ref0(_ppDefinition.$ruleName));',
+        '_ppDefinition.buildFrom($expr);',
       );
     } else {
       buildBody.writeln(
@@ -323,10 +333,11 @@ String generateDebugHarnessSource({
     buildBody.writeln('  if (_ppTarget is _pp.Parser<dynamic>) {');
     buildBody.writeln('    _ppParser = _ppTarget;');
     if (canDispatchSpecificRule) {
+      final expr = isFieldRule
+          ? '_ppTarget.$ruleName'
+          : '_pp.ref0(_ppTarget.$ruleName)';
       buildBody.writeln('  } else if (_ppTarget is $grammarClassName) {');
-      buildBody.writeln(
-        '    _ppParser = _ppTarget.buildFrom(_pp.ref0(_ppTarget.$ruleName));',
-      );
+      buildBody.writeln('    _ppParser = _ppTarget.buildFrom($expr);');
     }
     buildBody.writeln(
       '  } else if (_ppTarget is _pp.GrammarDefinition<dynamic>) {',

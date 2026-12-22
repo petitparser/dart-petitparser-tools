@@ -147,7 +147,7 @@ abstract final class RailroadSvgRenderer {
     final wrapper = grammar.rules[ruleKey];
     if (wrapper == null) {
       return _emptySvg(
-        "Rule '${ruleKey.name}' not found",
+        "Production '${ruleKey.name}' not found",
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );

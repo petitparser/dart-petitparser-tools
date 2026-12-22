@@ -148,7 +148,7 @@ void main() {
     test('Level 1 emits deduplicated debugSpans + debugSteps in Static Mode and '
         'Live Dart Mode with configurable maxDebugSteps', () async {
       // 1. Static Mode
-      final staticRes = await service.runPlayground(
+      final staticRes = await service.runPlay(
         filePath: grammarFile,
         grammarName: 'DebugGrammar',
         input: '42?',
@@ -182,7 +182,7 @@ void main() {
       ).isTrue;
 
       // 2. Live Dart Mode (real .map() AstResult + real .where() predicate)
-      final liveRes = await service.runPlayground(
+      final liveRes = await service.runPlay(
         filePath: grammarFile,
         grammarName: 'DebugGrammar',
         input: '42?',
@@ -211,7 +211,7 @@ void main() {
       ).isTrue;
 
       // Live Dart Mode respects maxDebugSteps cap!
-      final liveCapped = await service.runPlayground(
+      final liveCapped = await service.runPlay(
         filePath: grammarFile,
         grammarName: 'DebugGrammar',
         input: '42?',
@@ -223,7 +223,7 @@ void main() {
       check(liveCapped['debugStepsTruncated']).equals(true);
 
       // Live Dart Mode captures runtime exception detail on aborted exit steps.
-      final liveBoom = await service.runPlayground(
+      final liveBoom = await service.runPlay(
         filePath: grammarFile,
         grammarName: 'ThrowingGrammar',
         input: '99',
@@ -446,7 +446,7 @@ void main() {
         check(caps).contains('timeTravelDebugger');
         check(caps).contains('prepareDebugHarness');
 
-        final pg = await rpcClient.sendRequest('petitparser/runPlayground', {
+        final pg = await rpcClient.sendRequest('petitparser/runPlay', {
           'filePath': grammarFile,
           'grammarName': 'DebugGrammar',
           'input': '42?',

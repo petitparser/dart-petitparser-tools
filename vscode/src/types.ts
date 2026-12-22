@@ -1,4 +1,4 @@
-export const EXPECTED_IDE_PROTOCOL_VERSION = 2;
+export const EXPECTED_IDE_PROTOCOL_VERSION = 3;
 
 export interface PingResult {
   ok: boolean;
@@ -107,6 +107,7 @@ export interface GrammarPayload {
   filePath: string;
   isMixin: boolean;
   isAbstract: boolean;
+  isImplicit?: boolean;
   hasExternalMixin: boolean;
   declarationSpan: SpanPayload;
   startRule?: string;
@@ -181,7 +182,6 @@ export interface RailroadSvgResult {
   grammarName?: string;
   ruleName?: string;
   allRules?: boolean;
-  optimized: boolean;
   svg: string;
   width: number;
   height: number;
@@ -223,43 +223,14 @@ export interface DependencyGraphResult {
   mermaid?: string;
 }
 
-export interface OptimizerRewritePayload {
-  kind: string;
-  title: string;
-  relatedLintRule?: string;
-  description: string;
-  owningRule?: string;
-  span?: SpanPayload;
-}
-
-export interface OptimizerRuleSummaryPayload {
-  ruleName: string;
-  beforeNodeCount: number;
-  afterNodeCount: number;
-  nodesRemoved: number;
-  rewriteCount: number;
-}
-
-export interface OptimizerDiffResult {
-  targetName: string;
-  beforeNodeCount: number;
-  afterNodeCount: number;
-  nodesRemoved: number;
-  reductionPercent: number;
-  rewrites: OptimizerRewritePayload[];
-  ruleSummaries: OptimizerRuleSummaryPayload[];
-  beforeSvg?: string;
-  afterSvg?: string;
-}
-
-export interface PlaygroundFatalErrorPayload {
+export interface PlayFatalErrorPayload {
   kind: string;
   message: string;
   owningRule?: string;
   span?: SpanPayload;
 }
 
-export interface PlaygroundTraceNodePayload {
+export interface PlayTraceNodePayload {
   id: number;
   label: string;
   ruleName?: string;
@@ -272,10 +243,10 @@ export interface PlaygroundTraceNodePayload {
   valuePreview?: string;
   aborted?: boolean;
   originSpan?: SpanPayload;
-  children?: PlaygroundTraceNodePayload[];
+  children?: PlayTraceNodePayload[];
 }
 
-export interface PlaygroundDiagnoseEntryPayload {
+export interface PlayDiagnoseEntryPayload {
   position: number;
   line: number;
   column: number;
@@ -285,7 +256,7 @@ export interface PlaygroundDiagnoseEntryPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlaygroundProfileEntryPayload {
+export interface PlayProfileEntryPayload {
   label: string;
   ruleName?: string;
   invocations: number;
@@ -295,7 +266,7 @@ export interface PlaygroundProfileEntryPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlaygroundBacktrackHotspotPayload {
+export interface PlayBacktrackHotspotPayload {
   label: string;
   ruleName?: string;
   redundantVisits: number;
@@ -305,40 +276,40 @@ export interface PlaygroundBacktrackHotspotPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlaygroundHeatmapSegmentPayload {
+export interface PlayHeatmapSegmentPayload {
   start: number;
   end: number;
   intensity: number;
   redundantVisits: number;
 }
 
-export interface PlaygroundProgressPointPayload {
+export interface PlayProgressPointPayload {
   step: number;
   position: number;
   isSuccess: boolean;
   ruleLabel: string;
 }
 
-export type PlaygroundDebugStepPhase = 'enter' | 'exit';
+export type PlayDebugStepPhase = 'enter' | 'exit';
 
-export type PlaygroundDebugStepOutcome =
+export type PlayDebugStepOutcome =
   | 'pending'
   | 'success'
   | 'failure'
   | 'aborted';
 
-export interface PlaygroundDebugStepPayload {
+export interface PlayDebugStepPayload {
   index: number;
   step: number;
   traceId?: number;
-  phase: PlaygroundDebugStepPhase;
+  phase: PlayDebugStepPhase;
   label: string;
   ruleName?: string;
   isRule: boolean;
   startPosition: number;
   endPosition: number;
   position: number;
-  outcome: PlaygroundDebugStepOutcome;
+  outcome: PlayDebugStepOutcome;
   ruleStack: string[];
   visitCount: number;
   durationMicros?: number;
@@ -364,7 +335,7 @@ export interface CleanupDebugHarnessResult {
   removed: number;
 }
 
-export type PlaygroundMode = 'static' | 'live';
+export type PlayMode = 'static' | 'live';
 
 export interface LiveDartEligibilityResult {
   eligible: boolean;
@@ -405,8 +376,8 @@ export interface LiveDartReflectionPayload {
   linterIssues: LiveDartLinterIssue[];
 }
 
-export interface PlaygroundResult {
-  mode?: PlaygroundMode;
+export interface PlayResult {
+  mode?: PlayMode;
   targetLabel: string;
   inputLength: number;
   isSuccess: boolean;
@@ -428,17 +399,17 @@ export interface PlaygroundResult {
   hasOpaque: boolean;
   skippedActionKinds: string[];
   durationMicros?: number;
-  fatalErrors: PlaygroundFatalErrorPayload[];
-  trace: PlaygroundTraceNodePayload[];
+  fatalErrors: PlayFatalErrorPayload[];
+  trace: PlayTraceNodePayload[];
   traceTruncated: boolean;
   farthestFailurePosition?: number;
-  diagnose: PlaygroundDiagnoseEntryPayload[];
-  profile: PlaygroundProfileEntryPayload[];
-  backtrackHotspots: PlaygroundBacktrackHotspotPayload[];
-  heatmap: PlaygroundHeatmapSegmentPayload[];
-  progress: PlaygroundProgressPointPayload[];
+  diagnose: PlayDiagnoseEntryPayload[];
+  profile: PlayProfileEntryPayload[];
+  backtrackHotspots: PlayBacktrackHotspotPayload[];
+  heatmap: PlayHeatmapSegmentPayload[];
+  progress: PlayProgressPointPayload[];
   progressSvg: string;
-  debugSteps: PlaygroundDebugStepPayload[];
+  debugSteps: PlayDebugStepPayload[];
   debugStepsTruncated: boolean;
   debugSpans: SpanPayload[];
   warmRunnerReused?: boolean;
@@ -493,36 +464,12 @@ export interface GenerateSamplesResult {
   samples: GeneratedSamplePayload[];
 }
 
-export interface SurgicalEditPayload {
-  offset: number;
-  length: number;
-  newText: string;
-  line?: number;
-  column?: number;
-}
-
-export interface EmitSampleTestResult {
-  assertionStyle: 'checks' | 'test';
-  suggestedTestFilePath: string;
-  targetTestFilePath: string;
-  targetFileExists: boolean;
-  importUri: string;
-  groupName: string;
-  testName: string;
-  testCode: string;
-  fullFileContent: string;
-  missingImports: string[];
-  appendEdits: SurgicalEditPayload[];
-}
-
-export interface VisualizerTarget {
+export interface ParserTarget {
   filePath: string;
   grammarName?: string;
   ruleName?: string;
   parserName?: string;
 }
-
-export type VisualizerTab = 'railroad' | 'dependency' | 'optimizer';
 
 /**
  * Fast syntactic check to avoid spawning `petitparser_ide_server` on ordinary

@@ -16,14 +16,12 @@ import {
   CodeLensResult,
   DependencyGraphResult,
   DiscoverParsersResult,
-  EmitSampleTestResult,
   EXPECTED_IDE_PROTOCOL_VERSION,
   GenerateSamplesResult,
   InspectGrammarResult,
   LiveDartEligibilityResult,
-  OptimizerDiffResult,
   PingResult,
-  PlaygroundResult,
+  PlayResult,
   PrepareDebugHarnessResult,
   RailroadSvgResult,
   RuleSetsResult,
@@ -187,7 +185,8 @@ class Holder {
       assert.equal(ping.ok, true);
       assert.equal(ping.protocolVersion, EXPECTED_IDE_PROTOCOL_VERSION);
       assert.ok(ping.capabilities?.includes('generateSamples'));
-      assert.ok(ping.capabilities?.includes('emitSampleTest'));
+      assert.ok(!ping.capabilities?.includes('emitSampleTest'));
+      assert.ok(!ping.capabilities?.includes('optimizerDiff'));
       assert.ok(ping.capabilities?.includes('checkLiveDartEligibility'));
       assert.ok(ping.capabilities?.includes('liveDartMode'));
       assert.ok(ping.capabilities?.includes('timeTravelDebugger'));
@@ -290,17 +289,9 @@ class Holder {
       assert.ok(dg.dot?.includes('digraph'));
       assert.ok(dg.mermaid?.includes('flowchart'));
 
-      // OptimizerDiff (runs inside worker Isolate from .dill snapshot!)
-      const opt = await client.sendRequest<OptimizerDiffResult>(
-        'petitparser/optimizerDiff',
-        { filePath: virtualGrammarPath, includeBeforeAfterSvg: true },
-      );
-      assert.ok(opt.beforeNodeCount > 0);
-      assert.ok(opt.afterSvg?.includes('<svg'));
-
-      // Static Mode Playground (runs inside worker Isolate from .dill snapshot!)
-      const pgOk = await client.sendRequest<PlaygroundResult>(
-        'petitparser/runPlayground',
+      // Static Mode Play (runs inside worker Isolate from .dill snapshot!)
+      const pgOk = await client.sendRequest<PlayResult>(
+        'petitparser/runPlay',
         { filePath: virtualGrammarPath, input: '12+345', ruleName: 'start' },
       );
       assert.equal(pgOk.isSuccess, true);
@@ -311,8 +302,8 @@ class Holder {
       assert.ok(pgOk.profile.length > 0);
 
       // Failure diagnosis on invalid input
-      const pgFail = await client.sendRequest<PlaygroundResult>(
-        'petitparser/runPlayground',
+      const pgFail = await client.sendRequest<PlayResult>(
+        'petitparser/runPlay',
         { filePath: virtualGrammarPath, input: '12+abc', ruleName: 'start' },
       );
       assert.equal(pgFail.isSuccess, false);
@@ -320,8 +311,8 @@ class Holder {
       assert.ok(pgFail.diagnose.length > 0);
 
       // Partial match detection on non-end rule
-      const pgPartial = await client.sendRequest<PlaygroundResult>(
-        'petitparser/runPlayground',
+      const pgPartial = await client.sendRequest<PlayResult>(
+        'petitparser/runPlay',
         { filePath: virtualGrammarPath, input: '12+34 trailing', ruleName: 'expr' },
       );
       assert.equal(pgPartial.isSuccess, true);
@@ -431,7 +422,7 @@ class Holder {
       assertPayloadContract(
         'railroadSvg',
         rr,
-        ['targetKind', 'optimized', 'svg', 'width', 'height', 'originSpans'],
+        ['targetKind', 'svg', 'width', 'height', 'originSpans'],
         ['targetName', 'grammarName', 'ruleName', 'allRules'],
       );
       assertPayloadContract(
@@ -449,21 +440,7 @@ class Holder {
         ['focusRule', 'maxHops', 'svg', 'width', 'height', 'originSpans', 'dot', 'mermaid'],
       );
       assertPayloadContract(
-        'optimizerDiff',
-        opt,
-        [
-          'targetName',
-          'beforeNodeCount',
-          'afterNodeCount',
-          'nodesRemoved',
-          'reductionPercent',
-          'rewrites',
-          'ruleSummaries',
-        ],
-        ['beforeSvg', 'afterSvg'],
-      );
-      assertPayloadContract(
-        'runPlayground',
+        'runPlay',
         pgOk,
         [
           'mode',
@@ -515,7 +492,7 @@ class Holder {
       assert.ok(pgOk.debugSpans.length > 0);
       assert.equal(pgOk.debugStepsTruncated, false);
       assertPayloadContract(
-        'runPlayground.debugStep',
+        'runPlay.debugStep',
         pgOk.debugSteps[0],
         [
           'index',
@@ -581,56 +558,6 @@ class Holder {
       assert.equal(standaloneGen.samples.length, 3);
       assert.ok(standaloneGen.samples.every((s) => s.verified));
 
-      // Emit sample unit test (auto-detects package:checks in petitparser_ide_server!)
-      const emitted = await client.sendRequest<EmitSampleTestResult>(
-        'petitparser/emitSampleTest',
-        {
-          filePath: virtualGrammarPath,
-          ruleName: 'expr',
-          input: generated.samples[0].text,
-          expectedSuccess: true,
-          matchedPosition: generated.samples[0].length,
-        },
-      );
-      assertPayloadContract('emitSampleTest', emitted, [
-        'assertionStyle',
-        'suggestedTestFilePath',
-        'targetTestFilePath',
-        'targetFileExists',
-        'importUri',
-        'groupName',
-        'testName',
-        'testCode',
-        'fullFileContent',
-        'missingImports',
-        'appendEdits',
-      ]);
-      assert.equal(emitted.assertionStyle, 'checks');
-      assert.ok(emitted.fullFileContent.includes("import 'package:checks/checks.dart';"));
-      assert.ok(emitted.testCode.includes('definition.buildFrom(ref0(definition.expr))'));
-
-      // Emit sample unit test against an unsaved in-memory buffer via existingTestFileContent
-      const unsavedBuf = `import 'package:test/test.dart';\n\nvoid main() {\n  group('CalcGrammar', () {\n    test('existing', () {});\n  });\n}\n`;
-      const emittedDirty = await client.sendRequest<EmitSampleTestResult>(
-        'petitparser/emitSampleTest',
-        {
-          filePath: virtualGrammarPath,
-          ruleName: 'expr',
-          input: generated.samples[0].text,
-          expectedSuccess: true,
-          matchedPosition: generated.samples[0].length,
-          existingTestFileContent: unsavedBuf,
-        },
-      );
-      assert.equal(emittedDirty.targetFileExists, true);
-      assert.ok(emittedDirty.appendEdits.length >= 1);
-      let patched = unsavedBuf;
-      for (const e of [...emittedDirty.appendEdits].sort((a, b) => b.offset - a.offset)) {
-        patched = patched.slice(0, e.offset) + e.newText + patched.slice(e.offset + e.length);
-      }
-      assert.ok(patched.includes("test('existing'"));
-      assert.ok(patched.includes('definition.buildFrom(ref0(definition.expr))'));
-
       // Remove overlay cleanly
       await client.sendRequest('petitparser/removeOverlay', {
         filePath: virtualGrammarPath,
@@ -675,7 +602,7 @@ class Holder {
 
         // Security gate: mode: 'live' without allowLiveDart: true MUST fail!
         await assert.rejects(
-          client.sendRequest('petitparser/runPlayground', {
+          client.sendRequest('petitparser/runPlay', {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '2+4',
@@ -684,8 +611,8 @@ class Holder {
         );
 
         // First Live Dart run (cold boot) enforces real .where() and constructs real AST!
-        const liveCold = await client.sendRequest<PlaygroundResult>(
-          'petitparser/runPlayground',
+        const liveCold = await client.sendRequest<PlayResult>(
+          'petitparser/runPlay',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
@@ -695,7 +622,7 @@ class Holder {
           },
         );
         assertPayloadContract(
-          'runPlayground.live',
+          'runPlay.live',
           liveCold,
           [
             'mode',
@@ -749,14 +676,14 @@ class Holder {
         assert.equal(liveCold.valuePreview, 'EvenSum(6)');
         assert.ok(liveCold.valueTree);
         assertPayloadContract(
-          'runPlayground.live.valueTree',
+          'runPlay.live.valueTree',
           liveCold.valueTree,
           ['type', 'summary'],
           ['key', 'children'],
         );
         assert.ok(liveCold.liveReflection);
         assertPayloadContract(
-          'runPlayground.live.liveReflection',
+          'runPlay.live.liveReflection',
           liveCold.liveReflection,
           [
             'nodeCount',
@@ -777,8 +704,8 @@ class Holder {
         assert.ok(liveProfileRules.has('even'));
 
         // Second Live Dart run reuses warm runner and enforces real .where() rejection on odd number!
-        const liveWarm = await client.sendRequest<PlaygroundResult>(
-          'petitparser/runPlayground',
+        const liveWarm = await client.sendRequest<PlayResult>(
+          'petitparser/runPlay',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
@@ -792,8 +719,8 @@ class Holder {
         assert.ok(liveWarm.failureMessage?.includes('even required'));
 
         // Custom factory setting works on non-zero-arg grammar!
-        const factoryLive = await client.sendRequest<PlaygroundResult>(
-          'petitparser/runPlayground',
+        const factoryLive = await client.sendRequest<PlayResult>(
+          'petitparser/runPlay',
           {
             filePath: liveGrammarFile,
             grammarName: 'PrefixedGrammar',
@@ -976,7 +903,6 @@ class Holder {
         'petitparser_inspect_grammar',
         'petitparser_rule_sets',
         'petitparser_dependency_graph',
-        'petitparser_optimizer_diff',
         'petitparser_run_sample',
         'petitparser_generate_samples',
       ]) {
@@ -985,6 +911,7 @@ class Holder {
           `Missing expected MCP tool "${expectedTool}" (got: ${toolsList.join(', ')})`,
         );
       }
+      assert.equal(toolsList.includes('petitparser_optimizer_diff'), false);
 
       // Verify --allow-live-dart CLI gating on petitparser_mcp_server end-to-end!
       const livePkgDir = createTempLiveDartPackage();
@@ -1029,7 +956,7 @@ class Holder {
           },
         );
         assert.notEqual(allowedCall.isError, true);
-        const parsed = JSON.parse(allowedCall.text) as PlaygroundResult;
+        const parsed = JSON.parse(allowedCall.text) as PlayResult;
         assert.equal(parsed.mode, 'live');
         assert.equal(parsed.isSuccess, true);
         assert.equal(parsed.valueType, 'EvenSum');

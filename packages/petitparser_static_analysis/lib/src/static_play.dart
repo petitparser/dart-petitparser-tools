@@ -3,15 +3,15 @@ import 'dart:math' as math;
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 
+import 'fast_duplicate.dart';
 import 'opaque_parser.dart';
-import 'optimizer_diff.dart';
 import 'parser_origin_map.dart';
 import 'rule_analysis.dart';
 import 'symbolic_evaluator.dart';
 
-/// Configuration options for [StaticPlaygroundRunner].
-final class StaticPlaygroundConfig {
-  const StaticPlaygroundConfig({
+/// Configuration options for [StaticPlayRunner].
+final class StaticPlayConfig {
+  const StaticPlayConfig({
     this.maxSteps = 100000,
     this.labeledOnly = true,
     this.optimized = false,
@@ -31,8 +31,8 @@ final class StaticPlaygroundConfig {
   /// for exact farthest-failure diagnosis.
   final bool labeledOnly;
 
-  /// When `true`, runs against a label-preserving optimized clone produced via
-  /// [OptimizerDiff].
+  /// When `true`, runs against a label-preserving optimized clone of the
+  /// parser graph.
   final bool optimized;
 
   /// Maximum trace nodes retained to bound memory on huge inputs.
@@ -55,9 +55,9 @@ final class StaticPlaygroundConfig {
   final String progressSvgIdPrefix;
 }
 
-/// A fatal static grammar error that blocks playground execution in Stage 1.
-final class PlaygroundFatalError {
-  const PlaygroundFatalError({
+/// A fatal static grammar error that blocks play execution in Stage 1.
+final class PlayFatalError {
+  const PlayFatalError({
     required this.kind,
     required this.message,
     this.owningRule,
@@ -77,9 +77,9 @@ final class PlaygroundFatalError {
   final AstSpan? span;
 }
 
-/// A single node in the collapsible Playground execution trace tree.
-final class PlaygroundTraceNode {
-  const PlaygroundTraceNode({
+/// A single node in the collapsible Play execution trace tree.
+final class PlayTraceNode {
+  const PlayTraceNode({
     required this.id,
     required this.label,
     required this.isRule,
@@ -107,12 +107,12 @@ final class PlaygroundTraceNode {
   final String? valuePreview;
   final AstSpan? originSpan;
   final bool aborted;
-  final List<PlaygroundTraceNode> children;
+  final List<PlayTraceNode> children;
 }
 
 /// A farthest-failure diagnostic candidate with its active production stack.
-final class PlaygroundFailureCandidate {
-  const PlaygroundFailureCandidate({
+final class PlayFailureCandidate {
+  const PlayFailureCandidate({
     required this.position,
     required this.line,
     required this.column,
@@ -133,8 +133,8 @@ final class PlaygroundFailureCandidate {
 
 /// Inclusive profile entry computed without recursive double-counting
 /// (`activeDepth == 0` outer-entry timing).
-final class PlaygroundProfileEntry {
-  const PlaygroundProfileEntry({
+final class PlayProfileEntry {
+  const PlayProfileEntry({
     required this.label,
     required this.invocations,
     required this.successes,
@@ -155,8 +155,8 @@ final class PlaygroundProfileEntry {
 
 /// Per-parser backtracking hotspot measuring redundant re-parses at the same
 /// input offset (`visitsAtOffset > 1`).
-final class PlaygroundBacktrackHotspot {
-  const PlaygroundBacktrackHotspot({
+final class PlayBacktrackHotspot {
+  const PlayBacktrackHotspot({
     required this.label,
     required this.redundantVisits,
     required this.maxVisitsAtSingleOffset,
@@ -176,8 +176,8 @@ final class PlaygroundBacktrackHotspot {
 }
 
 /// Coalesced contiguous input span with identical backtrack heatmap intensity.
-final class PlaygroundHeatmapRun {
-  const PlaygroundHeatmapRun({
+final class PlayHeatmapRun {
+  const PlayHeatmapRun({
     required this.start,
     required this.end,
     required this.intensity,
@@ -198,8 +198,8 @@ final class PlaygroundHeatmapRun {
 }
 
 /// A single point on the cursor progress timeline.
-final class PlaygroundProgressPoint {
-  const PlaygroundProgressPoint({
+final class PlayProgressPoint {
+  const PlayProgressPoint({
     required this.step,
     required this.position,
     required this.isSuccess,
@@ -213,15 +213,15 @@ final class PlaygroundProgressPoint {
 }
 
 /// Phase of a chronological time-travel debugger step event.
-enum PlaygroundDebugStepPhase { enter, exit }
+enum PlayDebugStepPhase { enter, exit }
 
 /// Outcome of a chronological time-travel debugger step event.
-enum PlaygroundDebugStepOutcome { pending, success, failure, aborted }
+enum PlayDebugStepOutcome { pending, success, failure, aborted }
 
 /// A single chronological activation event recorded for the Level 1 time-travel
 /// parser debugger.
-final class PlaygroundDebugStep {
-  const PlaygroundDebugStep({
+final class PlayDebugStep {
+  const PlayDebugStep({
     required this.index,
     required this.step,
     required this.phase,
@@ -241,18 +241,18 @@ final class PlaygroundDebugStep {
     this.originSpan,
   });
 
-  /// Zero-based chronological index in [StaticPlaygroundResult.debugSteps].
+  /// Zero-based chronological index in [StaticPlayResult.debugSteps].
   final int index;
 
   /// Parser activation step counter when this event occurred.
   final int step;
 
-  /// Corresponding [PlaygroundTraceNode.id], if the activation was retained in
+  /// Corresponding [PlayTraceNode.id], if the activation was retained in
   /// the trace tree.
   final int? traceId;
 
   /// Whether this event marks parser entry or exit.
-  final PlaygroundDebugStepPhase phase;
+  final PlayDebugStepPhase phase;
 
   /// Human-readable rule or combinator label.
   final String label;
@@ -274,7 +274,7 @@ final class PlaygroundDebugStep {
   final int position;
 
   /// Event outcome (`pending` on `enter`, or `success`/`failure`/`aborted`).
-  final PlaygroundDebugStepOutcome outcome;
+  final PlayDebugStepOutcome outcome;
 
   /// Snapshot of the active production call stack at this event.
   final List<String> ruleStack;
@@ -297,9 +297,9 @@ final class PlaygroundDebugStep {
 }
 
 /// Full six-view result produced by a single fused pass of
-/// [StaticPlaygroundRunner].
-final class StaticPlaygroundResult {
-  const StaticPlaygroundResult({
+/// [StaticPlayRunner].
+final class StaticPlayResult {
+  const StaticPlayResult({
     required this.targetLabel,
     required this.inputLength,
     required this.isSuccess,
@@ -349,26 +349,26 @@ final class StaticPlaygroundResult {
   final bool labeledOnly;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
-  final List<PlaygroundFatalError> fatalErrors;
+  final List<PlayFatalError> fatalErrors;
   final int? durationMicros;
-  final List<PlaygroundTraceNode> trace;
+  final List<PlayTraceNode> trace;
   final bool traceTruncated;
   final int? farthestFailurePosition;
-  final List<PlaygroundFailureCandidate> diagnose;
-  final List<PlaygroundProfileEntry> profile;
-  final List<PlaygroundBacktrackHotspot> backtrackHotspots;
-  final List<PlaygroundHeatmapRun> heatmap;
-  final List<PlaygroundProgressPoint> progress;
+  final List<PlayFailureCandidate> diagnose;
+  final List<PlayProfileEntry> profile;
+  final List<PlayBacktrackHotspot> backtrackHotspots;
+  final List<PlayHeatmapRun> heatmap;
+  final List<PlayProgressPoint> progress;
   final String progressSvg;
-  final List<PlaygroundDebugStep> debugSteps;
+  final List<PlayDebugStep> debugSteps;
   final bool debugStepsTruncated;
 }
 
 /// Reusable compiled wrapper over a parser graph that swaps per-run session
 /// state into a single fused `callCC` instrumentation pass without re-cloning
 /// the parser graph on every keystroke.
-final class CompiledStaticPlayground {
-  CompiledStaticPlayground._({
+final class CompiledStaticPlay {
+  CompiledStaticPlay._({
     required this.targetLabel,
     required this.cleanTarget,
     required this.instrumentedTarget,
@@ -390,7 +390,7 @@ final class CompiledStaticPlayground {
   final bool optimized;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
-  final List<PlaygroundFatalError> fatalErrors;
+  final List<PlayFatalError> fatalErrors;
   final List<_NodeMeta> _metaById;
   final _SessionSlot _sessionSlot;
 
@@ -400,16 +400,16 @@ final class CompiledStaticPlayground {
   ///
   /// If a concurrent run is already using this compiled slot, transparently
   /// compiles an isolated wrapper so concurrent requests never corrupt state.
-  StaticPlaygroundResult run(
+  StaticPlayResult run(
     String input, {
-    StaticPlaygroundConfig config = const StaticPlaygroundConfig(),
+    StaticPlayConfig config = const StaticPlayConfig(),
   }) {
     if (fatalErrors.isNotEmpty) {
       return _fatalResult(input, config);
     }
 
     if (_sessionSlot.active != null) {
-      return StaticPlaygroundRunner.compileParser(
+      return StaticPlayRunner.compileParser(
         cleanTarget,
         targetLabel: targetLabel,
         origins: origins,
@@ -419,7 +419,7 @@ final class CompiledStaticPlayground {
       ).run(input, config: config);
     }
 
-    final session = _PlaygroundSession(
+    final session = _PlaySession(
       input: input,
       config: config,
       metaById: _metaById,
@@ -493,7 +493,7 @@ final class CompiledStaticPlayground {
       idPrefix: config.progressSvgIdPrefix,
     );
 
-    return StaticPlaygroundResult(
+    return StaticPlayResult(
       targetLabel: targetLabel,
       inputLength: input.length,
       isSuccess: isSuccess,
@@ -527,55 +527,53 @@ final class CompiledStaticPlayground {
     );
   }
 
-  StaticPlaygroundResult _fatalResult(
-    String input,
-    StaticPlaygroundConfig config,
-  ) => StaticPlaygroundResult(
-    targetLabel: targetLabel,
-    inputLength: input.length,
-    isSuccess: false,
-    isFullMatch: false,
-    matchedPosition: 0,
-    trailingLength: 0,
-    failureMessage: fatalErrors.first.message,
-    abortedByStepBudget: false,
-    totalSteps: 0,
-    optimized: optimized,
-    labeledOnly: labeledOnly,
-    hasOpaque: hasOpaque,
-    skippedActionKinds: skippedActionKinds,
-    fatalErrors: fatalErrors,
-    trace: const [],
-    traceTruncated: false,
-    farthestFailurePosition: null,
-    diagnose: const [],
-    profile: const [],
-    backtrackHotspots: const [],
-    heatmap: const [],
-    progress: const [],
-    progressSvg: renderProgressSvg(
-      const [],
-      inputLength: input.length,
-      totalSteps: 0,
-      idPrefix: config.progressSvgIdPrefix,
-    ),
-  );
+  StaticPlayResult _fatalResult(String input, StaticPlayConfig config) =>
+      StaticPlayResult(
+        targetLabel: targetLabel,
+        inputLength: input.length,
+        isSuccess: false,
+        isFullMatch: false,
+        matchedPosition: 0,
+        trailingLength: 0,
+        failureMessage: fatalErrors.first.message,
+        abortedByStepBudget: false,
+        totalSteps: 0,
+        optimized: optimized,
+        labeledOnly: labeledOnly,
+        hasOpaque: hasOpaque,
+        skippedActionKinds: skippedActionKinds,
+        fatalErrors: fatalErrors,
+        trace: const [],
+        traceTruncated: false,
+        farthestFailurePosition: null,
+        diagnose: const [],
+        profile: const [],
+        backtrackHotspots: const [],
+        heatmap: const [],
+        progress: const [],
+        progressSvg: renderProgressSvg(
+          const [],
+          inputLength: input.length,
+          totalSteps: 0,
+          idPrefix: config.progressSvgIdPrefix,
+        ),
+      );
 }
 
-/// Fused single-pass Static Mode Playground runner operating directly on
+/// Fused single-pass Static Mode Play runner operating directly on
 /// symbolically evaluated `package:petitparser` [Parser] graphs.
-abstract final class StaticPlaygroundRunner {
+abstract final class StaticPlayRunner {
   /// Runs [input] against [grammar] starting at [ruleName] (defaults to
   /// `'start'`, or the sole rule if absent).
   ///
   /// Throws [ArgumentError] with an explicit structured message if [ruleName]
   /// is a parameterized macro (`ref1`..`ref9`) or does not exist—never silently
   /// falling back to `start()`.
-  static StaticPlaygroundResult runGrammar(
+  static StaticPlayResult runGrammar(
     EvaluatedGrammar grammar,
     String input, {
     String? ruleName,
-    StaticPlaygroundConfig config = const StaticPlaygroundConfig(),
+    StaticPlayConfig config = const StaticPlayConfig(),
   }) {
     final compiled = compileGrammar(
       grammar,
@@ -586,9 +584,9 @@ abstract final class StaticPlaygroundRunner {
     return compiled.run(input, config: config);
   }
 
-  /// Compiles a reusable [CompiledStaticPlayground] for [grammar] and
+  /// Compiles a reusable [CompiledStaticPlay] for [grammar] and
   /// [ruleName].
-  static CompiledStaticPlayground compileGrammar(
+  static CompiledStaticPlay compileGrammar(
     EvaluatedGrammar grammar, {
     String? ruleName,
     bool labeledOnly = true,
@@ -618,7 +616,7 @@ abstract final class StaticPlaygroundRunner {
       targetWrapper = first.value;
     } else {
       throw ArgumentError(
-        "Grammar '${grammar.name}' has no non-parameterized rules to execute.",
+        "Grammar '${grammar.name}' has no non-parameterized productions to execute.",
       );
     }
 
@@ -626,13 +624,13 @@ abstract final class StaticPlaygroundRunner {
     var origins = grammar.origins;
     var actualOptimized = false;
     if (optimized) {
-      final diff = OptimizerDiff.computeGrammar(grammar);
-      final optWrapper = diff.optimizedRules[resolvedKey];
-      if (optWrapper != null) {
-        target = optWrapper;
-        origins = diff.optimizedOrigins;
-        actualOptimized = true;
-      }
+      final (:optimizedRoot, :optimizedOrigins) = _optimizePreservingLabels(
+        target,
+        origins: origins,
+      );
+      target = optimizedRoot;
+      origins = optimizedOrigins;
+      actualOptimized = true;
     }
 
     return compileParser(
@@ -646,11 +644,11 @@ abstract final class StaticPlaygroundRunner {
   }
 
   /// Runs [input] against a standalone evaluated parser.
-  static StaticPlaygroundResult runStandalone(
+  static StaticPlayResult runStandalone(
     EvaluatedStandaloneParser standalone,
     String input, {
     required ParserOriginMap origins,
-    StaticPlaygroundConfig config = const StaticPlaygroundConfig(),
+    StaticPlayConfig config = const StaticPlayConfig(),
   }) {
     final compiled = compileStandalone(
       standalone,
@@ -661,8 +659,8 @@ abstract final class StaticPlaygroundRunner {
     return compiled.run(input, config: config);
   }
 
-  /// Compiles a reusable [CompiledStaticPlayground] for a standalone parser.
-  static CompiledStaticPlayground compileStandalone(
+  /// Compiles a reusable [CompiledStaticPlay] for a standalone parser.
+  static CompiledStaticPlay compileStandalone(
     EvaluatedStandaloneParser standalone, {
     required ParserOriginMap origins,
     bool labeledOnly = false,
@@ -672,12 +670,12 @@ abstract final class StaticPlaygroundRunner {
     var activeOrigins = origins;
     var actualOptimized = false;
     if (optimized) {
-      final diff = OptimizerDiff.computeParser(
+      final (:optimizedRoot, :optimizedOrigins) = _optimizePreservingLabels(
         standalone.parser,
         origins: origins,
       );
-      target = diff.optimizedRoot;
-      activeOrigins = diff.optimizedOrigins;
+      target = optimizedRoot;
+      activeOrigins = optimizedOrigins;
       actualOptimized = true;
     }
 
@@ -691,9 +689,9 @@ abstract final class StaticPlaygroundRunner {
     );
   }
 
-  /// Compiles a reusable [CompiledStaticPlayground] directly from any [Parser]
+  /// Compiles a reusable [CompiledStaticPlay] directly from any [Parser]
   /// root (performing Stage 1 static fatal-lint checks upfront).
-  static CompiledStaticPlayground compileParser(
+  static CompiledStaticPlay compileParser(
     Parser<dynamic> root, {
     String targetLabel = 'parser',
     ParserOriginMap? origins,
@@ -759,7 +757,7 @@ abstract final class StaticPlaygroundRunner {
       });
     }
 
-    return CompiledStaticPlayground._(
+    return CompiledStaticPlay._(
       targetLabel: targetLabel,
       cleanTarget: root,
       instrumentedTarget: instrumented,
@@ -775,19 +773,44 @@ abstract final class StaticPlaygroundRunner {
   }
 
   /// Stage 1 Static Fatal-Lint Gate: detects `left_recursion` and
-  /// `nullable_repeater` before ever entering `parse()`.
-  static List<PlaygroundFatalError> _detectFatalErrors(
+  /// `nullable_repeater` before ever entering `parse()`, matching
+  /// `GraphCorrectnessLinter`'s exact soundness rules (skipping bounded
+  /// repeaters, `OpaqueParser` approximations, and `SeparatedRepeatingParser`
+  /// when at least one of delegate/separator is non-nullable).
+  static List<PlayFatalError> _detectFatalErrors(
     Analyzer analyzer,
     ParserOriginMap origins,
   ) {
-    final errors = <PlaygroundFatalError>[];
+    final errors = <PlayFatalError>[];
     final reportedCycles = <String>{};
     final reportedRepeaters = Set<Parser<dynamic>>.identity();
+    final opaqueCache = Map<Parser<dynamic>, bool>.identity();
+
+    bool containsOpaque(Parser<dynamic> root) {
+      final cached = opaqueCache[root];
+      if (cached != null) return cached;
+      final visited = Set<Parser<dynamic>>.identity()..add(root);
+      final stack = <Parser<dynamic>>[root];
+      var found = false;
+      while (stack.isNotEmpty) {
+        final current = stack.removeLast();
+        if (current is OpaqueParser) {
+          found = true;
+          break;
+        }
+        for (final child in current.children) {
+          if (visited.add(child)) stack.add(child);
+        }
+      }
+      opaqueCache[root] = found;
+      return found;
+    }
 
     for (final node in analyzer.parsers) {
       // 1. Left recursion check.
       final cycle = analyzer.cycleSet(node);
       if (cycle.isNotEmpty) {
+        if (cycle.any((p) => p is OpaqueParser)) continue;
         final ruleNames = <String>[
           for (final p in cycle)
             if (p is LabeledParser && origins.ruleWrappers.contains(p))
@@ -802,7 +825,7 @@ abstract final class StaticPlaygroundRunner {
               : '${ruleNames.join(' -> ')} -> ${ruleNames.first}';
           final owningRule = origins.ruleKeyOf(node);
           errors.add(
-            PlaygroundFatalError(
+            PlayFatalError(
               kind: 'left_recursion',
               message:
                   'Execution blocked: left recursion detected ($chain). '
@@ -814,12 +837,32 @@ abstract final class StaticPlaygroundRunner {
         }
       }
 
-      // 2. Nullable repeater / trimmer check.
-      if (node is RepeatingParser &&
+      // 2. Unbounded nullable repeater / trimmer check.
+      if (node is SeparatedRepeatingParser) {
+        if (node.max == unbounded &&
+            analyzer.isNullable(node.delegate) &&
+            analyzer.isNullable(node.separator) &&
+            !containsOpaque(node.delegate) &&
+            !containsOpaque(node.separator) &&
+            reportedRepeaters.add(node)) {
+          errors.add(
+            PlayFatalError(
+              kind: 'nullable_repeater',
+              message:
+                  'Execution blocked: separated repeating parser has both a '
+                  'nullable delegate and a nullable separator and would loop '
+                  'infinitely.',
+              span: origins.findSpanOrDescendant(node),
+            ),
+          );
+        }
+      } else if (node is RepeatingParser &&
+          node.max == unbounded &&
           analyzer.isNullable(node.delegate) &&
+          !containsOpaque(node.delegate) &&
           reportedRepeaters.add(node)) {
         errors.add(
-          PlaygroundFatalError(
+          PlayFatalError(
             kind: 'nullable_repeater',
             message:
                 'Execution blocked: repeating parser wraps a nullable delegate '
@@ -827,24 +870,13 @@ abstract final class StaticPlaygroundRunner {
             span: origins.findSpanOrDescendant(node),
           ),
         );
-      } else if (node is SeparatedRepeatingParser &&
-          (analyzer.isNullable(node.delegate) ||
-              analyzer.isNullable(node.separator)) &&
-          reportedRepeaters.add(node)) {
-        errors.add(
-          PlaygroundFatalError(
-            kind: 'nullable_repeater',
-            message:
-                'Execution blocked: separated repeating parser has a nullable '
-                'delegate or separator and would loop infinitely.',
-            span: origins.findSpanOrDescendant(node),
-          ),
-        );
       } else if (node is TrimmingParser &&
-          (analyzer.isNullable(node.left) || analyzer.isNullable(node.right)) &&
+          ((analyzer.isNullable(node.left) && !containsOpaque(node.left)) ||
+              (analyzer.isNullable(node.right) &&
+                  !containsOpaque(node.right))) &&
           reportedRepeaters.add(node)) {
         errors.add(
-          PlaygroundFatalError(
+          PlayFatalError(
             kind: 'nullable_repeater',
             message:
                 'Execution blocked: trim() uses a nullable trimmer and would '
@@ -857,13 +889,103 @@ abstract final class StaticPlaygroundRunner {
 
     return errors;
   }
+
+  /// Optimizes a cloned copy of [root] using upstream [optimize] rules (with
+  /// [FastRemoveDuplicate]) while preserving evaluator-owned production
+  /// [LabelParser] wrappers and their source spans.
+  static ({Parser<dynamic> optimizedRoot, ParserOriginMap optimizedOrigins})
+  _optimizePreservingLabels(
+    Parser<dynamic> root, {
+    required ParserOriginMap origins,
+  }) {
+    final optimizedOrigins = ParserOriginMap();
+    final origToClone = Map<Parser<dynamic>, Parser<dynamic>>.identity();
+    final originals = allParser(root).toList(growable: false);
+    var idx = 0;
+    final clonedRoot = transformParser(root, <R>(Parser<R> copied) {
+      final original = originals[idx++];
+      origToClone[original] = copied;
+      final span = origins.spanFor(original);
+      if (span != null) {
+        optimizedOrigins.recordNode(copied, span);
+      }
+      if (original is LabeledParser &&
+          copied is LabeledParser &&
+          origins.isRuleWrapper(original)) {
+        final key = origins.ruleKeyOf(original);
+        if (key != null) {
+          final defSpan =
+              origins.ruleDefinitions[key] ??
+              span ??
+              AstSpan(filePath: key.filePath ?? '', offset: 0, length: 0);
+          optimizedOrigins.registerRuleWrapper(
+            key,
+            copied as LabeledParser<dynamic>,
+            defSpan,
+          );
+        }
+      }
+      return copied;
+    });
+
+    final preservedWrappers = optimizedOrigins.ruleWrappers;
+    final rules = <OptimizeRule>[
+      for (final rule in allOptimizerRules)
+        if (_isRemoveDuplicateRule(rule))
+          const FastRemoveDuplicate()
+        else if (_isRemoveDelegateRule(rule))
+          _LabelPreservingRemoveDelegate(preservedWrappers)
+        else
+          rule,
+    ];
+    final optimizedRoot = optimize(clonedRoot, rules: rules);
+    return (optimizedRoot: optimizedRoot, optimizedOrigins: optimizedOrigins);
+  }
+
+  static bool _isRemoveDuplicateRule(OptimizeRule rule) {
+    final probe = seq2(char('a'), char('a'));
+    var replaced = false;
+    final _ = optimize(
+      probe,
+      rules: [rule],
+      callback: (_, _) => replaced = true,
+    );
+    return replaced;
+  }
+
+  static bool _isRemoveDelegateRule(OptimizeRule rule) {
+    final probe = char('a').labeled('probe');
+    var replaced = false;
+    final _ = optimize(
+      probe,
+      rules: [rule],
+      callback: (_, _) => replaced = true,
+    );
+    return replaced;
+  }
+}
+
+final class _LabelPreservingRemoveDelegate extends OptimizeRule {
+  const _LabelPreservingRemoveDelegate(this.preservedWrappers);
+
+  final Set<LabeledParser<dynamic>> preservedWrappers;
+
+  @override
+  void run<R>(Analyzer analyzer, Parser<R> parser, ReplaceParser<R> replace) {
+    if (parser is SettableParser<R>) {
+      replace(parser, parser.delegate);
+    } else if (parser is LabelParser<R> &&
+        !preservedWrappers.contains(parser)) {
+      replace(parser, parser.delegate);
+    }
+  }
 }
 
 /// Renders a theme-aware Progress SVG chart (zero inline hex colors — every
 /// color is driven by `--pp-*` CSS custom properties with light-mode
 /// fallbacks).
 String renderProgressSvg(
-  List<PlaygroundProgressPoint> points, {
+  List<PlayProgressPoint> points, {
   required int inputLength,
   required int totalSteps,
   String idPrefix = 'pp-prog',
@@ -1052,14 +1174,14 @@ const String _progressSvgStyles = '''
 /// Extrema-preserving downsampling: keeps first & last points, and within each
 /// intermediate bucket picks the point with the largest cursor movement delta
 /// `|pos - prevPos|` so every backtracking peak and trough survives.
-List<PlaygroundProgressPoint> _downsampleProgress(
-  List<PlaygroundProgressPoint> raw,
+List<PlayProgressPoint> _downsampleProgress(
+  List<PlayProgressPoint> raw,
   int maxPoints,
 ) {
   if (raw.length <= maxPoints || maxPoints < 3) {
     return List.unmodifiable(raw);
   }
-  final out = <PlaygroundProgressPoint>[raw.first];
+  final out = <PlayProgressPoint>[raw.first];
   final innerCount = maxPoints - 2;
   final innerLen = raw.length - 2;
   final bucketSize = innerLen / innerCount;
@@ -1096,7 +1218,7 @@ final class _StepBudgetExceeded implements Exception {
 }
 
 final class _SessionSlot {
-  _PlaygroundSession? active;
+  _PlaySession? active;
 }
 
 Parser<R> _wrapWithSession<R>(
@@ -1151,7 +1273,7 @@ final class _MutableTraceFrame {
   String? valuePreview;
   final List<_MutableTraceFrame> children = [];
 
-  PlaygroundTraceNode freeze() => PlaygroundTraceNode(
+  PlayTraceNode freeze() => PlayTraceNode(
     id: id,
     label: meta.label,
     ruleKey: meta.ruleKey,
@@ -1185,8 +1307,8 @@ final class _BacktrackAccumulator {
   final Map<int, int> seenAtPos = {};
 }
 
-final class _PlaygroundSession {
-  _PlaygroundSession({
+final class _PlaySession {
+  _PlaySession({
     required this.input,
     required this.config,
     required this.metaById,
@@ -1196,7 +1318,7 @@ final class _PlaygroundSession {
        backtracks = List<_BacktrackAccumulator?>.filled(metaById.length, null);
 
   final String input;
-  final StaticPlaygroundConfig config;
+  final StaticPlayConfig config;
   final List<_NodeMeta> metaById;
   final bool labeledOnly;
   final Stopwatch stopwatch = Stopwatch();
@@ -1214,21 +1336,21 @@ final class _PlaygroundSession {
   final List<_ProfileAccumulator?> profiles;
   final List<_BacktrackAccumulator?> backtracks;
   final List<int> redundantAtOffset;
-  final List<PlaygroundProgressPoint> rawProgress = [];
-  final List<PlaygroundDebugStep> _debugSteps = [];
+  final List<PlayProgressPoint> rawProgress = [];
+  final List<PlayDebugStep> _debugSteps = [];
 
   int? farthestFailurePosition;
-  final List<PlaygroundFailureCandidate> _failureCandidates = [];
+  final List<PlayFailureCandidate> _failureCandidates = [];
   final Set<String> _failureDedupKeys = {};
 
   void _recordDebugStep({
     required _NodeMeta meta,
     required int? traceId,
-    required PlaygroundDebugStepPhase phase,
+    required PlayDebugStepPhase phase,
     required int startPosition,
     required int endPosition,
     required int position,
-    required PlaygroundDebugStepOutcome outcome,
+    required PlayDebugStepOutcome outcome,
     required int visitCount,
     int? durationMicros,
     String? valuePreview,
@@ -1241,7 +1363,7 @@ final class _PlaygroundSession {
       return;
     }
     _debugSteps.add(
-      PlaygroundDebugStep(
+      PlayDebugStep(
         index: _debugSteps.length,
         step: steps,
         traceId: traceId,
@@ -1329,11 +1451,11 @@ final class _PlaygroundSession {
       _recordDebugStep(
         meta: meta,
         traceId: frame?.id,
-        phase: PlaygroundDebugStepPhase.enter,
+        phase: PlayDebugStepPhase.enter,
         startPosition: startPos,
         endPosition: startPos,
         position: startPos,
-        outcome: PlaygroundDebugStepOutcome.pending,
+        outcome: PlayDebugStepOutcome.pending,
         visitCount: visitCount,
       );
     }
@@ -1389,11 +1511,11 @@ final class _PlaygroundSession {
           _recordDebugStep(
             meta: meta,
             traceId: frame?.id,
-            phase: PlaygroundDebugStepPhase.exit,
+            phase: PlayDebugStepPhase.exit,
             startPosition: startPos,
             endPosition: result.position,
             position: result.position,
-            outcome: PlaygroundDebugStepOutcome.success,
+            outcome: PlayDebugStepOutcome.success,
             visitCount: visitCount,
             durationMicros: durationUs,
             valuePreview: preview,
@@ -1402,11 +1524,11 @@ final class _PlaygroundSession {
           _recordDebugStep(
             meta: meta,
             traceId: frame?.id,
-            phase: PlaygroundDebugStepPhase.exit,
+            phase: PlayDebugStepPhase.exit,
             startPosition: startPos,
             endPosition: result.position,
             position: result.position,
-            outcome: PlaygroundDebugStepOutcome.failure,
+            outcome: PlayDebugStepOutcome.failure,
             visitCount: visitCount,
             durationMicros: durationUs,
             failureMessage: failMsg,
@@ -1415,11 +1537,11 @@ final class _PlaygroundSession {
           _recordDebugStep(
             meta: meta,
             traceId: frame?.id,
-            phase: PlaygroundDebugStepPhase.exit,
+            phase: PlayDebugStepPhase.exit,
             startPosition: startPos,
             endPosition: lastPosition,
             position: lastPosition,
-            outcome: PlaygroundDebugStepOutcome.aborted,
+            outcome: PlayDebugStepOutcome.aborted,
             visitCount: visitCount,
             durationMicros: durationUs,
           );
@@ -1430,7 +1552,7 @@ final class _PlaygroundSession {
         lastPosition = result.position;
         if (meta.isTracked) {
           rawProgress.add(
-            PlaygroundProgressPoint(
+            PlayProgressPoint(
               step: steps,
               position: result.position,
               isSuccess: result is Success,
@@ -1466,7 +1588,7 @@ final class _PlaygroundSession {
 
     final (line, col) = _lineAndColumn(input, pos);
     _failureCandidates.add(
-      PlaygroundFailureCandidate(
+      PlayFailureCandidate(
         position: pos,
         line: line,
         column: col,
@@ -1494,22 +1616,22 @@ final class _PlaygroundSession {
     }
   }
 
-  List<PlaygroundTraceNode> buildTrace() =>
+  List<PlayTraceNode> buildTrace() =>
       List.unmodifiable([for (final f in _rootFrames) f.freeze()]);
 
-  List<PlaygroundDebugStep> buildDebugSteps() => List.unmodifiable(_debugSteps);
+  List<PlayDebugStep> buildDebugSteps() => List.unmodifiable(_debugSteps);
 
-  List<PlaygroundFailureCandidate> buildDiagnose() =>
+  List<PlayFailureCandidate> buildDiagnose() =>
       List.unmodifiable(_failureCandidates);
 
-  List<PlaygroundProfileEntry> buildProfile() {
-    final entries = <PlaygroundProfileEntry>[];
+  List<PlayProfileEntry> buildProfile() {
+    final entries = <PlayProfileEntry>[];
     for (var i = 0; i < profiles.length; i++) {
       final prof = profiles[i];
       if (prof == null || prof.invocations == 0) continue;
       final meta = metaById[i];
       entries.add(
-        PlaygroundProfileEntry(
+        PlayProfileEntry(
           label: meta.label,
           ruleKey: meta.ruleKey,
           invocations: prof.invocations,
@@ -1528,14 +1650,14 @@ final class _PlaygroundSession {
     return List.unmodifiable(entries);
   }
 
-  List<PlaygroundBacktrackHotspot> buildBacktrackHotspots() {
-    final hotspots = <PlaygroundBacktrackHotspot>[];
+  List<PlayBacktrackHotspot> buildBacktrackHotspots() {
+    final hotspots = <PlayBacktrackHotspot>[];
     for (var i = 0; i < backtracks.length; i++) {
       final bt = backtracks[i];
       if (bt == null || bt.redundantVisits == 0) continue;
       final meta = metaById[i];
       hotspots.add(
-        PlaygroundBacktrackHotspot(
+        PlayBacktrackHotspot(
           label: meta.label,
           ruleKey: meta.ruleKey,
           redundantVisits: bt.redundantVisits,
@@ -1554,7 +1676,7 @@ final class _PlaygroundSession {
     return List.unmodifiable(hotspots);
   }
 
-  List<PlaygroundHeatmapRun> buildHeatmap() {
+  List<PlayHeatmapRun> buildHeatmap() {
     var maxRedundant = 0;
     for (final count in redundantAtOffset) {
       if (count > maxRedundant) maxRedundant = count;
@@ -1567,7 +1689,7 @@ final class _PlaygroundSession {
       return scaled.clamp(1, 4);
     }
 
-    final runs = <PlaygroundHeatmapRun>[];
+    final runs = <PlayHeatmapRun>[];
     final len = redundantAtOffset.length;
     var i = 0;
     while (i < len) {
@@ -1584,7 +1706,7 @@ final class _PlaygroundSession {
         i++;
       }
       runs.add(
-        PlaygroundHeatmapRun(
+        PlayHeatmapRun(
           start: start,
           end: i,
           intensity: bucket,

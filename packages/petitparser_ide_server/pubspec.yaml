@@ -1,7 +1,7 @@
 name: petitparser_ide_server
 description: >-
   Companion IDE JSON-RPC and MCP server for PetitParser visualizers,
-  cross-library grammar analysis, parser discovery, and Static Mode Playground.
+  cross-library grammar analysis, parser discovery, and interactive Play.
 version: 0.1.0
 resolution: workspace
 

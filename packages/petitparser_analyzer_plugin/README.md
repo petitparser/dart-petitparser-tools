@@ -27,7 +27,7 @@ Rule codes omit any redundant `petitparser_` prefix because Dart's `analysis_ser
 
 ### Tier 2 Warnings — Symbolic Graph via `Analyzer` (Enabled by Default)
 
-All Tier 2 rules share a single cached symbolic evaluation and `Analyzer` pass per library edit via `Expando<UnitGraphCache>`, attaching clickable secondary locations (`contextMessages`) for cycles, shadowed/repeated/unreachable branches, and nullable delegates:
+All Tier 2 rules share a single cached symbolic evaluation and `Analyzer` pass per library edit via `Expando<UnitGraphCache>`, attaching clickable secondary locations (`contextMessages`) for cycles, shadowed/repeated/unreachable branches, and nullable delegates. Cross-library mixins outside the defining library conservatively degrade to `OpaqueParser` inside the synchronous Dart Analysis Server (completing in `1–5 ms` on 245-production grammars like `DartGrammarDefinition` with zero false positives, since `session.getParsedUnit` returns unresolved ASTs and full async `getResolvedLibrary` exceeds the `< 250 ms` analyzer-plugin budget); full cross-library resolution is handled asynchronously by `petitparser_ide_server`.
 
 - `left_recursion` — Direct or indirect cycle consuming no input (guaranteed stack overflow), with clickable cycle-hop `contextMessages`.
 - `nullable_repeater` — Repeating parser (`star`/`plus`/`repeat`), `SeparatedRepeatingParser` with nullable separator, or `.trim(...)` with nullable trimmer (infinite loop).

@@ -36,10 +36,10 @@ final class RuleLookupParameterized extends RuleLookupResult {
   final int callSiteCount;
 
   String get message =>
-      "Rule '${key.name}' is a parameterized macro taking $parameterCount "
+      "Production '${key.name}' is a parameterized macro taking $parameterCount "
       'parameter${parameterCount == 1 ? '' : 's'} ($callSiteCount call '
       'site${callSiteCount == 1 ? '' : 's'}) and cannot be invoked as a '
-      'standalone entry rule.';
+      'standalone entry production.';
 }
 
 /// No rule with the requested name exists in the grammar.
@@ -53,7 +53,7 @@ final class RuleLookupNotFound extends RuleLookupResult {
   final List<String> availableRules;
 
   String get message =>
-      "Rule '$requestedName' was not found. Available rules: "
+      "Production '$requestedName' was not found. Available productions: "
       '${availableRules.join(', ')}.';
 }
 

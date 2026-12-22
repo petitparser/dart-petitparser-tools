@@ -39,13 +39,13 @@ void main() {
   late Directory tempDir;
 
   setUp(() {
-    tempDir = Directory.systemTemp.createTempSync('pp_playground_disc_test_');
+    tempDir = Directory.systemTemp.createTempSync('pp_play_disc_test_');
     final workspaceConfig = File('.dart_tool/package_config.json');
     File('${tempDir.path}/.dart_tool/package_config.json')
       ..createSync(recursive: true)
       ..writeAsStringSync(workspaceConfig.readAsStringSync());
     File('${tempDir.path}/pubspec.yaml').writeAsStringSync('''
-name: temp_playground_pkg
+name: temp_play_pkg
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -57,7 +57,7 @@ dependencies:
     tempDir.deleteSync(recursive: true);
   });
 
-  group('StaticPlaygroundRunner (fused single-pass 3-stage pipeline)', () {
+  group('StaticPlayRunner (fused single-pass 3-stage pipeline)', () {
     test('collects all 6 views in one pass, detects full vs partial matches, '
         'avoids recursive profile double-counting, and renders theme-aware SVG', () async {
       final units = await _resolveFiles(tempDir, {
@@ -87,7 +87,7 @@ class ExprGrammar extends GrammarDefinition {
 
       // 1. Full match with nested recursion + backtracking (expr tries
       // `term + expr` first, backtracks to `term`).
-      final compiled = StaticPlaygroundRunner.compileGrammar(grammar);
+      final compiled = StaticPlayRunner.compileGrammar(grammar);
       final ok = compiled.run('(1+2)+3');
 
       check(ok.isSuccess).isTrue;
@@ -149,7 +149,7 @@ class ExprGrammar extends GrammarDefinition {
       check(fail.diagnose.first.ruleStack).contains('expr');
 
       // 3. Partial match detection when rule omits `.end()`.
-      final partial = StaticPlaygroundRunner.runGrammar(
+      final partial = StaticPlayRunner.runGrammar(
         grammar,
         '123abc',
         ruleName: 'prefixOnly',
@@ -160,10 +160,10 @@ class ExprGrammar extends GrammarDefinition {
       check(partial.trailingLength).equals(3);
 
       // 4. Optimized toggle runs cleanly.
-      final optResult = StaticPlaygroundRunner.runGrammar(
+      final optResult = StaticPlayRunner.runGrammar(
         grammar,
         '(1+2)+3',
-        config: const StaticPlaygroundConfig(optimized: true),
+        config: const StaticPlayConfig(optimized: true),
       );
       check(optResult.isSuccess).isTrue;
       check(optResult.optimized).isTrue;
@@ -171,18 +171,11 @@ class ExprGrammar extends GrammarDefinition {
       // 5. Parameterized macro & missing rule throw explicit ArgumentErrors
       // instead of silently falling back to `start()`.
       check(
-        () => StaticPlaygroundRunner.runGrammar(
-          grammar,
-          '1',
-          ruleName: 'macroRule',
-        ),
+        () => StaticPlayRunner.runGrammar(grammar, '1', ruleName: 'macroRule'),
       ).throws<ArgumentError>();
       check(
-        () => StaticPlaygroundRunner.runGrammar(
-          grammar,
-          '1',
-          ruleName: 'doesNotExist',
-        ),
+        () =>
+            StaticPlayRunner.runGrammar(grammar, '1', ruleName: 'doesNotExist'),
       ).throws<ArgumentError>();
     });
 
@@ -214,14 +207,14 @@ class NullableLoopGrammar extends GrammarDefinition {
         (g) => g.name == 'NullableLoopGrammar',
       );
 
-      final res1 = StaticPlaygroundRunner.runGrammar(leftRec, 'xxx');
+      final res1 = StaticPlayRunner.runGrammar(leftRec, 'xxx');
       check(res1.isSuccess).isFalse;
       check(res1.totalSteps).equals(0);
       check(res1.durationMicros).isNull;
       check(res1.fatalErrors).isNotEmpty;
       check(res1.fatalErrors.first.kind).equals('left_recursion');
 
-      final res2 = StaticPlaygroundRunner.runGrammar(nullableLoop, 'aaa');
+      final res2 = StaticPlayRunner.runGrammar(nullableLoop, 'aaa');
       check(res2.isSuccess).isFalse;
       check(res2.totalSteps).equals(0);
       check(res2.durationMicros).isNull;
@@ -251,10 +244,10 @@ class CatastrophicGrammar extends GrammarDefinition {
 
         final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
         final grammar = eval.grammars.single;
-        final res = StaticPlaygroundRunner.runGrammar(
+        final res = StaticPlayRunner.runGrammar(
           grammar,
           'aaaaaaaaaaaaaaaaaaaa!',
-          config: const StaticPlaygroundConfig(maxSteps: 250),
+          config: const StaticPlayConfig(maxSteps: 250),
         );
 
         check(res.abortedByStepBudget).isTrue;
@@ -268,9 +261,7 @@ class CatastrophicGrammar extends GrammarDefinition {
         check(res.progress).isNotEmpty;
         check(res.debugSteps).isNotEmpty;
         check(
-          res.debugSteps.any(
-            (s) => s.outcome == PlaygroundDebugStepOutcome.aborted,
-          ),
+          res.debugSteps.any((s) => s.outcome == PlayDebugStepOutcome.aborted),
         ).isTrue;
       },
     );
@@ -299,7 +290,7 @@ class BacktrackGrammar extends GrammarDefinition {
 
       final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
       final grammar = eval.grammars.single;
-      final compiled = StaticPlaygroundRunner.compileGrammar(grammar);
+      final compiled = StaticPlayRunner.compileGrammar(grammar);
 
       final ok = compiled.run('hello?');
       check(ok.isSuccess).isTrue;
@@ -308,23 +299,21 @@ class BacktrackGrammar extends GrammarDefinition {
 
       // Verify chronological enter/exit pairing, ruleStack, originSpan, and
       // backtrack cliff (branchA advances to 5, fails, branchB re-enters at 0).
-      check(ok.debugSteps.first.phase).equals(PlaygroundDebugStepPhase.enter);
+      check(ok.debugSteps.first.phase).equals(PlayDebugStepPhase.enter);
       check(ok.debugSteps.first.label).equals('start');
       check(ok.debugSteps.first.ruleStack).deepEquals(['start']);
       check(ok.debugSteps.first.originSpan).isNotNull();
 
-      check(ok.debugSteps.last.phase).equals(PlaygroundDebugStepPhase.exit);
+      check(ok.debugSteps.last.phase).equals(PlayDebugStepPhase.exit);
       check(ok.debugSteps.last.label).equals('start');
-      check(ok.debugSteps.last.outcome)
-          .equals(PlaygroundDebugStepOutcome.success);
+      check(ok.debugSteps.last.outcome).equals(PlayDebugStepOutcome.success);
       check(ok.debugSteps.last.startPosition).equals(0);
       check(ok.debugSteps.last.endPosition).equals(6);
 
       // `word` is visited twice at offset 0 (once in branchA, once in branchB).
       final wordEnters = ok.debugSteps
           .where(
-            (s) =>
-                s.label == 'word' && s.phase == PlaygroundDebugStepPhase.enter,
+            (s) => s.label == 'word' && s.phase == PlayDebugStepPhase.enter,
           )
           .toList();
       check(wordEnters.length).equals(2);
@@ -349,7 +338,7 @@ class BacktrackGrammar extends GrammarDefinition {
       // Configurable cap: small cap truncates cleanly.
       final capped = compiled.run(
         'hello?',
-        config: const StaticPlaygroundConfig(maxDebugSteps: 4),
+        config: const StaticPlayConfig(maxDebugSteps: 4),
       );
       check(capped.debugSteps.length).equals(4);
       check(capped.debugStepsTruncated).isTrue;
@@ -357,7 +346,7 @@ class BacktrackGrammar extends GrammarDefinition {
       // Configurable cap: 0 disables debug step recording completely.
       final disabled = compiled.run(
         'hello?',
-        config: const StaticPlaygroundConfig(maxDebugSteps: 0),
+        config: const StaticPlayConfig(maxDebugSteps: 0),
       );
       check(disabled.debugSteps).isEmpty;
       check(disabled.debugStepsTruncated).isFalse;
@@ -390,7 +379,7 @@ class ActionGrammar extends GrammarDefinition {
 
       // Send EvaluatedGrammar across a real Dart Isolate boundary!
       final result = await Isolate.run(
-        () => StaticPlaygroundRunner.runGrammar(grammar, '12+34'),
+        () => StaticPlayRunner.runGrammar(grammar, '12+34'),
       );
 
       check(result.isSuccess).isTrue;
@@ -424,7 +413,7 @@ class EdgeGrammar extends GrammarDefinition {
 
       // 1. Empty input: heatmap must be empty and Progress SVG Y-axis must NOT
       // duplicate "1" labels.
-      final emptyRes = StaticPlaygroundRunner.runGrammar(grammar, '');
+      final emptyRes = StaticPlayRunner.runGrammar(grammar, '');
       check(emptyRes.isSuccess).isFalse;
       check(emptyRes.heatmap).isEmpty;
       final emptyAxisLabels = [
@@ -437,7 +426,7 @@ class EdgeGrammar extends GrammarDefinition {
 
       // 2. Backtracking at EOF on input of length 2: all heatmap runs stay
       // strictly within [0, input.length].
-      final eofRes = StaticPlaygroundRunner.runGrammar(grammar, 'aa');
+      final eofRes = StaticPlayRunner.runGrammar(grammar, 'aa');
       check(eofRes.backtrackHotspots).isNotEmpty;
       for (final run in eofRes.heatmap) {
         check(run.start).isGreaterOrEqual(0);
@@ -446,7 +435,7 @@ class EdgeGrammar extends GrammarDefinition {
       }
 
       // 3. CRLF and standalone CR line/column reporting on failure.
-      final crlfFail = StaticPlaygroundRunner.runGrammar(
+      final crlfFail = StaticPlayRunner.runGrammar(
         grammar,
         'a\r\na\r?',
         ruleName: 'multiline',
@@ -456,14 +445,11 @@ class EdgeGrammar extends GrammarDefinition {
       check(crlfFail.failureColumn).equals(1);
 
       // 4. labeledOnly: false with tiny maxTraceNodes sets traceTruncated cleanly.
-      final truncated = StaticPlaygroundRunner.runGrammar(
+      final truncated = StaticPlayRunner.runGrammar(
         grammar,
         'aaaaa!',
         ruleName: 'multiline',
-        config: const StaticPlaygroundConfig(
-          labeledOnly: false,
-          maxTraceNodes: 3,
-        ),
+        config: const StaticPlayConfig(labeledOnly: false, maxTraceNodes: 3),
       );
       check(truncated.isSuccess).isTrue;
       check(truncated.traceTruncated).isTrue;
@@ -472,7 +458,7 @@ class EdgeGrammar extends GrammarDefinition {
       // 5. Single-point Progress SVG aligns circle cx with (step / maxStep) * plotW.
       final singlePointSvg = renderProgressSvg(
         const [
-          PlaygroundProgressPoint(
+          PlayProgressPoint(
             step: 5,
             position: 3,
             isSuccess: true,
@@ -509,7 +495,10 @@ class AppGrammar extends BaseGrammar {
   Parser start() => seq2(ref0(ident), char(':')).flatten();
 }
 
-// Independent standalone parser cluster 2 (composed top-level parsers).
+// Independent standalone top-level variable parser.
+final tagParser = char('#').seq(letter().plus()).flatten();
+
+// Implicit grammar formed by directly-referencing top-level variables.
 final keyParser = letter().seq(word().star()).flatten();
 final valueParser = digit().plus().flatten();
 final kvParser = seq3(keyParser, char('='), valueParser);
@@ -537,6 +526,7 @@ class LogProcessor {
         final nested = char('#').seq(digit().plus()).parse(line);
         print(nested);
       }
+      tagParser.seq(char(':')).parse(line);
     }
 
     lines.map((item) => string('ok').or(string('err')).parse(item)).toList();
@@ -584,10 +574,17 @@ class LogProcessor {
       final recCodes = {for (final r in report.recommendations) r.code};
       check(recCodes).contains('cache_grammar_build');
       check(recCodes).contains('cache_parser_instance');
-      check(recCodes).contains('apply_optimize');
       check(recCodes).contains('deduplicate_shared_parser');
       check(recCodes).contains('extract_grammar_definition');
       check(recCodes).contains('add_end_matcher');
+
+      // Implicit grammar for directly-referencing top-level variables (`kvParser`).
+      final kvGrammar = report.evaluation.grammars.firstWhere(
+        (g) => g.name == 'kvParser',
+      );
+      check(kvGrammar.isImplicit).isTrue;
+      check({for (final k in kvGrammar.rules.keys) k.name})
+          .deepEquals({'kvParser', 'keyParser', 'valueParser'});
     });
 
     test('resolves cross-library mixins via supplementaryUnits with zero OpaqueParser', () async {
@@ -627,7 +624,7 @@ class FullGrammar extends GrammarDefinition with LexicalMixin {
       check(grammar.name).equals('FullGrammar');
       check(grammar.hasExternalMixin).isFalse;
 
-      final result = StaticPlaygroundRunner.runGrammar(grammar, 'hello');
+      final result = StaticPlayRunner.runGrammar(grammar, 'hello');
       check(result.isSuccess).isTrue;
       check(result.isFullMatch).isTrue;
       check(result.hasOpaque).isFalse;
@@ -740,19 +737,212 @@ Parser<dynamic> fnB() => char('b').seq(ref0(fnA)).or(char('y'));
         check(r.parserId).contains('same_b.dart');
       }
 
-      // Circular standalone functions: single referencesRule edge per ref0 (no
-      // duplicate composesParser edge).
+      // Circular standalone functions are synthesized into a cyclic implicit
+      // grammar with productions `fnA` and `fnB`.
       final circUnit = units
           .firstWhere((u) => u.path.endsWith('circular.dart'))
           .unit;
       final circReport = ParserDiscovery.discover([circUnit]);
-      check(circReport.dependencies.length).equals(2);
-      check(
-        circReport.dependencies.every(
-          (e) => e.kind == ParserDependencyKind.referencesRule,
-        ),
-      ).isTrue;
-      check(circReport.clusters.single.hasCycles).isTrue;
+      final circGrammar = circReport.evaluation.grammars.single;
+      check(circGrammar.isImplicit).isTrue;
+      check({for (final k in circGrammar.rules.keys) k.name})
+          .deepEquals({'fnA', 'fnB'});
+      final circGraph = DependencyGraphModel.fromGrammar(circGrammar);
+      check(circGraph.edges.length).equals(2);
+      check(circGraph.stronglyConnectedComponents).isNotEmpty;
+    });
+
+    test('direct variable/field/function references become productions and '
+        'parameterized helpers resolve statically', () async {
+      final units = await _resolveFiles(tempDir, {
+        'uri_like.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final uri = seq5(
+  _scheme.skip(after: ':'.toParser()).optional(),
+  _authority.skip(before: '//'.toParser()).optional(),
+  _path,
+  _query.skip(before: '?'.toParser()).optional(),
+  _fragment.skip(before: '#'.toParser()).optional(),
+);
+
+final _scheme = pattern('^:/?#').plusString(message: 'scheme');
+final _authority = pattern('^/?#').starString(message: 'authority');
+final _path = pattern('^?#').starString(message: 'path');
+final _query = pattern('^#').starString(message: 'query');
+final _fragment = any().starString(message: 'fragment');
+''',
+        'query_like.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final query = _param.plusSeparated('&'.toParser());
+final _param = seq2(_paramKey, _paramValue.skip(before: '='.toParser()).optional());
+final _paramKey = pattern('^=&').starString();
+final _paramValue = pattern('^&').starString();
+''',
+        'param_helpers.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<String> token(Object input, {bool trim = true}) {
+  final Parser<String> base = input is String
+      ? string(input)
+      : (input as Parser<String>);
+  return trim ? base.trim() : base;
+}
+
+class ParamGrammar extends GrammarDefinition<Object?> {
+  @override
+  Parser start() => delimited('(', ref0(item), ')').end();
+
+  Parser delimited(String open, Parser body, String close) =>
+      seq3(token(open), body, token(close));
+
+  Parser item() => _ident;
+
+  final _ident = letter().plusString();
+}
+''',
+      });
+
+      // 1. uri_like.dart -> implicit grammar with all 6 productions.
+      final uriUnit = units
+          .firstWhere((u) => u.path.endsWith('uri_like.dart'))
+          .unit;
+      final uriEval = SymbolicParserEvaluator.evaluate(uriUnit);
+      check(uriEval.grammars.length).equals(1);
+      check(uriEval.standaloneParsers).isEmpty;
+      final uriGrammar = uriEval.grammars.single;
+      check(uriGrammar.isImplicit).isTrue;
+      check(uriGrammar.name).equals('uri');
+      check(uriGrammar.startRuleKey?.name).equals('uri');
+      check({for (final k in uriGrammar.rules.keys) k.name}).deepEquals({
+        'uri',
+        '_scheme',
+        '_authority',
+        '_path',
+        '_query',
+        '_fragment',
+      });
+
+      final uriAnalysis = RuleAnalysis(uriGrammar);
+      final uriSummary = uriAnalysis.summaryFor(uriGrammar.startRuleKey!)!;
+      check({
+        for (final c in uriSummary.callees) c.name,
+      }).deepEquals({'_scheme', '_authority', '_path', '_query', '_fragment'});
+      final schemeKey = uriGrammar.rules.keys.firstWhere(
+        (k) => k.name == '_scheme',
+      );
+      check(uriAnalysis.summaryFor(schemeKey)!.callers.map((c) => c.name))
+          .contains('uri');
+
+      // Railroad renders non-terminal boxes for _scheme.._fragment.
+      final rr = RailroadSvgRenderer.renderRule(
+        uriGrammar,
+        uriGrammar.startRuleKey!,
+      );
+      check(rr.svg).contains('data-rule="_scheme"');
+      check(rr.svg).contains('data-rule="_authority"');
+
+      // Dependencies graph has 6 nodes and 5 edges.
+      final dep = DependencyGraphModel.fromGrammar(uriGrammar);
+      check(dep.nodes.length).equals(6);
+      check(dep.edges.length).equals(5);
+
+      // Play runs cleanly with production trace boundaries.
+      final playRes = StaticPlayRunner.runGrammar(
+        uriGrammar,
+        'https://example.com/a?b=1#c',
+      );
+      check(playRes.isSuccess).isTrue;
+      check(playRes.isFullMatch).isTrue;
+      check(playRes.profile.map((e) => e.label)).contains('_scheme');
+
+      // 2. query_like.dart: plusSeparated with non-nullable '&' must NOT be
+      // falsely blocked by Stage 1 fatal-lint gate!
+      final queryUnit = units
+          .firstWhere((u) => u.path.endsWith('query_like.dart'))
+          .unit;
+      final queryEval = SymbolicParserEvaluator.evaluate(queryUnit);
+      final queryPlay = StaticPlayRunner.runGrammar(
+        queryEval.grammars.single,
+        'a=1&b=2',
+      );
+      check(queryPlay.fatalErrors).isEmpty;
+      check(queryPlay.isSuccess).isTrue;
+
+      // 3. param_helpers.dart: parameterized top-level function + method +
+      // field reference `_ident` resolve statically with zero OpaqueParser.
+      final paramUnit = units
+          .firstWhere((u) => u.path.endsWith('param_helpers.dart'))
+          .unit;
+      final paramEval = SymbolicParserEvaluator.evaluate(paramUnit);
+      final paramGrammar = paramEval.grammars.single;
+      final identKey = paramGrammar.rules.keys.firstWhere(
+        (k) => k.name == '_ident',
+      );
+      // Locally-declared field promoted to auxiliary production must be in
+      // declaredRuleKeys (not falsely flagged as inherited).
+      check(paramGrammar.declaredRuleKeys).contains(identKey);
+      final paramPlay = StaticPlayRunner.runGrammar(paramGrammar, '( hello )');
+      check(paramPlay.hasOpaque).isFalse;
+      check(paramPlay.isSuccess).isTrue;
+      check(paramPlay.isFullMatch).isTrue;
+    });
+
+    test('links implicit grammar productions transitively through parameterized helper functions', () async {
+      final units = await _resolveFiles(tempDir, {
+        'transitive_implicit.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final root = _tok(letter().plusString());
+final _ws = whitespace().star();
+Parser<T> _tok<T>(Parser<T> inner) => inner.skip(before: _ws, after: _ws);
+''',
+      });
+      final unit = units
+          .firstWhere((u) => u.path.endsWith('transitive_implicit.dart'))
+          .unit;
+      final eval = SymbolicParserEvaluator.evaluate(unit);
+      check(eval.grammars.length).equals(1);
+      final g = eval.grammars.single;
+      check(g.isImplicit).isTrue;
+      check({for (final k in g.rules.keys) k.name}).deepEquals({'root', '_ws'});
+      final play = StaticPlayRunner.runGrammar(g, '  hello  ');
+      check(play.hasOpaque).isFalse;
+      check(play.isSuccess).isTrue;
+      check(play.isFullMatch).isTrue;
+    });
+
+    test('resolves Dart 3 switch-expression token helpers statically with zero OpaqueParser', () async {
+      final units = await _resolveFiles(tempDir, {
+        'switch_token.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class SwitchTokenGrammar extends GrammarDefinition {
+  @override
+  Parser start() => (ref0(kw) & ref0(numTok)).end();
+
+  Parser token(Object input) => switch (input) {
+    final Parser p => p.token().trim(),
+    final String s => token(s.toParser()),
+    _ => throw ArgumentError.value(input),
+  };
+
+  Parser kw() => token('let');
+  Parser numTok() => token(digit().plus());
+}
+''',
+      });
+      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
+      final grammar = eval.grammars.single;
+      final analysis = RuleAnalysis(grammar);
+      for (final key in grammar.rules.keys) {
+        check(analysis.hasOpaque(key)).isFalse;
+      }
+      final res = StaticPlayRunner.runGrammar(grammar, ' let 42 ');
+      check(res.hasOpaque).isFalse;
+      check(res.isSuccess).isTrue;
+      check(res.isFullMatch).isTrue;
     });
   });
 }

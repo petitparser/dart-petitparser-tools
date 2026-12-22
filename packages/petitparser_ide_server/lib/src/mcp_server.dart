@@ -12,8 +12,8 @@ import 'worker_isolate.dart';
 /// Thin MCP stdio server delegating directly to [PetitParserIdeService].
 ///
 /// Exposes read-only static grammar introspection, program-wide parser
-/// discovery + dependency resolution + recommendations, FIRST/FOLLOW rule sets,
-/// dependency graph exports, optimizer diff, and safe Static Mode sample
+/// discovery + dependency resolution + recommendations, production inspection,
+/// dependency graph exports, sample synthesis, and safe Static Mode Play
 /// execution by default (never executing arbitrary user Dart code unless
 /// explicitly opted in via [allowLiveDart] / `--allow-live-dart`).
 final class PetitParserMcpServer extends MCPServer with ToolsSupport {
@@ -32,9 +32,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
          ),
          instructions:
              'Static PetitParser grammar analysis, program-wide parser '
-             'discovery, dependency resolution, recommendations, FIRST/FOLLOW '
-             'inspection, dependency graphs, optimizer diffs, and safe Static '
-             'Mode sample execution over standard Dart files'
+             'discovery, dependency resolution, recommendations, production '
+             'inspection, dependency graphs, and safe Static Mode sample '
+             'execution over standard Dart files'
              '${allowLiveDart ? ' (Live Dart Mode enabled via --allow-live-dart).' : '.'}',
        ) {
     _idleMonitor = IdleMonitor(
@@ -43,7 +43,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
     );
   }
 
-  /// Shared analysis, discovery, graph, and playground service.
+  /// Shared analysis, discovery, graph, and Play service.
   final PetitParserIdeService service;
 
   /// Whether [shutdown] should also dispose [service].
@@ -102,11 +102,6 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
                   'Resolve imported cross-library mixins and helper parsers '
                   '(default true).',
             ),
-            'includeOptimizerRecommendations': Schema.bool(
-              description:
-                  'Run OptimizerDiff to report node-count savings '
-                  '(default true).',
-            ),
             'includeSharedSubparserRecommendations': Schema.bool(
               description:
                   'Detect identical composite sub-parsers duplicated across '
@@ -121,8 +116,6 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
           filePath: args['filePath'] as String?,
           directoryPath: args['directoryPath'] as String?,
           includeDependencies: args['includeDependencies'] as bool? ?? true,
-          includeOptimizerRecommendations:
-              args['includeOptimizerRecommendations'] as bool? ?? true,
           includeSharedSubparserRecommendations:
               args['includeSharedSubparserRecommendations'] as bool? ?? true,
         );
@@ -133,10 +126,11 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'petitparser_inspect_grammar',
         description:
-            'Inspect GrammarDefinition classes, mixins (with full async '
-            'cross-library mixin resolution), rules, nullability, cycles, '
-            'unreachable rules, parameterized macros, standalone parsers, and '
-            'opaque/skipped-action sites for a .dart file.',
+            'Inspect GrammarDefinition classes, mixins, and implicit grammars '
+            '(with full async cross-library mixin resolution), productions, '
+            'nullability, cycles, unreachable productions, parameterized '
+            'macros, standalone parsers, and opaque/skipped-action sites for '
+            'a .dart file.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
@@ -163,9 +157,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'petitparser_rule_sets',
         description:
-            'Compute attributed FIRST and FOLLOW sets (with owning Dart '
-            'production names and source spans), callers, callees, and refN '
-            'call-site spans for a specific production rule.',
+            'Compute attributed first and following consumers (with owning '
+            'Dart production names and source spans), calling and called '
+            'productions, and call-site spans for a specific production.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
@@ -195,9 +189,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'petitparser_dependency_graph',
         description:
-            'Extract a grammar rule dependency graph with Tarjan SCC cycles, '
-            'optional ±hop neighborhood scoping around a focusRule, and '
-            'JSON / Mermaid / DOT / SVG outputs.',
+            'Extract a grammar production dependency graph with Tarjan SCC '
+            'cycles, optional ±hop neighborhood scoping around a focusRule, '
+            'and JSON / Mermaid / DOT / SVG outputs.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
@@ -207,7 +201,8 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description: 'Optional GrammarDefinition/mixin class name.',
             ),
             'focusRule': Schema.string(
-              description: 'Optional rule name for ±hop neighborhood scoping.',
+              description:
+                  'Optional production name for ±hop neighborhood scoping.',
             ),
             'maxHops': Schema.int(
               description: 'Hop radius when focusRule is provided (default 1).',
@@ -241,38 +236,6 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
 
     registerTool(
       Tool(
-        name: 'petitparser_optimizer_diff',
-        description:
-            'Run label-preserving PetitParser optimization in a cancelable '
-            'worker isolate and report node-count savings, rewrite categories, '
-            'and Dart source spans.',
-        inputSchema: Schema.object(
-          properties: {
-            'filePath': Schema.string(
-              description: 'Absolute path to the .dart file.',
-            ),
-            'grammarName': Schema.string(
-              description: 'Optional GrammarDefinition/mixin class name.',
-            ),
-            'parserName': Schema.string(
-              description: 'Optional standalone parser name.',
-            ),
-          },
-          required: ['filePath'],
-        ),
-      ),
-      (request) => _runTool(() {
-        final args = request.arguments ?? const <String, Object?>{};
-        return service.optimizerDiff(
-          filePath: args['filePath'] as String,
-          grammarName: args['grammarName'] as String?,
-          parserName: args['parserName'] as String?,
-        );
-      }),
-    );
-
-    registerTool(
-      Tool(
         name: 'petitparser_run_sample',
         description:
             'Run an input string against a PetitParser grammar or standalone '
@@ -291,7 +254,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description: 'Optional GrammarDefinition/mixin class name.',
             ),
             'ruleName': Schema.string(
-              description: 'Optional non-parameterized production rule name.',
+              description: 'Optional non-parameterized production name.',
             ),
             'parserName': Schema.string(
               description: 'Optional standalone parser name.',
@@ -339,7 +302,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             'enable mode="live".',
           );
         }
-        return service.runPlayground(
+        return service.runPlay(
           filePath: args['filePath'] as String,
           input: args['input'] as String,
           grammarName: args['grammarName'] as String?,
@@ -361,7 +324,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         name: 'petitparser_generate_samples',
         description:
             'Synthesize verified valid sample input strings for a non-parameterized '
-            'GrammarDefinition production rule or standalone Parser using '
+            'GrammarDefinition production or standalone Parser using '
             'min-depth dynamic programming in safe Static Mode (zero arbitrary '
             'user Dart code execution).',
         inputSchema: Schema.object(
@@ -373,7 +336,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description: 'Optional GrammarDefinition/mixin class name.',
             ),
             'ruleName': Schema.string(
-              description: 'Optional non-parameterized production rule name.',
+              description: 'Optional non-parameterized production name.',
             ),
             'parserName': Schema.string(
               description: 'Optional standalone parser name.',
