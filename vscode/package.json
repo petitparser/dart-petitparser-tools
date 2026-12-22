@@ -43,6 +43,7 @@
     "onCommand:petitparser.removeFromProject",
     "onCommand:petitparser.openVisualizer",
     "onCommand:petitparser.openPlayground",
+    "onCommand:petitparser.debugInDart",
     "onCommand:petitparser.generateSample",
     "onCommand:petitparser.saveSampleAsTest",
     "onCommand:petitparser.configureLiveDartFactory",
@@ -138,6 +139,12 @@
         "title": "Open Playground",
         "category": "PetitParser",
         "icon": "$(play)"
+      },
+      {
+        "command": "petitparser.debugInDart",
+        "title": "Debug in Dart",
+        "category": "PetitParser",
+        "icon": "$(debug-alt)"
       },
       {
         "command": "petitparser.generateSample",
@@ -254,6 +261,11 @@
           "group": "1_visualize@3"
         },
         {
+          "command": "petitparser.debugInDart",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "group": "1_visualize@4"
+        },
+        {
           "command": "petitparser.inspectRule",
           "when": "view == petitparser.productions && viewItem == rule",
           "group": "2_inspect@1"
@@ -274,6 +286,11 @@
           "command": "petitparser.generateSample",
           "when": "resourceLangId == dart",
           "group": "petitparser@3"
+        },
+        {
+          "command": "petitparser.debugInDart",
+          "when": "resourceLangId == dart",
+          "group": "petitparser@4"
         }
       ]
     },
@@ -300,6 +317,13 @@
           "default": false,
           "restricted": true,
           "description": "Allow opt-in Live Dart Mode execution in trusted workspaces (compiles and executes your project's Dart parser in a warm resident runner under .dart_tool/petitparser_ide/)."
+        },
+        "petitparser.playground.maxDebugSteps": {
+          "type": "integer",
+          "default": 20000,
+          "minimum": 0,
+          "maximum": 200000,
+          "description": "Maximum number of chronological time-travel debugger step events retained per Playground run (0 disables step recording; larger caps retain a few megabytes of ephemeral trace data for deep grammars)."
         },
         "petitparser.liveDart.factories": {
           "type": "object",

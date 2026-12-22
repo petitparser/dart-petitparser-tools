@@ -12,6 +12,7 @@ import {
   resolveServerLocation,
 } from '../src/sdkResolver';
 import {
+  CleanupDebugHarnessResult,
   CodeLensResult,
   DependencyGraphResult,
   DiscoverParsersResult,
@@ -23,6 +24,7 @@ import {
   OptimizerDiffResult,
   PingResult,
   PlaygroundResult,
+  PrepareDebugHarnessResult,
   RailroadSvgResult,
   RuleSetsResult,
 } from '../src/types';
@@ -188,6 +190,8 @@ class Holder {
       assert.ok(ping.capabilities?.includes('emitSampleTest'));
       assert.ok(ping.capabilities?.includes('checkLiveDartEligibility'));
       assert.ok(ping.capabilities?.includes('liveDartMode'));
+      assert.ok(ping.capabilities?.includes('timeTravelDebugger'));
+      assert.ok(ping.capabilities?.includes('prepareDebugHarness'));
       assertPayloadContract('ping', ping, ['ok', 'protocolVersion', 'capabilities']);
 
       const stateRes = await client.sendRequest<{
@@ -484,6 +488,9 @@ class Holder {
           'heatmap',
           'progress',
           'progressSvg',
+          'debugSteps',
+          'debugStepsTruncated',
+          'debugSpans',
         ],
         [
           'valuePreview',
@@ -504,6 +511,34 @@ class Holder {
         ],
       );
       assert.equal(pgOk.mode, 'static');
+      assert.ok(pgOk.debugSteps.length > 0);
+      assert.ok(pgOk.debugSpans.length > 0);
+      assert.equal(pgOk.debugStepsTruncated, false);
+      assertPayloadContract(
+        'runPlayground.debugStep',
+        pgOk.debugSteps[0],
+        [
+          'index',
+          'step',
+          'phase',
+          'label',
+          'isRule',
+          'startPosition',
+          'endPosition',
+          'position',
+          'outcome',
+          'ruleStack',
+          'visitCount',
+        ],
+        [
+          'traceId',
+          'ruleName',
+          'durationMicros',
+          'valuePreview',
+          'failureMessage',
+          'spanId',
+        ],
+      );
 
       // Min-depth DP sample generation (runs inside worker Isolate from .dill snapshot!)
       const generated = await client.sendRequest<GenerateSamplesResult>(
@@ -685,6 +720,9 @@ class Holder {
             'heatmap',
             'progress',
             'progressSvg',
+            'debugSteps',
+            'debugStepsTruncated',
+            'debugSpans',
             'warmRunnerReused',
             'hasUnsavedChanges',
             'unsavedFiles',
@@ -767,6 +805,48 @@ class Holder {
         );
         assert.equal(factoryLive.isSuccess, true);
         assert.equal(factoryLive.valuePreview, 'OK:42');
+        assert.ok(factoryLive.debugSteps.length > 0);
+        assert.ok(factoryLive.debugSpans.length > 0);
+
+        // Level 2 Debug in Dart harness: gate, generate, execute, and cleanup!
+        await assert.rejects(
+          client.sendRequest('petitparser/prepareDebugHarness', {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            allowLiveDart: false,
+          }),
+        );
+        const debugPrepared = await client.sendRequest<PrepareDebugHarnessResult>(
+          'petitparser/prepareDebugHarness',
+          {
+            filePath: liveGrammarFile,
+            grammarName: 'LiveCalcGrammar',
+            input: '2+4',
+            allowLiveDart: true,
+          },
+        );
+        assertPayloadContract(
+          'prepareDebugHarness',
+          debugPrepared,
+          [
+            'eligible',
+            'targetLabel',
+            'hasUnsavedChanges',
+            'unsavedFiles',
+            'eligibility',
+          ],
+          ['scriptPath', 'workingDirectory', 'packageConfigPath', 'libraryPath'],
+        );
+        assert.equal(debugPrepared.eligible, true);
+        assert.ok(debugPrepared.scriptPath && fs.existsSync(debugPrepared.scriptPath));
+        const cleaned = await client.sendRequest<CleanupDebugHarnessResult>(
+          'petitparser/cleanupDebugHarness',
+          { scriptPath: debugPrepared.scriptPath },
+        );
+        assert.equal(cleaned.ok, true);
+        assert.equal(cleaned.removed, 1);
+        assert.equal(fs.existsSync(debugPrepared.scriptPath), false);
 
         const disposedRunners = await client.sendRequest<{ ok: boolean }>(
           'petitparser/disposeLiveDartRunners',

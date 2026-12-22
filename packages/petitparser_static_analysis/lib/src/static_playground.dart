@@ -19,6 +19,7 @@ final class StaticPlaygroundConfig {
     this.maxProgressPoints = 360,
     this.maxFailureCandidates = 32,
     this.maxValuePreviewChars = 240,
+    this.maxDebugSteps = 20000,
     this.progressSvgIdPrefix = 'pp-prog',
   });
 
@@ -45,6 +46,10 @@ final class StaticPlaygroundConfig {
 
   /// Maximum characters retained in `valuePreview` strings.
   final int maxValuePreviewChars;
+
+  /// Maximum chronological time-travel debugger step events retained (`0`
+  /// disables step-event recording).
+  final int maxDebugSteps;
 
   /// Namespace prefix for SVG element IDs in the progress chart.
   final String progressSvgIdPrefix;
@@ -207,6 +212,90 @@ final class PlaygroundProgressPoint {
   final String ruleLabel;
 }
 
+/// Phase of a chronological time-travel debugger step event.
+enum PlaygroundDebugStepPhase { enter, exit }
+
+/// Outcome of a chronological time-travel debugger step event.
+enum PlaygroundDebugStepOutcome { pending, success, failure, aborted }
+
+/// A single chronological activation event recorded for the Level 1 time-travel
+/// parser debugger.
+final class PlaygroundDebugStep {
+  const PlaygroundDebugStep({
+    required this.index,
+    required this.step,
+    required this.phase,
+    required this.label,
+    required this.isRule,
+    required this.startPosition,
+    required this.endPosition,
+    required this.position,
+    required this.outcome,
+    required this.ruleStack,
+    required this.visitCount,
+    this.traceId,
+    this.ruleKey,
+    this.durationMicros,
+    this.valuePreview,
+    this.failureMessage,
+    this.originSpan,
+  });
+
+  /// Zero-based chronological index in [StaticPlaygroundResult.debugSteps].
+  final int index;
+
+  /// Parser activation step counter when this event occurred.
+  final int step;
+
+  /// Corresponding [PlaygroundTraceNode.id], if the activation was retained in
+  /// the trace tree.
+  final int? traceId;
+
+  /// Whether this event marks parser entry or exit.
+  final PlaygroundDebugStepPhase phase;
+
+  /// Human-readable rule or combinator label.
+  final String label;
+
+  /// Evaluator-owned production [RuleKey], if [isRule] is `true`.
+  final RuleKey? ruleKey;
+
+  /// Whether this step corresponds to an evaluator-owned production rule.
+  final bool isRule;
+
+  /// Input offset where the activation began.
+  final int startPosition;
+
+  /// Input offset where the activation ended (for `enter`, equals
+  /// [startPosition]; for `exit`, equals `result.position`).
+  final int endPosition;
+
+  /// Active input cursor position at this exact event.
+  final int position;
+
+  /// Event outcome (`pending` on `enter`, or `success`/`failure`/`aborted`).
+  final PlaygroundDebugStepOutcome outcome;
+
+  /// Snapshot of the active production call stack at this event.
+  final List<String> ruleStack;
+
+  /// Number of times this parser has been invoked at [startPosition] (`> 1`
+  /// indicates a backtrack revisit).
+  final int visitCount;
+
+  /// Activation duration in microseconds (present on `exit` events).
+  final int? durationMicros;
+
+  /// Truncated matched value preview (present on successful `exit` events).
+  final String? valuePreview;
+
+  /// Failure diagnostic message (present on failing `exit` events).
+  final String? failureMessage;
+
+  /// Exact Dart source span from [ParserOriginMap], if available.
+  final AstSpan? originSpan;
+}
+
 /// Full six-view result produced by a single fused pass of
 /// [StaticPlaygroundRunner].
 final class StaticPlaygroundResult {
@@ -233,6 +322,8 @@ final class StaticPlaygroundResult {
     required this.heatmap,
     required this.progress,
     required this.progressSvg,
+    this.debugSteps = const [],
+    this.debugStepsTruncated = false,
     this.valuePreview,
     this.failureMessage,
     this.failurePosition,
@@ -269,6 +360,8 @@ final class StaticPlaygroundResult {
   final List<PlaygroundHeatmapRun> heatmap;
   final List<PlaygroundProgressPoint> progress;
   final String progressSvg;
+  final List<PlaygroundDebugStep> debugSteps;
+  final bool debugStepsTruncated;
 }
 
 /// Reusable compiled wrapper over a parser graph that swaps per-run session
@@ -429,6 +522,8 @@ final class CompiledStaticPlayground {
       heatmap: session.buildHeatmap(),
       progress: progressPoints,
       progressSvg: progressSvg,
+      debugSteps: session.buildDebugSteps(),
+      debugStepsTruncated: session.debugStepsTruncated,
     );
   }
 
@@ -781,6 +876,8 @@ String renderProgressSvg(
   const padBottom = 28.0;
   final plotW = math.max(10.0, width - padLeft - padRight);
   final plotH = math.max(10.0, height - padTop - padBottom);
+  final maxPos = math.max(1, inputLength);
+  final maxStep = points.isEmpty ? 1 : math.max(1, points.last.step);
 
   final buf = StringBuffer()
     ..writeln(
@@ -791,6 +888,13 @@ String renderProgressSvg(
       'height="${height.toStringAsFixed(1)}" '
       'data-vb-w="${width.toStringAsFixed(1)}" '
       'data-vb-h="${height.toStringAsFixed(1)}" '
+      'data-pad-left="${padLeft.toStringAsFixed(1)}" '
+      'data-pad-right="${padRight.toStringAsFixed(1)}" '
+      'data-pad-top="${padTop.toStringAsFixed(1)}" '
+      'data-pad-bottom="${padBottom.toStringAsFixed(1)}" '
+      'data-max-step="$maxStep" '
+      'data-max-pos="$maxPos" '
+      'data-input-length="$inputLength" '
       'id="${_escapeAttr(idPrefix)}-svg">',
     )
     ..writeln('<style>')
@@ -804,7 +908,6 @@ String renderProgressSvg(
 
   // Horizontal grid lines (0%, 50%, 100% of inputLength, avoiding duplicate
   // integer labels when inputLength <= 1).
-  final maxPos = math.max(1, inputLength);
   final gridFractions = inputLength == 0
       ? const [0.0]
       : inputLength == 1
@@ -845,9 +948,7 @@ String renderProgressSvg(
     return buf.toString();
   }
 
-  final maxStep = math.max(1, points.last.step);
-  double xOf(int step) =>
-      padLeft + (points.length == 1 ? 0.0 : (step / maxStep) * plotW);
+  double xOf(int step) => padLeft + (step / maxStep) * plotW;
   double yOf(int pos) =>
       padTop + plotH * (1.0 - (pos.clamp(0, maxPos) / maxPos));
 
@@ -928,6 +1029,24 @@ const String _progressSvgStyles = '''
 }
 .pp-prog-end-fail {
   fill: var(--pp-danger, #dc2626);
+}
+.pp-prog-cursor-line {
+  stroke: var(--pp-accent, #0284c7);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 2;
+  pointer-events: none;
+}
+.pp-prog-cursor-dot {
+  fill: var(--pp-accent, #0284c7);
+  stroke: var(--pp-surface-bg, #ffffff);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.pp-prog-cursor-dot-fail {
+  fill: var(--pp-danger, #dc2626);
+}
+.pp-prog-cursor-dot-ok {
+  fill: var(--pp-success, #16a34a);
 }''';
 
 /// Extrema-preserving downsampling: keeps first & last points, and within each
@@ -1087,6 +1206,7 @@ final class _PlaygroundSession {
   int _nextTraceId = 1;
   int _traceNodeCount = 0;
   bool traceTruncated = false;
+  bool debugStepsTruncated = false;
 
   final List<_MutableTraceFrame> _rootFrames = [];
   final List<_MutableTraceFrame> _frameStack = [];
@@ -1095,10 +1215,53 @@ final class _PlaygroundSession {
   final List<_BacktrackAccumulator?> backtracks;
   final List<int> redundantAtOffset;
   final List<PlaygroundProgressPoint> rawProgress = [];
+  final List<PlaygroundDebugStep> _debugSteps = [];
 
   int? farthestFailurePosition;
   final List<PlaygroundFailureCandidate> _failureCandidates = [];
   final Set<String> _failureDedupKeys = {};
+
+  void _recordDebugStep({
+    required _NodeMeta meta,
+    required int? traceId,
+    required PlaygroundDebugStepPhase phase,
+    required int startPosition,
+    required int endPosition,
+    required int position,
+    required PlaygroundDebugStepOutcome outcome,
+    required int visitCount,
+    int? durationMicros,
+    String? valuePreview,
+    String? failureMessage,
+  }) {
+    final cap = config.maxDebugSteps;
+    if (cap <= 0) return;
+    if (_debugSteps.length >= cap) {
+      debugStepsTruncated = true;
+      return;
+    }
+    _debugSteps.add(
+      PlaygroundDebugStep(
+        index: _debugSteps.length,
+        step: steps,
+        traceId: traceId,
+        phase: phase,
+        label: meta.label,
+        ruleKey: meta.ruleKey,
+        isRule: meta.isRule,
+        startPosition: startPosition,
+        endPosition: endPosition,
+        position: position,
+        outcome: outcome,
+        ruleStack: List<String>.unmodifiable(_ruleStack),
+        visitCount: visitCount,
+        durationMicros: durationMicros,
+        valuePreview: valuePreview,
+        failureMessage: failureMessage,
+        originSpan: meta.originSpan,
+      ),
+    );
+  }
 
   Result<R> invoke<R>(
     int id,
@@ -1110,34 +1273,36 @@ final class _PlaygroundSession {
     if (steps > config.maxSteps) {
       throw const _StepBudgetExceeded();
     }
-    lastPosition = context.position;
+    final startPos = context.position;
+    final startUs = stopwatch.elapsedMicroseconds;
+    lastPosition = startPos;
 
     if (meta.isRule) {
       _ruleStack.add(meta.label);
     }
 
     _ProfileAccumulator? prof;
+    var visitCount = 1;
     if (meta.isTracked) {
       prof = profiles[id] ??= _ProfileAccumulator();
       prof.invocations++;
       if (prof.activeDepth == 0) {
-        prof.outerStartUs = stopwatch.elapsedMicroseconds;
+        prof.outerStartUs = startUs;
       }
       prof.activeDepth++;
 
       final bt = backtracks[id] ??= _BacktrackAccumulator();
       bt.totalInvocations++;
-      final pos = context.position;
-      final visits = (bt.seenAtPos[pos] ?? 0) + 1;
-      bt.seenAtPos[pos] = visits;
-      if (visits > 1) {
+      visitCount = (bt.seenAtPos[startPos] ?? 0) + 1;
+      bt.seenAtPos[startPos] = visitCount;
+      if (visitCount > 1) {
         bt.redundantVisits++;
-        if (visits > bt.maxVisitsAtSingleOffset) {
-          bt.maxVisitsAtSingleOffset = visits;
-          bt.worstOffset = pos;
+        if (visitCount > bt.maxVisitsAtSingleOffset) {
+          bt.maxVisitsAtSingleOffset = visitCount;
+          bt.worstOffset = startPos;
         }
-        if (pos >= 0 && pos < redundantAtOffset.length) {
-          redundantAtOffset[pos]++;
+        if (startPos >= 0 && startPos < redundantAtOffset.length) {
+          redundantAtOffset[startPos]++;
         }
       }
     }
@@ -1149,8 +1314,8 @@ final class _PlaygroundSession {
         frame = _MutableTraceFrame(
           id: _nextTraceId++,
           meta: meta,
-          startPosition: context.position,
-          startMicros: stopwatch.elapsedMicroseconds,
+          startPosition: startPos,
+          startMicros: startUs,
         );
         if (_frameStack.isEmpty) {
           _rootFrames.add(frame);
@@ -1161,6 +1326,16 @@ final class _PlaygroundSession {
       } else {
         traceTruncated = true;
       }
+      _recordDebugStep(
+        meta: meta,
+        traceId: frame?.id,
+        phase: PlaygroundDebugStepPhase.enter,
+        startPosition: startPos,
+        endPosition: startPos,
+        position: startPos,
+        outcome: PlaygroundDebugStepOutcome.pending,
+        visitCount: visitCount,
+      );
     }
 
     Result<R>? result;
@@ -1169,6 +1344,7 @@ final class _PlaygroundSession {
       return result;
     } finally {
       final nowUs = stopwatch.elapsedMicroseconds;
+      final durationUs = nowUs - startUs;
       if (prof != null) {
         if (result is Success) {
           prof.successes++;
@@ -1181,25 +1357,72 @@ final class _PlaygroundSession {
         }
       }
 
+      String? preview;
+      String? failMsg;
+      if (result is Success<R>) {
+        preview = _truncate('${result.value}', config.maxValuePreviewChars);
+      } else if (result is Failure) {
+        failMsg = result.message;
+      }
+
       if (frame != null &&
           _frameStack.isNotEmpty &&
           identical(_frameStack.last, frame)) {
         _frameStack.removeLast();
-        frame.durationMicros = nowUs - frame.startMicros;
+        frame.durationMicros = durationUs;
         if (result is Success<R>) {
           frame.isSuccess = true;
           frame.endPosition = result.position;
-          frame.valuePreview = _truncate(
-            '${result.value}',
-            config.maxValuePreviewChars,
-          );
+          frame.valuePreview = preview;
         } else if (result is Failure) {
           frame.isSuccess = false;
           frame.endPosition = result.position;
-          frame.failureMessage = result.message;
+          frame.failureMessage = failMsg;
         } else {
           frame.aborted = true;
           frame.endPosition = lastPosition;
+        }
+      }
+
+      if (meta.isTracked) {
+        if (result is Success<R>) {
+          _recordDebugStep(
+            meta: meta,
+            traceId: frame?.id,
+            phase: PlaygroundDebugStepPhase.exit,
+            startPosition: startPos,
+            endPosition: result.position,
+            position: result.position,
+            outcome: PlaygroundDebugStepOutcome.success,
+            visitCount: visitCount,
+            durationMicros: durationUs,
+            valuePreview: preview,
+          );
+        } else if (result is Failure) {
+          _recordDebugStep(
+            meta: meta,
+            traceId: frame?.id,
+            phase: PlaygroundDebugStepPhase.exit,
+            startPosition: startPos,
+            endPosition: result.position,
+            position: result.position,
+            outcome: PlaygroundDebugStepOutcome.failure,
+            visitCount: visitCount,
+            durationMicros: durationUs,
+            failureMessage: failMsg,
+          );
+        } else {
+          _recordDebugStep(
+            meta: meta,
+            traceId: frame?.id,
+            phase: PlaygroundDebugStepPhase.exit,
+            startPosition: startPos,
+            endPosition: lastPosition,
+            position: lastPosition,
+            outcome: PlaygroundDebugStepOutcome.aborted,
+            visitCount: visitCount,
+            durationMicros: durationUs,
+          );
         }
       }
 
@@ -1273,6 +1496,8 @@ final class _PlaygroundSession {
 
   List<PlaygroundTraceNode> buildTrace() =>
       List.unmodifiable([for (final f in _rootFrames) f.freeze()]);
+
+  List<PlaygroundDebugStep> buildDebugSteps() => List.unmodifiable(_debugSteps);
 
   List<PlaygroundFailureCandidate> buildDiagnose() =>
       List.unmodifiable(_failureCandidates);

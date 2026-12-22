@@ -1,6 +1,8 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { PetitParserCodeLensProvider } from './codeLensProvider';
+import { PetitParserDebugLauncher } from './debugLauncher';
 import { PetitParserMcpProvider } from './mcpProvider';
 import {
   disposeNavigationResources,
@@ -32,6 +34,22 @@ export function activate(context: vscode.ExtensionContext): void {
   const ruleInspectorProvider = new RuleInspectorTreeDataProvider(serverClient);
   const visualizer = new VisualizerPanelManager(context, serverClient);
   const playground = new PlaygroundPanelManager(context, serverClient);
+  const debugLauncher = new PetitParserDebugLauncher(serverClient, {
+    isSessionLiveDartApproved: () => playground.isSessionLiveDartApproved,
+    approveSessionLiveDart: () => playground.approveSessionLiveDart(),
+    configureFactory: (target) =>
+      playground.configureLiveDartFactory(target, {
+        switchPlaygroundToLive: false,
+      }),
+  });
+  playground.setDebugInDartHandler(async (req) => {
+    await debugLauncher.launch({
+      target: req.target,
+      input: req.input,
+      optimized: req.optimized,
+      promptForInput: false,
+    });
+  });
   const mcpProvider = new PetitParserMcpProvider(context, serverClient);
 
   const productionsView = vscode.window.createTreeView(
@@ -59,6 +77,7 @@ export function activate(context: vscode.ExtensionContext): void {
     ruleInspectorView,
     visualizer,
     playground,
+    debugLauncher,
     mcpProvider,
     vscode.languages.registerCodeLensProvider(
       { language: 'dart', scheme: 'file' },
@@ -180,6 +199,28 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         await playground.open(target);
+      },
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.debugInDart',
+      async (arg?: unknown) => {
+        const target = resolveCommandTarget(arg, productionsProvider);
+        if (!target) {
+          void vscode.window.showInformationMessage(
+            'Open a Dart file importing package:petitparser first.',
+          );
+          return;
+        }
+        const sameFileAsPlayground =
+          Boolean(playground.currentFilePath) &&
+          path.resolve(playground.currentFilePath) ===
+            path.resolve(target.filePath);
+        await debugLauncher.launch({
+          target,
+          promptForInput: true,
+          defaultInput: sameFileAsPlayground ? playground.currentInput : '',
+          optimized: sameFileAsPlayground ? playground.currentOptimized : false,
+        });
       },
     ),
     vscode.commands.registerCommand(

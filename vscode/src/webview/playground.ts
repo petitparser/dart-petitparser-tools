@@ -3,6 +3,7 @@ import type {
   InspectGrammarResult,
   LiveDartReflectionPayload,
   LiveDartValueTreeNode,
+  PlaygroundDebugStepPayload,
   PlaygroundMode,
   PlaygroundResult,
   PlaygroundTraceNodePayload,
@@ -13,6 +14,15 @@ import {
   parseSafeSvgElement,
 } from './canvasController';
 import { wireAccessibleTabs } from './tabs';
+import {
+  buildSynchronizedInputSegments,
+  findFarthestFailureStepIndex,
+  findNearestStepIndexForProgressStep,
+  findNextBreakpointStepIndex,
+  findStepIndexForTraceId,
+  findWorstBacktrackCliff,
+  mapProgressXToStep,
+} from './timeTravel';
 
 interface VsCodeApi {
   postMessage(message: unknown): void;
@@ -33,6 +43,7 @@ type PlaygroundTab =
 interface PersistedPlaygroundState {
   tab: PlaygroundTab;
   history: string[];
+  breakpoints?: string[];
 }
 
 interface HostTargetState {
@@ -108,6 +119,9 @@ const chkLabeledOnly = document.getElementById(
   'pg-labeled-only',
 ) as HTMLInputElement;
 const btnRun = document.getElementById('pg-run') as HTMLButtonElement;
+const btnDebugDart = document.getElementById(
+  'pg-debug-dart',
+) as HTMLButtonElement;
 const btnGenerate = document.getElementById('pg-generate') as HTMLButtonElement;
 const wrapGenerated = document.getElementById('pg-generated-wrap')!;
 const selGenerated = document.getElementById('pg-generated') as HTMLSelectElement;
@@ -121,6 +135,40 @@ const transparencyEl = document.getElementById('pg-transparency')!;
 const errorEl = document.getElementById('pg-error')!;
 const summaryEl = document.getElementById('pg-summary')!;
 
+// Level 1 Time-Travel Debugger elements
+const dbgBarEl = document.getElementById('pg-dbg-bar')!;
+const btnDbgFirst = document.getElementById('pg-dbg-first') as HTMLButtonElement;
+const btnDbgPrev = document.getElementById('pg-dbg-prev') as HTMLButtonElement;
+const sliderDbg = document.getElementById('pg-dbg-slider') as HTMLInputElement;
+const btnDbgNext = document.getElementById('pg-dbg-next') as HTMLButtonElement;
+const btnDbgLast = document.getElementById('pg-dbg-last') as HTMLButtonElement;
+const dbgCounterEl = document.getElementById('pg-dbg-counter')!;
+const btnDbgFarthestFail = document.getElementById(
+  'pg-dbg-farthest-fail',
+) as HTMLButtonElement;
+const btnDbgWorstCliff = document.getElementById(
+  'pg-dbg-worst-cliff',
+) as HTMLButtonElement;
+const btnDbgExit = document.getElementById('pg-dbg-exit') as HTMLButtonElement;
+const selDbgBpRule = document.getElementById(
+  'pg-dbg-bp-rule',
+) as HTMLSelectElement;
+const btnDbgBpToggle = document.getElementById(
+  'pg-dbg-bp-toggle',
+) as HTMLButtonElement;
+const btnDbgBpPrev = document.getElementById(
+  'pg-dbg-bp-prev',
+) as HTMLButtonElement;
+const btnDbgBpNext = document.getElementById(
+  'pg-dbg-bp-next',
+) as HTMLButtonElement;
+const dbgBpListEl = document.getElementById('pg-dbg-bp-list')!;
+const dbgNoteEl = document.getElementById('pg-dbg-note')!;
+const dbgInspectorEl = document.getElementById('pg-dbg-inspector')!;
+const dbgMetaEl = document.getElementById('pg-dbg-meta')!;
+const dbgInputEl = document.getElementById('pg-dbg-input')!;
+const dbgStackEl = document.getElementById('pg-dbg-stack')!;
+
 const contentEls: Record<PlaygroundTab, HTMLElement> = {
   result: document.getElementById('pg-content-result')!,
   trace: document.getElementById('pg-content-trace')!,
@@ -133,11 +181,23 @@ const contentEls: Record<PlaygroundTab, HTMLElement> = {
 let activeTab: PlaygroundTab = persisted.tab;
 let activeMode: PlaygroundMode = 'static';
 let history: string[] = [...persisted.history];
+const breakpointRules = new Set<string>(persisted.breakpoints ?? []);
 let latestResult: PlaygroundResult | null = null;
 let latestInput = '';
 let latestGenerationNote: string | null = null;
+let activeDebugStepIndex: number | null = null;
+let activeTraceRowEl: HTMLElement | null = null;
+const traceRowById = new Map<
+  number,
+  { row: HTMLElement; expandAncestors: () => void }
+>();
+let progressSvgEl: SVGSVGElement | null = null;
+let progressCursorLine: SVGLineElement | null = null;
+let progressCursorDot: SVGCircleElement | null = null;
 let suppressControlEvents = false;
 let debounceTimer: number | undefined;
+let debugHostSyncTimer: number | undefined;
+let pendingDebugHostMessage: Record<string, unknown> | null = null;
 
 // Dirty-flag lazy rendering: only render the active tab on updates!
 const dirtyTabs = new Set<PlaygroundTab>([
@@ -176,7 +236,11 @@ wireAccessibleTabs<PlaygroundTab>({
 });
 
 function saveState(): void {
-  vscode.setState<PersistedPlaygroundState>({ tab: activeTab, history });
+  vscode.setState<PersistedPlaygroundState>({
+    tab: activeTab,
+    history,
+    breakpoints: [...breakpointRules],
+  });
 }
 
 function recordHistory(sample: string): void {
@@ -327,6 +391,11 @@ inputEl.addEventListener('input', () => {
 btnRun.addEventListener('click', () => {
   window.clearTimeout(debounceTimer);
   postRun(true);
+});
+
+btnDebugDart.addEventListener('click', () => {
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'debugInDart', input: inputEl.value });
 });
 
 btnClear.addEventListener('click', () => {
@@ -869,6 +938,8 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
 function renderTraceTab(r: PlaygroundResult): void {
   const container = contentEls.trace;
   container.replaceChildren();
+  traceRowById.clear();
+  activeTraceRowEl = null;
 
   if (r.traceTruncated) {
     const note = document.createElement('p');
@@ -889,38 +960,67 @@ function renderTraceTab(r: PlaygroundResult): void {
   const rootList = document.createElement('ul');
   rootList.className = 'pp-trace-list pp-trace-root';
   for (const node of r.trace) {
-    rootList.appendChild(buildTraceItem(node, 0));
+    rootList.appendChild(buildTraceItem(node, 0, () => undefined));
   }
   container.appendChild(rootList);
+  syncActiveTraceHighlight({ scrollIntoView: false });
 }
 
 function buildTraceItem(
   node: PlaygroundTraceNodePayload,
   depth: number,
+  expandParent: () => void,
 ): HTMLLIElement {
   const li = document.createElement('li');
   const row = document.createElement('div');
   row.className = 'pp-trace-row';
+  row.dataset.traceId = String(node.id);
+  row.title = 'Click to time-travel to this parser activation';
 
   const hasChildren = Boolean(node.children && node.children.length > 0);
   let childList: HTMLUListElement | null = null;
+  let toggleBtn: HTMLButtonElement | null = null;
   let expanded = depth < 2;
 
+  const setExpanded = (next: boolean): void => {
+    expanded = next;
+    if (toggleBtn) {
+      toggleBtn.textContent = expanded ? '▾' : '▸';
+      toggleBtn.setAttribute('aria-expanded', String(expanded));
+    }
+    if (childList) {
+      childList.hidden = !expanded;
+    }
+  };
+
   if (hasChildren) {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'pp-trace-toggle';
-    toggle.textContent = expanded ? '▾' : '▸';
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.addEventListener('click', () => {
-      expanded = !expanded;
-      toggle.textContent = expanded ? '▾' : '▸';
-      toggle.setAttribute('aria-expanded', String(expanded));
-      if (childList) {
-        childList.hidden = !expanded;
-      }
+    toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pp-trace-toggle';
+    toggleBtn.textContent = expanded ? '▾' : '▸';
+    toggleBtn.setAttribute('aria-expanded', String(expanded));
+    toggleBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setExpanded(!expanded);
     });
-    row.appendChild(toggle);
+    row.appendChild(toggleBtn);
+  }
+
+  const ruleKey = node.ruleName ?? (node.isRule ? node.label : undefined);
+  if (ruleKey) {
+    const bpDot = document.createElement('button');
+    bpDot.type = 'button';
+    bpDot.className = `pp-bp-dot${breakpointRules.has(ruleKey) ? ' pp-bp-dot-active' : ''}`;
+    bpDot.dataset.bpRule = ruleKey;
+    bpDot.textContent = '●';
+    bpDot.title = breakpointRules.has(ruleKey)
+      ? `Remove breakpoint on ${ruleKey}`
+      : `Break on rule ${ruleKey}`;
+    bpDot.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleBreakpointRule(ruleKey);
+    });
+    row.appendChild(bpDot);
   }
 
   const badge = document.createElement('span');
@@ -952,17 +1052,38 @@ function buildTraceItem(
   }
 
   if (node.originSpan) {
-    row.appendChild(createJumpButton(node.originSpan));
+    const jumpBtn = createJumpButton(node.originSpan);
+    jumpBtn.addEventListener('click', (ev) => ev.stopPropagation());
+    row.appendChild(jumpBtn);
   }
 
+  row.addEventListener('click', () => {
+    if (!latestResult || latestResult.debugSteps.length === 0) return;
+    const stepIdx = findStepIndexForTraceId(latestResult.debugSteps, node.id);
+    if (stepIdx !== null) {
+      setActiveDebugStep(stepIdx, { scrollTrace: false });
+    } else if (latestResult.debugStepsTruncated) {
+      setDebuggerNote(
+        `Trace node #${node.id} occurred past the maxDebugSteps cap; increase petitparser.playground.maxDebugSteps to inspect it.`,
+      );
+    }
+  });
+
+  traceRowById.set(node.id, { row, expandAncestors: expandParent });
   li.appendChild(row);
 
   if (hasChildren && node.children) {
     childList = document.createElement('ul');
     childList.className = 'pp-trace-list';
     childList.hidden = !expanded;
+    const expandThis = (): void => {
+      expandParent();
+      if (!expanded) {
+        setExpanded(true);
+      }
+    };
     for (const child of node.children) {
-      childList.appendChild(buildTraceItem(child, depth + 1));
+      childList.appendChild(buildTraceItem(child, depth + 1, expandThis));
     }
     li.appendChild(childList);
   }
@@ -1201,6 +1322,9 @@ function renderBacktrackTab(r: PlaygroundResult): void {
 function renderProgressTab(r: PlaygroundResult): void {
   const container = contentEls.progress;
   container.replaceChildren();
+  progressSvgEl = null;
+  progressCursorLine = null;
+  progressCursorDot = null;
 
   if (!r.progressSvg) {
     const empty = document.createElement('p');
@@ -1210,14 +1334,668 @@ function renderProgressTab(r: PlaygroundResult): void {
     return;
   }
 
+  const hint = document.createElement('div');
+  hint.className = 'pp-muted-label';
+  hint.textContent =
+    r.debugSteps.length > 0
+      ? 'Click or drag across the Progress chart to time-travel scrub parser steps.'
+      : r.fatalErrors.length > 0
+        ? 'Execution was blocked by fatal grammar errors; no steps were recorded.'
+        : 'Step recording is disabled (set petitparser.playground.maxDebugSteps > 0 to scrub).';
+  container.appendChild(hint);
+
   const wrap = document.createElement('div');
   wrap.className = 'pp-progress-wrap';
   const parsed = parseSafeSvgElement(r.progressSvg);
   if (parsed) {
+    if (r.debugSteps.length > 0) {
+      parsed.classList.add('pp-progress-scrubbable');
+      wireProgressSvgScrubbing(parsed);
+    }
+    progressSvgEl = parsed;
     wrap.appendChild(parsed);
+    syncProgressSvgCursor();
   }
   container.appendChild(wrap);
 }
+
+// ---------------------------------------------------------------------------
+// Level 1 Time-Travel Parser Debugger controller
+// ---------------------------------------------------------------------------
+
+function resolveStepSpan(
+  r: PlaygroundResult,
+  step: PlaygroundDebugStepPayload,
+): SpanPayload | undefined {
+  if (step.spanId === undefined) return undefined;
+  return r.debugSpans[step.spanId];
+}
+
+function setDebuggerNote(text: string | null): void {
+  if (!text) {
+    dbgNoteEl.textContent = '';
+    dbgNoteEl.hidden = true;
+    return;
+  }
+  dbgNoteEl.textContent = text;
+  dbgNoteEl.hidden = false;
+}
+
+function cancelPendingDebugHostSync(): void {
+  if (debugHostSyncTimer !== undefined) {
+    window.clearTimeout(debugHostSyncTimer);
+    debugHostSyncTimer = undefined;
+  }
+  pendingDebugHostMessage = null;
+}
+
+function postDebugStepToHost(
+  payload: Record<string, unknown>,
+  throttle: boolean,
+): void {
+  if (!throttle) {
+    cancelPendingDebugHostSync();
+    vscode.postMessage(payload);
+    return;
+  }
+  pendingDebugHostMessage = payload;
+  if (debugHostSyncTimer === undefined) {
+    debugHostSyncTimer = window.setTimeout(() => {
+      debugHostSyncTimer = undefined;
+      const msg = pendingDebugHostMessage;
+      pendingDebugHostMessage = null;
+      if (msg && activeDebugStepIndex !== null) {
+        vscode.postMessage(msg);
+      }
+    }, 32);
+  }
+}
+
+function populateDebuggerForResult(r: PlaygroundResult): void {
+  cancelPendingDebugHostSync();
+  activeDebugStepIndex = null;
+  dbgInspectorEl.hidden = true;
+  btnDbgExit.hidden = true;
+  setDebuggerNote(null);
+
+  const steps = r.debugSteps ?? [];
+  if (steps.length === 0) {
+    dbgBarEl.hidden = true;
+    return;
+  }
+
+  dbgBarEl.hidden = false;
+  sliderDbg.min = '0';
+  sliderDbg.max = String(Math.max(0, steps.length - 1));
+  sliderDbg.value = '0';
+  dbgCounterEl.textContent = `Ready · ${steps.length.toLocaleString()} steps${r.debugStepsTruncated ? ' (capped)' : ''}`;
+
+  if (r.debugStepsTruncated) {
+    setDebuggerNote(
+      `Step history capped at ${steps.length.toLocaleString()} events (adjust petitparser.playground.maxDebugSteps to increase).`,
+    );
+  }
+
+  // Populate Break-on-Rule selector with unique rule labels observed in this run.
+  const previousSelection = selDbgBpRule.value;
+  const ruleNames = new Set<string>();
+  for (const s of steps) {
+    const key = s.ruleName ?? (s.isRule ? s.label : undefined);
+    if (key) ruleNames.add(key);
+  }
+  if (ruleNames.size === 0) {
+    for (const s of steps) {
+      ruleNames.add(s.label);
+    }
+  }
+  const sortedRules = [...ruleNames].sort();
+  selDbgBpRule.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent =
+    sortedRules.length > 0 ? 'Select rule...' : 'No rules recorded';
+  selDbgBpRule.appendChild(placeholder);
+  for (const rule of sortedRules) {
+    const opt = document.createElement('option');
+    opt.value = rule;
+    opt.textContent = breakpointRules.has(rule) ? `● ${rule}` : rule;
+    selDbgBpRule.appendChild(opt);
+  }
+  if (previousSelection && ruleNames.has(previousSelection)) {
+    selDbgBpRule.value = previousSelection;
+  }
+
+  renderBreakpointChips();
+  updateDebuggerButtons();
+}
+
+function renderBreakpointChips(): void {
+  dbgBpListEl.replaceChildren();
+  for (const rule of [...breakpointRules].sort()) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'pp-dbg-bp-chip';
+    chip.textContent = `● ${rule} ×`;
+    chip.title = `Remove breakpoint on ${rule}`;
+    chip.addEventListener('click', () => toggleBreakpointRule(rule));
+    dbgBpListEl.appendChild(chip);
+  }
+  const hasBps = breakpointRules.size > 0;
+  btnDbgBpPrev.disabled = !hasBps;
+  btnDbgBpNext.disabled = !hasBps;
+
+  // Keep trace breakpoint dots in sync without re-rendering the entire tree.
+  const dots = contentEls.trace.querySelectorAll<HTMLButtonElement>('.pp-bp-dot');
+  for (const dot of dots) {
+    const r = dot.dataset.bpRule;
+    if (!r) continue;
+    const isActive = breakpointRules.has(r);
+    dot.classList.toggle('pp-bp-dot-active', isActive);
+    dot.title = isActive ? `Remove breakpoint on ${r}` : `Break on rule ${r}`;
+  }
+
+  // Keep selector labels in sync.
+  for (const opt of Array.from(selDbgBpRule.options)) {
+    if (!opt.value) continue;
+    opt.textContent = breakpointRules.has(opt.value)
+      ? `● ${opt.value}`
+      : opt.value;
+  }
+}
+
+function toggleBreakpointRule(rule: string): void {
+  const trimmed = rule.trim();
+  if (!trimmed) return;
+  if (breakpointRules.has(trimmed)) {
+    breakpointRules.delete(trimmed);
+  } else {
+    breakpointRules.add(trimmed);
+  }
+  saveState();
+  renderBreakpointChips();
+  if (activeDebugStepIndex !== null && latestResult) {
+    renderDebugInspector(latestResult, latestResult.debugSteps[activeDebugStepIndex]);
+  }
+}
+
+function updateDebuggerButtons(): void {
+  const total = latestResult?.debugSteps.length ?? 0;
+  const idx = activeDebugStepIndex;
+  btnDbgFirst.disabled = total === 0 || idx === 0;
+  btnDbgPrev.disabled = total === 0 || idx === 0;
+  btnDbgNext.disabled = total === 0 || (idx !== null && idx >= total - 1);
+  btnDbgLast.disabled = total === 0 || idx === total - 1;
+  btnDbgExit.hidden = idx === null;
+}
+
+function exitTimeTravelMode(): void {
+  cancelPendingDebugHostSync();
+  activeDebugStepIndex = null;
+  dbgInspectorEl.hidden = true;
+  btnDbgExit.hidden = true;
+  if (latestResult) {
+    const count = latestResult.debugSteps.length;
+    dbgCounterEl.textContent = `Ready · ${count.toLocaleString()} steps${latestResult.debugStepsTruncated ? ' (capped)' : ''}`;
+  }
+  syncActiveTraceHighlight({ scrollIntoView: false });
+  syncProgressSvgCursor();
+  updateDebuggerButtons();
+  vscode.postMessage({ type: 'debugClear' });
+}
+
+function setActiveDebugStep(
+  index: number,
+  options: {
+    scrollTrace?: boolean;
+    note?: string | null;
+    throttleHostSync?: boolean;
+  } = {},
+): void {
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  const steps = latestResult.debugSteps;
+  const clamped = Math.max(0, Math.min(index, steps.length - 1));
+  activeDebugStepIndex = clamped;
+  const step = steps[clamped];
+
+  sliderDbg.value = String(clamped);
+  dbgCounterEl.textContent = `Step ${(clamped + 1).toLocaleString()} / ${steps.length.toLocaleString()}${latestResult.debugStepsTruncated ? ' (capped)' : ''}`;
+  if (options.note !== undefined) {
+    setDebuggerNote(options.note);
+  } else if (!latestResult.debugStepsTruncated) {
+    setDebuggerNote(null);
+  }
+
+  dbgInspectorEl.hidden = false;
+  renderDebugInspector(latestResult, step);
+  syncActiveTraceHighlight({ scrollIntoView: options.scrollTrace ?? true });
+  syncProgressSvgCursor();
+  updateDebuggerButtons();
+
+  const span = resolveStepSpan(latestResult, step);
+  postDebugStepToHost(
+    {
+      type: 'debugStepChanged',
+      span,
+      stepIndex: clamped,
+      totalSteps: steps.length,
+      label: step.label,
+      phase: step.phase,
+      outcome: step.outcome,
+      startPosition: step.startPosition,
+      endPosition: step.endPosition,
+      position: step.position,
+      failureMessage: step.failureMessage,
+      valuePreview: step.valuePreview,
+    },
+    Boolean(options.throttleHostSync),
+  );
+}
+
+function renderDebugInspector(
+  r: PlaygroundResult,
+  step: PlaygroundDebugStepPayload,
+): void {
+  // 1. Metadata strip: phase/outcome badge, label, range, cursor, duration, backtrack, preview, Dart jump
+  dbgMetaEl.replaceChildren();
+
+  const badge = document.createElement('span');
+  badge.className = 'pp-badge';
+  if (step.phase === 'enter') {
+    badge.textContent = 'ENTER';
+  } else if (step.outcome === 'success') {
+    badge.classList.add('pp-badge-ok');
+    badge.textContent = 'OK';
+  } else if (step.outcome === 'aborted') {
+    badge.classList.add('pp-badge-warn');
+    badge.textContent = 'ABORT';
+  } else {
+    badge.classList.add('pp-badge-err');
+    badge.textContent = 'FAIL';
+  }
+
+  const labelEl = document.createElement('strong');
+  labelEl.className = 'pp-mono';
+  labelEl.textContent = step.label;
+
+  const syncedInput = buildSynchronizedInputSegments(latestInput, r.heatmap, step);
+
+  const posEl = document.createElement('span');
+  posEl.className = 'pp-mono';
+  posEl.textContent =
+    step.phase === 'enter'
+      ? `@ ${step.position} (L${syncedInput.line}:${syncedInput.column})`
+      : `[${step.startPosition}..${step.endPosition}] · cursor ${step.position} (L${syncedInput.line}:${syncedInput.column})`;
+
+  dbgMetaEl.append(badge, labelEl, posEl);
+
+  if (step.durationMicros !== undefined) {
+    const durEl = document.createElement('span');
+    durEl.className = 'pp-mono';
+    durEl.textContent = formatMicros(step.durationMicros);
+    dbgMetaEl.appendChild(durEl);
+  }
+
+  if (step.visitCount > 1) {
+    const btBadge = document.createElement('span');
+    btBadge.className = 'pp-badge pp-badge-warn';
+    btBadge.textContent = `Backtrack visit #${step.visitCount} @ ${step.startPosition}`;
+    dbgMetaEl.appendChild(btBadge);
+  }
+
+  if (step.failureMessage) {
+    const failEl = document.createElement('span');
+    failEl.className = 'pp-dbg-fail-text';
+    failEl.textContent = step.failureMessage;
+    dbgMetaEl.appendChild(failEl);
+  } else if (step.valuePreview !== undefined) {
+    const valEl = document.createElement('span');
+    valEl.className = 'pp-dbg-val-text';
+    valEl.textContent = `=> ${step.valuePreview}`;
+    dbgMetaEl.appendChild(valEl);
+  }
+
+  const span = resolveStepSpan(r, step);
+  if (span) {
+    dbgMetaEl.appendChild(createJumpButton(span));
+  }
+
+  // 2. Synchronized input cursor + matched/failed range + backtrack heatmap overlay
+  dbgInputEl.replaceChildren();
+  if (latestInput.length === 0) {
+    const cursor = document.createElement('span');
+    cursor.className = 'pp-dbg-cursor';
+    cursor.title = 'Cursor @ 0 (empty input)';
+    const emptyText = document.createElement('span');
+    emptyText.className = 'pp-dbg-val-text';
+    emptyText.textContent = '(empty input)';
+    dbgInputEl.append(cursor, emptyText);
+  } else {
+    for (const seg of syncedInput.segments) {
+      if (seg.cursorBefore) {
+        const cursor = document.createElement('span');
+        cursor.className = 'pp-dbg-cursor';
+        cursor.title = `Cursor @ offset ${syncedInput.cursorOffset} (L${syncedInput.line}:${syncedInput.column})`;
+        dbgInputEl.appendChild(cursor);
+      }
+      if (seg.heatLevel === 0 && seg.rangeKind === 'none') {
+        dbgInputEl.appendChild(document.createTextNode(seg.text));
+      } else {
+        const spanEl = document.createElement('span');
+        const classes: string[] = [];
+        if (seg.heatLevel > 0) classes.push(`pp-heat-${seg.heatLevel}`);
+        if (seg.rangeKind === 'matched') classes.push('pp-dbg-range-matched');
+        else if (seg.rangeKind === 'failed') classes.push('pp-dbg-range-failed');
+        else if (seg.rangeKind === 'active') classes.push('pp-dbg-range-active');
+        spanEl.className = classes.join(' ');
+        spanEl.textContent = seg.text;
+        dbgInputEl.appendChild(spanEl);
+      }
+    }
+    if (syncedInput.cursorAtEnd) {
+      const cursor = document.createElement('span');
+      cursor.className = 'pp-dbg-cursor';
+      cursor.title = `Cursor @ EOF (offset ${syncedInput.cursorOffset})`;
+      dbgInputEl.appendChild(cursor);
+    }
+  }
+
+  // 3. Active rule call stack breadcrumbs (click any frame to toggle rule breakpoint)
+  dbgStackEl.replaceChildren();
+  const stackLabel = document.createElement('span');
+  stackLabel.className = 'pp-dbg-counter';
+  stackLabel.textContent = 'Call stack:';
+  dbgStackEl.appendChild(stackLabel);
+
+  if (step.ruleStack.length === 0) {
+    const rootFrame = document.createElement('span');
+    rootFrame.className = 'pp-dbg-frame pp-dbg-frame-top';
+    rootFrame.textContent = step.label;
+    dbgStackEl.appendChild(rootFrame);
+  } else {
+    step.ruleStack.forEach((ruleName, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'pp-dbg-counter';
+        sep.textContent = '→';
+        dbgStackEl.appendChild(sep);
+      }
+      const isTop = idx === step.ruleStack.length - 1;
+      const hasBp = breakpointRules.has(ruleName);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pp-dbg-frame${isTop ? ' pp-dbg-frame-top' : ''}${hasBp ? ' pp-dbg-frame-bp' : ''}`;
+      btn.textContent = hasBp ? `● ${ruleName}` : ruleName;
+      btn.title = hasBp
+        ? `Click to remove breakpoint on ${ruleName}`
+        : `Click to set breakpoint on ${ruleName}`;
+      btn.addEventListener('click', () => toggleBreakpointRule(ruleName));
+      dbgStackEl.appendChild(btn);
+    });
+  }
+}
+
+function syncActiveTraceHighlight(options: { scrollIntoView: boolean }): void {
+  if (activeTraceRowEl) {
+    activeTraceRowEl.classList.remove('pp-trace-row-active');
+    activeTraceRowEl = null;
+  }
+  if (!latestResult || activeDebugStepIndex === null) return;
+  const step = latestResult.debugSteps[activeDebugStepIndex];
+  if (!step || step.traceId === undefined) return;
+  const entry = traceRowById.get(step.traceId);
+  if (!entry) return;
+  entry.expandAncestors();
+  entry.row.classList.add('pp-trace-row-active');
+  activeTraceRowEl = entry.row;
+  if (options.scrollIntoView && activeTab === 'trace') {
+    entry.row.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
+  const scrubAtClientX = (clientX: number, throttle: boolean): void => {
+    if (!latestResult || latestResult.debugSteps.length === 0) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const vbW = Number.parseFloat(svg.dataset.vbW ?? '560') || 560;
+    const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '44') || 44;
+    const padRight = Number.parseFloat(svg.dataset.padRight ?? '16') || 16;
+    const maxStep = Number.parseFloat(svg.dataset.maxStep ?? '1') || 1;
+    const svgX = ((clientX - rect.left) / rect.width) * vbW;
+    const targetStep = mapProgressXToStep(
+      svgX,
+      padLeft,
+      vbW - padLeft - padRight,
+      maxStep,
+    );
+    const idx = findNearestStepIndexForProgressStep(
+      latestResult.debugSteps,
+      targetStep,
+    );
+    if (idx !== null) {
+      setActiveDebugStep(idx, { scrollTrace: false, throttleHostSync: throttle });
+    }
+  };
+
+  let dragging = false;
+  svg.addEventListener('pointerdown', (ev: PointerEvent) => {
+    dragging = true;
+    if (typeof svg.setPointerCapture === 'function') {
+      try {
+        svg.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported in synthetic events.
+      }
+    }
+    scrubAtClientX(ev.clientX, false);
+  });
+  svg.addEventListener('pointermove', (ev: PointerEvent) => {
+    if (!dragging) return;
+    scrubAtClientX(ev.clientX, true);
+  });
+  const stopDrag = (): void => {
+    if (!dragging) return;
+    dragging = false;
+    if (activeDebugStepIndex !== null && pendingDebugHostMessage) {
+      const msg = pendingDebugHostMessage;
+      cancelPendingDebugHostSync();
+      vscode.postMessage(msg);
+    }
+  };
+  svg.addEventListener('pointerup', stopDrag);
+  svg.addEventListener('pointercancel', stopDrag);
+}
+
+function syncProgressSvgCursor(): void {
+  if (!progressSvgEl) return;
+  if (!latestResult || activeDebugStepIndex === null) {
+    if (progressCursorLine) progressCursorLine.setAttribute('visibility', 'hidden');
+    if (progressCursorDot) progressCursorDot.setAttribute('visibility', 'hidden');
+    return;
+  }
+  const step = latestResult.debugSteps[activeDebugStepIndex];
+  if (!step) return;
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  if (!progressCursorLine) {
+    progressCursorLine = document.createElementNS(svgNs, 'line');
+    progressCursorLine.setAttribute('class', 'pp-prog-cursor-line');
+    progressSvgEl.appendChild(progressCursorLine);
+  }
+  if (!progressCursorDot) {
+    progressCursorDot = document.createElementNS(svgNs, 'circle');
+    progressCursorDot.setAttribute('r', '4');
+    progressSvgEl.appendChild(progressCursorDot);
+  }
+
+  const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '180') || 180;
+  const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '44') || 44;
+  const padRight = Number.parseFloat(progressSvgEl.dataset.padRight ?? '16') || 16;
+  const padTop = Number.parseFloat(progressSvgEl.dataset.padTop ?? '16') || 16;
+  const padBottom = Number.parseFloat(progressSvgEl.dataset.padBottom ?? '28') || 28;
+  const maxStep = Math.max(
+    1,
+    Number.parseFloat(progressSvgEl.dataset.maxStep ?? '1') || 1,
+  );
+  const maxPos = Math.max(
+    1,
+    Number.parseFloat(progressSvgEl.dataset.maxPos ?? '1') || 1,
+  );
+  const plotW = Math.max(10, vbW - padLeft - padRight);
+  const plotH = Math.max(10, vbH - padTop - padBottom);
+
+  const clampedStep = Math.max(0, Math.min(step.step, maxStep));
+  const clampedPos = Math.max(0, Math.min(step.position, maxPos));
+  const x = padLeft + (clampedStep / maxStep) * plotW;
+  const y = padTop + plotH * (1 - clampedPos / maxPos);
+
+  progressCursorLine.setAttribute('x1', x.toFixed(1));
+  progressCursorLine.setAttribute('x2', x.toFixed(1));
+  progressCursorLine.setAttribute('y1', padTop.toFixed(1));
+  progressCursorLine.setAttribute('y2', (padTop + plotH).toFixed(1));
+  progressCursorLine.setAttribute('visibility', 'visible');
+
+  const dotClass =
+    step.outcome === 'failure' || step.outcome === 'aborted'
+      ? 'pp-prog-cursor-dot pp-prog-cursor-dot-fail'
+      : step.outcome === 'success'
+        ? 'pp-prog-cursor-dot pp-prog-cursor-dot-ok'
+        : 'pp-prog-cursor-dot';
+  progressCursorDot.setAttribute('class', dotClass);
+  progressCursorDot.setAttribute('cx', x.toFixed(1));
+  progressCursorDot.setAttribute('cy', y.toFixed(1));
+  progressCursorDot.setAttribute('visibility', 'visible');
+}
+
+btnDbgFirst.addEventListener('click', () => setActiveDebugStep(0));
+btnDbgPrev.addEventListener('click', () => {
+  const total = latestResult?.debugSteps.length ?? 0;
+  if (total === 0) return;
+  const next = activeDebugStepIndex === null ? total - 1 : activeDebugStepIndex - 1;
+  setActiveDebugStep(next);
+});
+btnDbgNext.addEventListener('click', () => {
+  const total = latestResult?.debugSteps.length ?? 0;
+  if (total === 0) return;
+  const next = activeDebugStepIndex === null ? 0 : activeDebugStepIndex + 1;
+  setActiveDebugStep(next);
+});
+btnDbgLast.addEventListener('click', () => {
+  const total = latestResult?.debugSteps.length ?? 0;
+  if (total > 0) setActiveDebugStep(total - 1);
+});
+sliderDbg.addEventListener('input', () => {
+  const idx = Number.parseInt(sliderDbg.value, 10);
+  if (Number.isInteger(idx)) {
+    setActiveDebugStep(idx, { throttleHostSync: true });
+  }
+});
+sliderDbg.addEventListener('change', () => {
+  const idx = Number.parseInt(sliderDbg.value, 10);
+  if (Number.isInteger(idx)) {
+    setActiveDebugStep(idx, { throttleHostSync: false });
+  }
+});
+btnDbgExit.addEventListener('click', () => exitTimeTravelMode());
+
+btnDbgFarthestFail.addEventListener('click', () => {
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  const idx = findFarthestFailureStepIndex(
+    latestResult.debugSteps,
+    activeDebugStepIndex,
+    latestResult.farthestFailurePosition,
+  );
+  if (idx === null) {
+    setDebuggerNote('No failure steps recorded in this run.');
+    return;
+  }
+  const step = latestResult.debugSteps[idx];
+  setActiveDebugStep(idx, {
+    note: `Farthest failure @ offset ${step.position} (${step.label})`,
+  });
+});
+
+btnDbgWorstCliff.addEventListener('click', () => {
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  const cliff = findWorstBacktrackCliff(
+    latestResult.debugSteps,
+    latestResult.backtrackHotspots,
+  );
+  if (!cliff) {
+    setDebuggerNote('No backtracking cliffs detected in this run.');
+    return;
+  }
+  const note = cliff.fallbackByVisitCount
+    ? `Backtrack hotspot @ offset ${cliff.fromPosition} (${cliff.toLabel})`
+    : `Worst backtrack cliff: pos ${cliff.fromPosition} → ${cliff.toPosition} (-${cliff.drop}) from ${cliff.fromLabel} to ${cliff.toLabel}`;
+  setActiveDebugStep(cliff.index, { note });
+});
+
+btnDbgBpToggle.addEventListener('click', () => {
+  if (!selDbgBpRule.value) return;
+  toggleBreakpointRule(selDbgBpRule.value);
+});
+
+btnDbgBpNext.addEventListener('click', () => {
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  const next = findNextBreakpointStepIndex(
+    latestResult.debugSteps,
+    activeDebugStepIndex,
+    breakpointRules,
+    'forward',
+  );
+  if (next === null) {
+    setDebuggerNote('No further rule breakpoint hits ahead.');
+    return;
+  }
+  const step = latestResult.debugSteps[next];
+  setActiveDebugStep(next, {
+    note: `Hit breakpoint on ${step.ruleName ?? step.label} @ offset ${step.position}`,
+  });
+});
+
+btnDbgBpPrev.addEventListener('click', () => {
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  const prev = findNextBreakpointStepIndex(
+    latestResult.debugSteps,
+    activeDebugStepIndex,
+    breakpointRules,
+    'backward',
+  );
+  if (prev === null) {
+    setDebuggerNote('No earlier rule breakpoint hits before current step.');
+    return;
+  }
+  const step = latestResult.debugSteps[prev];
+  setActiveDebugStep(prev, {
+    note: `Hit breakpoint on ${step.ruleName ?? step.label} @ offset ${step.position}`,
+  });
+});
+
+window.addEventListener('keydown', (ev: KeyboardEvent) => {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  if (
+    ev.target instanceof HTMLTextAreaElement ||
+    ev.target instanceof HTMLSelectElement ||
+    (ev.target instanceof HTMLInputElement && ev.target.type !== 'range')
+  ) {
+    return;
+  }
+  if (!latestResult || latestResult.debugSteps.length === 0) return;
+  if (ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    const next = activeDebugStepIndex === null ? 0 : activeDebugStepIndex + 1;
+    setActiveDebugStep(next);
+  } else if (ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    const prev =
+      activeDebugStepIndex === null
+        ? latestResult.debugSteps.length - 1
+        : activeDebugStepIndex - 1;
+    setActiveDebugStep(prev);
+  }
+});
 
 function createJumpButton(span: SpanPayload): HTMLButtonElement {
   const btn = document.createElement('button');
@@ -1252,6 +2030,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 
   if (msg.type === 'running') {
+    cancelPendingDebugHostSync();
     const runMode = msg.mode ?? activeMode;
     summaryEl.textContent =
       runMode === 'live'
@@ -1332,6 +2111,14 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 
   if (msg.type === 'error') {
+    cancelPendingDebugHostSync();
+    activeDebugStepIndex = null;
+    dbgBarEl.hidden = true;
+    dbgInspectorEl.hidden = true;
+    btnDbgExit.hidden = true;
+    setDebuggerNote(null);
+    syncActiveTraceHighlight({ scrollIntoView: false });
+    syncProgressSvgCursor();
     errorEl.textContent = msg.message;
     errorEl.hidden = false;
     summaryEl.textContent = 'Error';
@@ -1346,6 +2133,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     latestResult = msg.result;
     latestInput = msg.state.input;
     updateSummaryAndBanners(msg.result);
+    populateDebuggerForResult(msg.result);
     dirtyTabs.add('result');
     dirtyTabs.add('trace');
     dirtyTabs.add('diagnose');

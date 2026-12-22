@@ -8,6 +8,7 @@ import 'package:petitparser/reflection.dart';
 import 'package:petitparser_static_analysis/petitparser_static_analysis.dart';
 import 'package:yaml/yaml.dart';
 
+import 'live_dart_debug_harness.dart';
 import 'live_dart_eligibility.dart';
 import 'live_dart_runner.dart';
 import 'worker_isolate.dart';
@@ -36,6 +37,8 @@ final class PetitParserIdeService {
     'emitSampleTest',
     'checkLiveDartEligibility',
     'liveDartMode',
+    'timeTravelDebugger',
+    'prepareDebugHarness',
     'codeLens',
     'diagnostics',
   ];
@@ -44,13 +47,17 @@ final class PetitParserIdeService {
     WorkspaceAnalysisManager? workspace,
     CancelableWorkerPool? workerPool,
     LiveDartRunnerPool? liveDartPool,
+    LiveDartDebugHarnessManager? debugHarnessManager,
   }) : workspace = workspace ?? WorkspaceAnalysisManager(),
        workerPool = workerPool ?? CancelableWorkerPool(),
-       liveDartPool = liveDartPool ?? LiveDartRunnerPool();
+       liveDartPool = liveDartPool ?? LiveDartRunnerPool(),
+       debugHarnessManager =
+           debugHarnessManager ?? LiveDartDebugHarnessManager();
 
   final WorkspaceAnalysisManager workspace;
   final CancelableWorkerPool workerPool;
   final LiveDartRunnerPool liveDartPool;
+  final LiveDartDebugHarnessManager debugHarnessManager;
 
   /// Updates an unsaved in-memory buffer overlay.
   Future<Map<String, Object?>> setOverlay({
@@ -633,6 +640,56 @@ final class PetitParserIdeService {
     return {'ok': true};
   }
 
+  /// Generates an ephemeral `.dart_tool/petitparser_ide/debug_<hash>.dart`
+  /// harness for native `Dart-Code` breakpoint debugging (`Debug in Dart`),
+  /// reusing [LiveDartEligibilityChecker] and `petitparser.liveDart.factories`.
+  ///
+  /// Requires [allowLiveDart] == `true` (enforced alongside VS Code Workspace
+  /// Trust and user opt-in on the client).
+  Future<Map<String, Object?>> prepareDebugHarness({
+    required String filePath,
+    required String input,
+    String? grammarName,
+    String? ruleName,
+    String? parserName,
+    bool allowLiveDart = false,
+    String? factoryExpression,
+    Map<String, String>? factories,
+    bool optimized = false,
+  }) async {
+    if (!allowLiveDart) {
+      throw ArgumentError(
+        'Debug in Dart is disabled. Pass allowLiveDart: true in a trusted '
+        'workspace to generate and execute a Dart debug harness.',
+      );
+    }
+    final bundle = await workspace.resolveLibrary(filePath);
+    final eligibility = LiveDartEligibilityChecker.check(
+      bundle: bundle,
+      workspace: workspace,
+      grammarName: grammarName,
+      ruleName: ruleName,
+      parserName: parserName,
+      factoryExpression: factoryExpression,
+      factories: factories,
+    );
+    final prepared = debugHarnessManager.prepare(
+      eligibility: eligibility,
+      input: input,
+      grammarName: grammarName,
+      ruleName: ruleName,
+      optimized: optimized,
+    );
+    return prepared.toJson();
+  }
+
+  /// Deletes a generated debug harness script (after its debug session ends)
+  /// or all tracked debug scripts when [scriptPath] is omitted.
+  Future<Map<String, Object?>> cleanupDebugHarness({String? scriptPath}) async {
+    final removed = debugHarnessManager.cleanup(scriptPath: scriptPath);
+    return {'ok': true, 'removed': removed};
+  }
+
   /// Executes the fused single-pass Playground in either safe **Static Mode**
   /// (default, zero arbitrary user Dart code execution) or opt-in **Live Dart
   /// Mode** (requiring [allowLiveDart] == `true` in a trusted workspace).
@@ -651,9 +708,11 @@ final class PetitParserIdeService {
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
+    int maxDebugSteps = 20000,
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {
+    final effectiveMaxDebugSteps = maxDebugSteps < 0 ? 0 : maxDebugSteps;
     final normalizedMode = mode.toLowerCase();
     if (normalizedMode != 'static' && normalizedMode != 'live') {
       throw ArgumentError.value(
@@ -683,6 +742,7 @@ final class PetitParserIdeService {
         maxSteps: maxSteps,
         maxTraceNodes: maxTraceNodes,
         maxProgressPoints: maxProgressPoints,
+        maxDebugSteps: effectiveMaxDebugSteps,
         timeout: timeout,
         cancelToken: cancelToken,
       );
@@ -695,6 +755,7 @@ final class PetitParserIdeService {
       optimized: optimized,
       maxTraceNodes: maxTraceNodes,
       maxProgressPoints: maxProgressPoints,
+      maxDebugSteps: effectiveMaxDebugSteps,
     );
 
     final StaticPlaygroundResult result;
@@ -748,6 +809,7 @@ final class PetitParserIdeService {
     required int maxSteps,
     required int maxTraceNodes,
     required int maxProgressPoints,
+    required int maxDebugSteps,
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {
@@ -780,18 +842,22 @@ final class PetitParserIdeService {
       maxSteps: maxSteps,
       maxTraceNodes: maxTraceNodes,
       maxProgressPoints: maxProgressPoints,
+      maxDebugSteps: maxDebugSteps,
       timeout: timeout,
       cancelToken: cancelToken,
     );
 
     final payload = Map<String, Object?>.from(output.payload);
 
-    // Map production rule names back to exact Dart definition spans for
-    // clickable Trace / Diagnose / Profile / Backtrack jump buttons.
+    // Map production rule names (or standalone declaration span) back to exact
+    // Dart definition spans for clickable Trace / Diagnose / Profile /
+    // Backtrack jump buttons and live editor debugger decorations.
     final ruleSpans = <String, Map<String, Object?>>{};
+    Map<String, Object?>? fallbackSpan;
     if (eligibility.isGrammarTarget && bundle.evaluation.grammars.isNotEmpty) {
       try {
         final grammar = _selectGrammar(bundle, grammarName);
+        fallbackSpan = bundle.serializeSpan(grammar.declarationSpan);
         for (final ruleKey in grammar.rules.keys) {
           final span = grammar.origins.ruleDefinitions[ruleKey];
           if (span != null) {
@@ -801,11 +867,24 @@ final class PetitParserIdeService {
       } catch (_) {
         // Fall back without rule span enrichment if grammar wasn't matched.
       }
+    } else if (!eligibility.isGrammarTarget &&
+        bundle.evaluation.standaloneParsers.isNotEmpty) {
+      try {
+        final standalone = _selectStandalone(bundle, parserName);
+        fallbackSpan = bundle.serializeSpan(standalone.origin);
+      } catch (_) {
+        // Ignore if custom factory doesn't match a static standalone parser.
+      }
     }
 
-    if (ruleSpans.isNotEmpty) {
-      _attachSpansToLivePayload(payload, ruleSpans);
-    }
+    final debugSpans = _attachSpansToLivePayload(
+      payload,
+      ruleSpans,
+      fallbackSpan: fallbackSpan,
+    );
+    payload['debugSpans'] = debugSpans;
+    payload.putIfAbsent('debugSteps', () => const <Object?>[]);
+    payload.putIfAbsent('debugStepsTruncated', () => false);
 
     // Render the identical theme-aware Progress SVG chart in Dart.
     final rawProgress = payload['progress'] as List<Object?>? ?? const [];
@@ -834,10 +913,11 @@ final class PetitParserIdeService {
     return payload;
   }
 
-  static void _attachSpansToLivePayload(
+  static List<Map<String, Object?>> _attachSpansToLivePayload(
     Map<String, Object?> payload,
-    Map<String, Map<String, Object?>> ruleSpans,
-  ) {
+    Map<String, Map<String, Object?>> ruleSpans, {
+    Map<String, Object?>? fallbackSpan,
+  }) {
     void enrichTraceList(Object? list) {
       if (list is! List) return;
       for (final item in list) {
@@ -845,15 +925,19 @@ final class PetitParserIdeService {
         final ruleName = item['ruleName'];
         if (ruleName is String && ruleSpans.containsKey(ruleName)) {
           item['originSpan'] = ruleSpans[ruleName];
+        } else if (fallbackSpan != null) {
+          item['originSpan'] = fallbackSpan;
         }
         enrichTraceList(item['children']);
       }
     }
 
-    enrichTraceList(payload['trace']);
+    if (ruleSpans.isNotEmpty || fallbackSpan != null) {
+      enrichTraceList(payload['trace']);
+    }
 
     final profile = payload['profile'];
-    if (profile is List) {
+    if (profile is List && ruleSpans.isNotEmpty) {
       for (final item in profile) {
         if (item is Map) {
           final ruleName = item['ruleName'];
@@ -865,7 +949,7 @@ final class PetitParserIdeService {
     }
 
     final backtrack = payload['backtrackHotspots'];
-    if (backtrack is List) {
+    if (backtrack is List && ruleSpans.isNotEmpty) {
       for (final item in backtrack) {
         if (item is Map) {
           final ruleName = item['ruleName'];
@@ -877,7 +961,7 @@ final class PetitParserIdeService {
     }
 
     final diagnose = payload['diagnose'];
-    if (diagnose is List) {
+    if (diagnose is List && ruleSpans.isNotEmpty) {
       for (final item in diagnose) {
         if (item is Map) {
           final stack = item['ruleStack'];
@@ -892,7 +976,7 @@ final class PetitParserIdeService {
     }
 
     final fatals = payload['fatalErrors'];
-    if (fatals is List) {
+    if (fatals is List && ruleSpans.isNotEmpty) {
       for (final item in fatals) {
         if (item is Map) {
           final owner = item['owningRule'];
@@ -902,6 +986,45 @@ final class PetitParserIdeService {
         }
       }
     }
+
+    // Deduplicate spans referenced by debugSteps into compact debugSpans table.
+    final debugSpans = <Map<String, Object?>>[];
+    final spanKeyToId = <String, int>{};
+    int internSpan(Map<String, Object?> serialized) {
+      final key =
+          '${serialized['filePath']}|${serialized['offset']}|${serialized['length']}';
+      return spanKeyToId.putIfAbsent(key, () {
+        final id = debugSpans.length;
+        debugSpans.add(serialized);
+        return id;
+      });
+    }
+
+    final debugSteps = payload['debugSteps'];
+    if (debugSteps is List) {
+      for (final item in debugSteps) {
+        if (item is! Map) continue;
+        Map<String, Object?>? resolved;
+        final ruleName = item['ruleName'];
+        if (ruleName is String && ruleSpans.containsKey(ruleName)) {
+          resolved = ruleSpans[ruleName];
+        } else {
+          final stack = item['ruleStack'];
+          if (stack is List && stack.isNotEmpty) {
+            final top = stack.last;
+            if (top is String && ruleSpans.containsKey(top)) {
+              resolved = ruleSpans[top];
+            }
+          }
+        }
+        resolved ??= fallbackSpan;
+        if (resolved != null) {
+          item['spanId'] = internSpan(resolved);
+        }
+      }
+    }
+
+    return debugSpans;
   }
 
   /// Synthesizes verified sample input strings using min-depth DP directly over
@@ -1324,9 +1447,10 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Disposes workspace analysis contexts, worker isolates, and warm Live Dart
-  /// runners.
+  /// Disposes workspace analysis contexts, worker isolates, warm Live Dart
+  /// runners, and ephemeral debug harnesses.
   Future<void> dispose() async {
+    debugHarnessManager.dispose();
     await liveDartPool.dispose();
     await workerPool.dispose();
     await workspace.dispose();
@@ -1495,6 +1619,50 @@ final class PetitParserIdeService {
           },
       ],
       'progressSvg': r.progressSvg,
+      ..._serializeDebugSteps(r.debugSteps, r.debugStepsTruncated, bundle),
+    };
+  }
+
+  static Map<String, Object?> _serializeDebugSteps(
+    List<PlaygroundDebugStep> steps,
+    bool truncated,
+    ResolvedGrammarBundle bundle,
+  ) {
+    final debugSpans = <Map<String, Object?>>[];
+    final spanIds = <AstSpan, int>{};
+    int intern(AstSpan span) => spanIds.putIfAbsent(span, () {
+      final id = debugSpans.length;
+      debugSpans.add(bundle.serializeSpan(span));
+      return id;
+    });
+
+    final serializedSteps = <Map<String, Object?>>[
+      for (final s in steps)
+        {
+          'index': s.index,
+          'step': s.step,
+          if (s.traceId != null) 'traceId': s.traceId,
+          'phase': s.phase.name,
+          'label': s.label,
+          if (s.ruleKey != null) 'ruleName': s.ruleKey!.name,
+          'isRule': s.isRule,
+          'startPosition': s.startPosition,
+          'endPosition': s.endPosition,
+          'position': s.position,
+          'outcome': s.outcome.name,
+          'ruleStack': s.ruleStack,
+          'visitCount': s.visitCount,
+          if (s.durationMicros != null) 'durationMicros': s.durationMicros,
+          if (s.valuePreview != null) 'valuePreview': s.valuePreview,
+          if (s.failureMessage != null) 'failureMessage': s.failureMessage,
+          if (s.originSpan != null) 'spanId': intern(s.originSpan!),
+        },
+    ];
+
+    return {
+      'debugSteps': serializedSteps,
+      'debugStepsTruncated': truncated,
+      'debugSpans': debugSpans,
     };
   }
 

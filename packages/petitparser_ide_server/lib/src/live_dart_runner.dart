@@ -61,7 +61,7 @@ final class LiveDartRunnerPool {
   final Duration defaultTimeout;
 
   static const String _protocolPrefix = '__PP_LIVE__:';
-  static const int _templateVersion = 2;
+  static const int _templateVersion = 4;
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
@@ -86,6 +86,7 @@ final class LiveDartRunnerPool {
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
+    int maxDebugSteps = 20000,
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {
@@ -253,6 +254,7 @@ final class LiveDartRunnerPool {
           'maxSteps': maxSteps,
           'maxTraceNodes': maxTraceNodes,
           'maxProgressPoints': maxProgressPoints,
+          'maxDebugSteps': maxDebugSteps,
         },
         timeout: effectiveTimeout,
         cancelToken: cancelToken,
@@ -833,6 +835,7 @@ $buildTargetCode
           final maxSteps = req['maxSteps'] as int? ?? 100000;
           final maxTraceNodes = req['maxTraceNodes'] as int? ?? 4000;
           final maxProgressPoints = req['maxProgressPoints'] as int? ?? 360;
+          final maxDebugSteps = req['maxDebugSteps'] as int? ?? 20000;
 
           final effectiveRule =
               (ruleName != null && ruleName.isNotEmpty)
@@ -859,6 +862,7 @@ $buildTargetCode
             maxSteps: maxSteps,
             maxTraceNodes: maxTraceNodes,
             maxProgressPoints: maxProgressPoints,
+            maxDebugSteps: maxDebugSteps,
             printedLines: printedLines,
           );
         },
@@ -1056,6 +1060,7 @@ final class _CompiledLiveTarget {
     required int maxSteps,
     required int maxTraceNodes,
     required int maxProgressPoints,
+    required int maxDebugSteps,
     required List<String> printedLines,
   }) {
     if (fatalErrors.isNotEmpty) {
@@ -1081,6 +1086,8 @@ final class _CompiledLiveTarget {
         'backtrackHotspots': const <Object?>[],
         'heatmap': const <Object?>[],
         'progress': const <Object?>[],
+        'debugSteps': const <Object?>[],
+        'debugStepsTruncated': false,
         'printedLines': printedLines,
         'liveReflection': liveReflection,
       };
@@ -1090,6 +1097,7 @@ final class _CompiledLiveTarget {
       input: input,
       maxSteps: maxSteps,
       maxTraceNodes: maxTraceNodes,
+      maxDebugSteps: maxDebugSteps,
       metaById: metaById,
       labeledOnly: labeledOnly,
     );
@@ -1202,6 +1210,8 @@ final class _CompiledLiveTarget {
       'backtrackHotspots': session.buildBacktrackHotspots(),
       'heatmap': session.buildHeatmap(),
       'progress': progress,
+      'debugSteps': session.debugSteps,
+      'debugStepsTruncated': session.debugStepsTruncated,
       'printedLines': printedLines,
       'liveReflection': liveReflection,
     };
@@ -1454,6 +1464,7 @@ final class _LiveSession {
     required this.input,
     required this.maxSteps,
     required this.maxTraceNodes,
+    required this.maxDebugSteps,
     required this.metaById,
     required this.labeledOnly,
   }) : _profiles = List<_ProfileAcc?>.filled(metaById.length, null),
@@ -1462,6 +1473,7 @@ final class _LiveSession {
   final String input;
   final int maxSteps;
   final int maxTraceNodes;
+  final int maxDebugSteps;
   final List<_NodeMeta> metaById;
   final bool labeledOnly;
 
@@ -1472,15 +1484,55 @@ final class _LiveSession {
   final List<_MutableTrace> _traceStack = [];
   final List<String> _ruleStack = [];
   final List<Map<String, Object?>> rawProgress = [];
+  final List<Map<String, Object?>> debugSteps = [];
 
   int steps = 0;
   int lastPosition = 0;
   int _traceCount = 0;
   bool traceTruncated = false;
+  bool debugStepsTruncated = false;
 
   int? farthestFailurePosition;
   final List<Map<String, Object?>> _farthestFailures = [];
   final Set<String> _farthestDedup = {};
+
+  void _recordDebugStep({
+    required _NodeMeta meta,
+    required int? traceId,
+    required String phase,
+    required int startPosition,
+    required int endPosition,
+    required int position,
+    required String outcome,
+    required int visitCount,
+    int? durationMicros,
+    String? valuePreview,
+    String? failureMessage,
+  }) {
+    if (maxDebugSteps <= 0) return;
+    if (debugSteps.length >= maxDebugSteps) {
+      debugStepsTruncated = true;
+      return;
+    }
+    debugSteps.add(<String, Object?>{
+      'index': debugSteps.length,
+      'step': steps,
+      if (traceId != null) 'traceId': traceId,
+      'phase': phase,
+      'label': meta.label,
+      if (meta.ruleName != null) 'ruleName': meta.ruleName,
+      'isRule': meta.isRule,
+      'startPosition': startPosition,
+      'endPosition': endPosition,
+      'position': position,
+      'outcome': outcome,
+      'ruleStack': List<String>.of(_ruleStack),
+      'visitCount': visitCount,
+      if (durationMicros != null) 'durationMicros': durationMicros,
+      if (valuePreview != null) 'valuePreview': valuePreview,
+      if (failureMessage != null) 'failureMessage': failureMessage,
+    });
+  }
 
   _pp.Result<R> invoke<R>(
     int id,
@@ -1498,6 +1550,7 @@ final class _LiveSession {
     final startMicros = stopwatch.elapsedMicroseconds;
 
     _ProfileAcc? acc;
+    var visitCount = 1;
     if (meta.isTracked) {
       acc = _profiles[id] ??= _ProfileAcc(meta);
       acc.invocations++;
@@ -1505,9 +1558,9 @@ final class _LiveSession {
         acc.outerStartMicros = startMicros;
       }
       acc.activeDepth++;
-      final visits = (acc.visitsByOffset[startPos] ?? 0) + 1;
-      acc.visitsByOffset[startPos] = visits;
-      if (visits > 1 && startPos < _offsetRedundant.length) {
+      visitCount = (acc.visitsByOffset[startPos] ?? 0) + 1;
+      acc.visitsByOffset[startPos] = visitCount;
+      if (visitCount > 1 && startPos < _offsetRedundant.length) {
         _offsetRedundant[startPos]++;
       }
     }
@@ -1534,12 +1587,23 @@ final class _LiveSession {
       } else {
         traceTruncated = true;
       }
+      _recordDebugStep(
+        meta: meta,
+        traceId: traceNode?.id,
+        phase: 'enter',
+        startPosition: startPos,
+        endPosition: startPos,
+        position: startPos,
+        outcome: 'pending',
+        visitCount: visitCount,
+      );
     }
 
     try {
       final result = continuation(context);
       final endMicros = stopwatch.elapsedMicroseconds;
-      final endPos = result is _pp.Success ? result.position : startPos;
+      final durationUs = endMicros - startMicros;
+      final endPos = result.position;
       lastPosition = endPos;
 
       if (acc != null) {
@@ -1554,19 +1618,37 @@ final class _LiveSession {
         }
       }
 
+      String? preview;
+      String? failMsg;
+      if (result is _pp.Success) {
+        preview = _truncate(_safeToString(result.value), 120);
+      } else if (result is _pp.Failure) {
+        failMsg = result.message;
+      }
+
       if (traceNode != null) {
         traceNode.endPosition = endPos;
-        traceNode.durationMicros = endMicros - startMicros;
+        traceNode.durationMicros = durationUs;
         traceNode.isSuccess = result is _pp.Success;
-        if (result is _pp.Success) {
-          traceNode.valuePreview = _truncate(_safeToString(result.value), 120);
-        } else if (result is _pp.Failure) {
-          traceNode.failureMessage = result.message;
-        }
+        traceNode.valuePreview = preview;
+        traceNode.failureMessage = failMsg;
         _traceStack.removeLast();
       }
 
       if (meta.isTracked) {
+        _recordDebugStep(
+          meta: meta,
+          traceId: traceNode?.id,
+          phase: 'exit',
+          startPosition: startPos,
+          endPosition: endPos,
+          position: endPos,
+          outcome: result is _pp.Success ? 'success' : 'failure',
+          visitCount: visitCount,
+          durationMicros: durationUs,
+          valuePreview: preview,
+          failureMessage: failMsg,
+        );
         rawProgress.add(<String, Object?>{
           'step': steps,
           'position': endPos,
@@ -1584,9 +1666,29 @@ final class _LiveSession {
       }
 
       return result;
-    } catch (_) {
+    } catch (e) {
+      final endMicros = stopwatch.elapsedMicroseconds;
+      if (meta.isTracked) {
+        _recordDebugStep(
+          meta: meta,
+          traceId: traceNode?.id,
+          phase: 'exit',
+          startPosition: startPos,
+          endPosition: lastPosition,
+          position: lastPosition,
+          outcome: 'aborted',
+          visitCount: visitCount,
+          durationMicros: endMicros - startMicros,
+          failureMessage: e is _StepBudgetExceeded
+              ? null
+              : _truncate(_safeToString(e), 120),
+        );
+      }
       if (acc != null && acc.activeDepth > 0) {
         acc.activeDepth--;
+        if (acc.activeDepth == 0) {
+          acc.inclusiveMicros += endMicros - acc.outerStartMicros;
+        }
       }
       if (meta.isRule && _ruleStack.isNotEmpty) {
         _ruleStack.removeLast();

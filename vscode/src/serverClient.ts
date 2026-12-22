@@ -14,6 +14,7 @@ import {
   ServerLaunchSpec,
 } from './sdkResolver';
 import {
+  CleanupDebugHarnessResult,
   CodeLensResult,
   DependencyGraphResult,
   DiscoverParsersResult,
@@ -27,6 +28,7 @@ import {
   PingResult,
   PlaygroundMode,
   PlaygroundResult,
+  PrepareDebugHarnessResult,
   RailroadSvgResult,
   RuleSetsResult,
 } from './types';
@@ -287,6 +289,32 @@ export class PetitParserServerClient implements vscode.Disposable {
     return this.request<{ ok: boolean }>('petitparser/disposeLiveDartRunners');
   }
 
+  async prepareDebugHarness(params: {
+    filePath: string;
+    input: string;
+    grammarName?: string;
+    ruleName?: string;
+    parserName?: string;
+    allowLiveDart: boolean;
+    factoryExpression?: string;
+    factories?: Record<string, string>;
+    optimized?: boolean;
+  }): Promise<PrepareDebugHarnessResult> {
+    return this.request<PrepareDebugHarnessResult>(
+      'petitparser/prepareDebugHarness',
+      params,
+    );
+  }
+
+  async cleanupDebugHarness(
+    scriptPath?: string,
+  ): Promise<CleanupDebugHarnessResult> {
+    return this.request<CleanupDebugHarnessResult>(
+      'petitparser/cleanupDebugHarness',
+      scriptPath ? { scriptPath } : {},
+    );
+  }
+
   async runPlaygroundCancelable(params: {
     filePath: string;
     input: string;
@@ -302,6 +330,7 @@ export class PetitParserServerClient implements vscode.Disposable {
     maxSteps?: number;
     maxTraceNodes?: number;
     maxProgressPoints?: number;
+    maxDebugSteps?: number;
     timeoutMs?: number;
   }): Promise<RpcRequestHandle<PlaygroundResult>> {
     const client = await this.ensureStarted();

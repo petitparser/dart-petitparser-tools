@@ -44,9 +44,17 @@ executables:
     automatically on saved file content-hash changes and killable on timeout or
     `$/cancelRequest`.
   - Executes real `.map()`, `.where()`, `.callCC()`, dynamic keyword sets, and
-    custom `Parser<T>` subclasses with fused instrumentation, structured AST
-    previews (`valueType`, `valueTree`, captured `print()` output), and live
-    `Analyzer(liveParser)` reflection (`firstSet`, `followSet`, `linter()`).
+    custom `Parser<T>` subclasses with fused instrumentation, chronological
+    time-travel `debugSteps` + deduplicated `debugSpans` (configurable
+    `maxDebugSteps`, default `20000`), structured AST previews (`valueType`,
+    `valueTree`, captured `print()` output), and live `Analyzer(liveParser)`
+    reflection (`firstSet`, `followSet`, `linter()`).
+- **Level 2 Native Dart Debug Harness (`LiveDartDebugHarnessManager`)**:
+  - Exposes `petitparser/prepareDebugHarness` (gated behind `allowLiveDart: true`,
+    reusing `LiveDartEligibilityChecker` and `petitparser.liveDart.factories`)
+    and `petitparser/cleanupDebugHarness` to write and auto-prune ephemeral
+    `.dart_tool/petitparser_ide/debug_<hash>.dart` scripts for native
+    `Dart-Code` breakpoint debugging.
 - **Unit-test emission (`petitparser/emitSampleTest`)** auto-detecting
   `package:checks` vs. `package:test` from `pubspec.yaml` and computing
   surgical append edits into existing `test/..._test.dart` files.

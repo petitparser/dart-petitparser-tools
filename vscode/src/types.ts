@@ -319,6 +319,51 @@ export interface PlaygroundProgressPointPayload {
   ruleLabel: string;
 }
 
+export type PlaygroundDebugStepPhase = 'enter' | 'exit';
+
+export type PlaygroundDebugStepOutcome =
+  | 'pending'
+  | 'success'
+  | 'failure'
+  | 'aborted';
+
+export interface PlaygroundDebugStepPayload {
+  index: number;
+  step: number;
+  traceId?: number;
+  phase: PlaygroundDebugStepPhase;
+  label: string;
+  ruleName?: string;
+  isRule: boolean;
+  startPosition: number;
+  endPosition: number;
+  position: number;
+  outcome: PlaygroundDebugStepOutcome;
+  ruleStack: string[];
+  visitCount: number;
+  durationMicros?: number;
+  valuePreview?: string;
+  failureMessage?: string;
+  spanId?: number;
+}
+
+export interface PrepareDebugHarnessResult {
+  eligible: boolean;
+  scriptPath?: string;
+  workingDirectory?: string;
+  packageConfigPath?: string;
+  targetLabel: string;
+  libraryPath?: string;
+  hasUnsavedChanges: boolean;
+  unsavedFiles: string[];
+  eligibility: LiveDartEligibilityResult;
+}
+
+export interface CleanupDebugHarnessResult {
+  ok: boolean;
+  removed: number;
+}
+
 export type PlaygroundMode = 'static' | 'live';
 
 export interface LiveDartEligibilityResult {
@@ -393,6 +438,9 @@ export interface PlaygroundResult {
   heatmap: PlaygroundHeatmapSegmentPayload[];
   progress: PlaygroundProgressPointPayload[];
   progressSvg: string;
+  debugSteps: PlaygroundDebugStepPayload[];
+  debugStepsTruncated: boolean;
+  debugSpans: SpanPayload[];
   warmRunnerReused?: boolean;
   hasUnsavedChanges?: boolean;
   unsavedFiles?: string[];

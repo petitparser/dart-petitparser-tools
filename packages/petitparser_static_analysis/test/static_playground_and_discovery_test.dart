@@ -266,8 +266,102 @@ class CatastrophicGrammar extends GrammarDefinition {
         check(res.backtrackHotspots).isNotEmpty;
         check(res.heatmap).isNotEmpty;
         check(res.progress).isNotEmpty;
+        check(res.debugSteps).isNotEmpty;
+        check(
+          res.debugSteps.any(
+            (s) => s.outcome == PlaygroundDebugStepOutcome.aborted,
+          ),
+        ).isTrue;
       },
     );
+
+    test('records chronological enter/exit debugSteps with ruleStack, backtrack '
+        'visitCount, ParserOriginMap spans, configurable maxDebugSteps cap, and '
+        'Progress SVG scrub metadata', () async {
+      final units = await _resolveFiles(tempDir, {
+        'time_travel.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class BacktrackGrammar extends GrammarDefinition {
+  @override
+  Parser start() => ref0(expr).end();
+
+  Parser expr() => ref0(branchA).or(ref0(branchB));
+
+  Parser branchA() => ref0(word).seq(char('!'));
+
+  Parser branchB() => ref0(word).seq(char('?'));
+
+  Parser word() => letter().plus().flatten(message: 'word expected');
+}
+''',
+      });
+
+      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
+      final grammar = eval.grammars.single;
+      final compiled = StaticPlaygroundRunner.compileGrammar(grammar);
+
+      final ok = compiled.run('hello?');
+      check(ok.isSuccess).isTrue;
+      check(ok.debugStepsTruncated).isFalse;
+      check(ok.debugSteps).isNotEmpty;
+
+      // Verify chronological enter/exit pairing, ruleStack, originSpan, and
+      // backtrack cliff (branchA advances to 5, fails, branchB re-enters at 0).
+      check(ok.debugSteps.first.phase).equals(PlaygroundDebugStepPhase.enter);
+      check(ok.debugSteps.first.label).equals('start');
+      check(ok.debugSteps.first.ruleStack).deepEquals(['start']);
+      check(ok.debugSteps.first.originSpan).isNotNull();
+
+      check(ok.debugSteps.last.phase).equals(PlaygroundDebugStepPhase.exit);
+      check(ok.debugSteps.last.label).equals('start');
+      check(ok.debugSteps.last.outcome)
+          .equals(PlaygroundDebugStepOutcome.success);
+      check(ok.debugSteps.last.startPosition).equals(0);
+      check(ok.debugSteps.last.endPosition).equals(6);
+
+      // `word` is visited twice at offset 0 (once in branchA, once in branchB).
+      final wordEnters = ok.debugSteps
+          .where(
+            (s) =>
+                s.label == 'word' && s.phase == PlaygroundDebugStepPhase.enter,
+          )
+          .toList();
+      check(wordEnters.length).equals(2);
+      check(wordEnters[0].visitCount).equals(1);
+      check(wordEnters[0].ruleStack)
+          .deepEquals(['start', 'expr', 'branchA', 'word']);
+      check(wordEnters[1].visitCount).equals(2);
+      check(wordEnters[1].ruleStack)
+          .deepEquals(['start', 'expr', 'branchB', 'word']);
+      check(wordEnters[0].traceId).isNotNull();
+
+      // Verify Progress SVG carries scrub plot metadata and zero inline hex colors.
+      check(ok.progressSvg).contains('data-pad-left="44.0"');
+      check(ok.progressSvg).contains('data-max-step="');
+      check(ok.progressSvg).contains('data-max-pos="6"');
+      check(ok.progressSvg).contains('data-input-length="6"');
+      check(
+        RegExp(r'#[0-9a-fA-F]{3,6}')
+            .hasMatch(_stripStyleBlocks(ok.progressSvg)),
+      ).isFalse;
+
+      // Configurable cap: small cap truncates cleanly.
+      final capped = compiled.run(
+        'hello?',
+        config: const StaticPlaygroundConfig(maxDebugSteps: 4),
+      );
+      check(capped.debugSteps.length).equals(4);
+      check(capped.debugStepsTruncated).isTrue;
+
+      // Configurable cap: 0 disables debug step recording completely.
+      final disabled = compiled.run(
+        'hello?',
+        config: const StaticPlaygroundConfig(maxDebugSteps: 0),
+      );
+      check(disabled.debugSteps).isEmpty;
+      check(disabled.debugStepsTruncated).isFalse;
+    });
 
     test('evaluated grammars with .where/.map/.callCC/ExpressionBuilder are '
         '100% Isolate-sendable and report skippedActionKinds', () async {
@@ -374,6 +468,23 @@ class EdgeGrammar extends GrammarDefinition {
       check(truncated.isSuccess).isTrue;
       check(truncated.traceTruncated).isTrue;
       check(truncated.trace).isNotEmpty;
+
+      // 5. Single-point Progress SVG aligns circle cx with (step / maxStep) * plotW.
+      final singlePointSvg = renderProgressSvg(
+        const [
+          PlaygroundProgressPoint(
+            step: 5,
+            position: 3,
+            isSuccess: true,
+            ruleLabel: 'word',
+          ),
+        ],
+        inputLength: 3,
+        totalSteps: 5,
+      );
+      // padLeft = 44, padRight = 16, width = 560 => plotW = 500; step 5/5 => cx = 544.0.
+      check(singlePointSvg).contains('data-max-step="5"');
+      check(singlePointSvg).contains('cx="544.0"');
     });
   });
 

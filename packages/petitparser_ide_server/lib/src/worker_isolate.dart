@@ -496,50 +496,58 @@ StaticPlaygroundResult Function() _buildGrammarPlaygroundJob(
   String input, {
   String? ruleName,
   required StaticPlaygroundConfig config,
-}) =>
-    () => StaticPlaygroundRunner.runGrammar(
-      grammar,
-      input,
-      ruleName: ruleName,
-      config: config,
-    );
+}) => () {
+  grammar.origins.rehashAfterIsolateTransfer();
+  return StaticPlaygroundRunner.runGrammar(
+    grammar,
+    input,
+    ruleName: ruleName,
+    config: config,
+  );
+};
 
 StaticPlaygroundResult Function() _buildStandalonePlaygroundJob(
   EvaluatedStandaloneParser standalone,
   ParserOriginMap origins,
   String input, {
   required StaticPlaygroundConfig config,
-}) =>
-    () => StaticPlaygroundRunner.runStandalone(
-      standalone,
-      input,
-      origins: origins,
-      config: config,
-    );
+}) => () {
+  origins.rehashAfterIsolateTransfer();
+  return StaticPlaygroundRunner.runStandalone(
+    standalone,
+    input,
+    origins: origins,
+    config: config,
+  );
+};
 
 OptimizerDiffWorkerOutput Function() _buildGrammarOptimizerDiffJob(
   EvaluatedGrammar grammar, {
   required bool includeBeforeAfterSvg,
   String? ruleName,
-}) =>
-    () => _computeGrammarOptimizerDiff(
-      grammar,
-      includeBeforeAfterSvg: includeBeforeAfterSvg,
-      ruleName: ruleName,
-    );
+}) => () {
+  grammar.origins.rehashAfterIsolateTransfer();
+  return _computeGrammarOptimizerDiff(
+    grammar,
+    includeBeforeAfterSvg: includeBeforeAfterSvg,
+    ruleName: ruleName,
+  );
+};
 
 OptimizerDiffWorkerOutput Function() _buildParserOptimizerDiffJob(
   Parser<dynamic> parser, {
   required ParserOriginMap origins,
   required String label,
   required bool includeBeforeAfterSvg,
-}) =>
-    () => _computeParserOptimizerDiff(
-      parser,
-      origins: origins,
-      label: label,
-      includeBeforeAfterSvg: includeBeforeAfterSvg,
-    );
+}) => () {
+  origins.rehashAfterIsolateTransfer();
+  return _computeParserOptimizerDiff(
+    parser,
+    origins: origins,
+    label: label,
+    includeBeforeAfterSvg: includeBeforeAfterSvg,
+  );
+};
 
 SampleGenerationResult Function() _buildGrammarSampleJob(
   EvaluatedGrammar grammar, {

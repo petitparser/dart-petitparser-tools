@@ -6,11 +6,23 @@ import { describe, it } from 'node:test';
 import { buildCodeLensSpecs } from '../src/codeLensFormat';
 import { findRuleAtPosition } from '../src/cursorMatch';
 import {
+  buildDartDebugLaunchConfiguration,
+  clampMaxDebugSteps,
+  DEFAULT_MAX_DEBUG_STEPS,
+  formatDebugStepAnnotation,
+  MAX_ALLOWED_DEBUG_STEPS,
+} from '../src/debugLaunchConfig';
+import {
   canConfigureFactoryForReason,
   evaluateLiveDartAccess,
   sanitizeLiveDartFactories,
 } from '../src/liveDartPolicy';
-import { InspectGrammarResult, looksLikePetitParserDart } from '../src/types';
+import {
+  InspectGrammarResult,
+  looksLikePetitParserDart,
+  PlaygroundDebugStepPayload,
+  PrepareDebugHarnessResult,
+} from '../src/types';
 import {
   clampScale,
   computeAnchoredZoom,
@@ -19,6 +31,16 @@ import {
   sanitizeSvgStyleText,
   shouldStartDrag,
 } from '../src/webview/canvasController';
+import {
+  buildSynchronizedInputSegments,
+  findFarthestFailureStepIndex,
+  findNearestStepIndexForProgressStep,
+  findNextBreakpointStepIndex,
+  findStepIndexForTraceId,
+  findWorstBacktrackCliff,
+  mapProgressXToStep,
+  offsetToLineColumn,
+} from '../src/webview/timeTravel';
 import {
   buildWebviewCsp,
   renderWebviewShell,
@@ -327,10 +349,45 @@ describe('CodeLens formatting with incoming and outgoing references', () => {
     });
     const titles = specs.map((s) => s.title);
     assert.ok(titles.includes('$(sparkle) Sample'));
+    assert.ok(titles.includes('$(debug-alt) Debug'));
     assert.ok(titles.includes('1 in · 0 out'));
     assert.ok(titles.includes('1 warning'));
     const refLens = specs.find((s) => s.title === '1 in · 0 out');
     assert.ok(refLens?.tooltip?.includes('2 call sites'));
+
+    const classSpecs = buildCodeLensSpecs('/repo/calc.dart', {
+      kind: 'grammarClass',
+      grammarName: 'CalcGrammar',
+      span: dummySpan,
+    });
+    assert.ok(
+      classSpecs.some(
+        (s) =>
+          s.title === '$(debug-alt) Debug in Dart' &&
+          s.command === 'petitparser.debugInDart',
+      ),
+    );
+    const mixinSpecs = buildCodeLensSpecs('/repo/calc.dart', {
+      kind: 'grammarMixin',
+      grammarName: 'CalcMixin',
+      span: dummySpan,
+    });
+    assert.equal(
+      mixinSpecs.some((s) => s.command === 'petitparser.debugInDart'),
+      false,
+    );
+    const standaloneSpecs = buildCodeLensSpecs('/repo/calc.dart', {
+      kind: 'standalone',
+      parserName: 'standaloneWord',
+      span: dummySpan,
+    });
+    assert.ok(
+      standaloneSpecs.some(
+        (s) =>
+          s.title === '$(debug-alt) Debug in Dart' &&
+          s.command === 'petitparser.debugInDart',
+      ),
+    );
   });
 
   it('includes incoming call-site counts on parameterized macros', () => {
@@ -410,5 +467,327 @@ describe('Live Dart Mode Workspace Trust, opt-in policy & factory sanitization',
     );
     assert.deepEqual(sanitizeLiveDartFactories(null), {});
     assert.deepEqual(sanitizeLiveDartFactories(['not', 'an', 'object']), {});
+  });
+});
+
+describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering', () => {
+  const sampleSteps: PlaygroundDebugStepPayload[] = [
+    {
+      index: 0,
+      step: 1,
+      traceId: 1,
+      phase: 'enter',
+      label: 'start',
+      ruleName: 'start',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+      outcome: 'pending',
+      ruleStack: ['start'],
+      visitCount: 1,
+      spanId: 0,
+    },
+    {
+      index: 1,
+      step: 2,
+      traceId: 2,
+      phase: 'enter',
+      label: 'branchA',
+      ruleName: 'branchA',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+      outcome: 'pending',
+      ruleStack: ['start', 'branchA'],
+      visitCount: 1,
+      spanId: 1,
+    },
+    {
+      index: 2,
+      step: 3,
+      traceId: 3,
+      phase: 'enter',
+      label: 'word',
+      ruleName: 'word',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+      outcome: 'pending',
+      ruleStack: ['start', 'branchA', 'word'],
+      visitCount: 1,
+      spanId: 2,
+    },
+    {
+      index: 3,
+      step: 4,
+      traceId: 3,
+      phase: 'exit',
+      label: 'word',
+      ruleName: 'word',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 5,
+      position: 5,
+      outcome: 'success',
+      ruleStack: ['start', 'branchA', 'word'],
+      visitCount: 1,
+      durationMicros: 12,
+      valuePreview: 'hello',
+      spanId: 2,
+    },
+    {
+      index: 4,
+      step: 5,
+      traceId: 2,
+      phase: 'exit',
+      label: 'branchA',
+      ruleName: 'branchA',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 5,
+      position: 5,
+      outcome: 'failure',
+      ruleStack: ['start', 'branchA'],
+      visitCount: 1,
+      durationMicros: 20,
+      failureMessage: '"!" expected',
+      spanId: 1,
+    },
+    {
+      index: 5,
+      step: 6,
+      traceId: 4,
+      phase: 'enter',
+      label: 'branchB',
+      ruleName: 'branchB',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+      outcome: 'pending',
+      ruleStack: ['start', 'branchB'],
+      visitCount: 1,
+      spanId: 3,
+    },
+    {
+      index: 6,
+      step: 7,
+      traceId: 5,
+      phase: 'enter',
+      label: 'word',
+      ruleName: 'word',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+      outcome: 'pending',
+      ruleStack: ['start', 'branchB', 'word'],
+      visitCount: 2,
+      spanId: 2,
+    },
+    {
+      index: 7,
+      step: 8,
+      traceId: 5,
+      phase: 'exit',
+      label: 'word',
+      ruleName: 'word',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 5,
+      position: 5,
+      outcome: 'success',
+      ruleStack: ['start', 'branchB', 'word'],
+      visitCount: 2,
+      durationMicros: 10,
+      valuePreview: 'hello',
+      spanId: 2,
+    },
+    {
+      index: 8,
+      step: 9,
+      traceId: 4,
+      phase: 'exit',
+      label: 'branchB',
+      ruleName: 'branchB',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 6,
+      position: 6,
+      outcome: 'success',
+      ruleStack: ['start', 'branchB'],
+      visitCount: 1,
+      durationMicros: 18,
+      valuePreview: 'hello?',
+      spanId: 3,
+    },
+    {
+      index: 9,
+      step: 10,
+      traceId: 1,
+      phase: 'exit',
+      label: 'start',
+      ruleName: 'start',
+      isRule: true,
+      startPosition: 0,
+      endPosition: 6,
+      position: 6,
+      outcome: 'success',
+      ruleStack: ['start'],
+      visitCount: 1,
+      durationMicros: 45,
+      valuePreview: 'hello?',
+      spanId: 0,
+    },
+  ];
+
+  it('locates farthest failure, worst backtrack cliff, rule breakpoints, trace IDs, and progress scrub positions', () => {
+    assert.equal(findFarthestFailureStepIndex(sampleSteps, null), 4);
+    assert.equal(findFarthestFailureStepIndex([], null), null);
+
+    // Worst backtrack cliff: step 4 (branchA exit @ 5) -> step 5 (branchB enter @ 0), drop = 5!
+    const cliff = findWorstBacktrackCliff(sampleSteps);
+    assert.ok(cliff);
+    assert.equal(cliff.index, 5);
+    assert.equal(cliff.fromPosition, 5);
+    assert.equal(cliff.toPosition, 0);
+    assert.equal(cliff.drop, 5);
+
+    // Break on rule `word`: enters at index 2 and index 6
+    const bps = new Set(['word']);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, null, bps, 'forward'), 2);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, 2, bps, 'forward'), 6);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, 6, bps, 'forward'), null);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, 9, bps, 'backward'), 6);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, 6, bps, 'backward'), 2);
+    assert.equal(findNextBreakpointStepIndex(sampleSteps, 2, bps, 'backward'), null);
+
+    // Trace ID lookup prefers exit step
+    assert.equal(findStepIndexForTraceId(sampleSteps, 3), 3);
+    assert.equal(findStepIndexForTraceId(sampleSteps, 999), null);
+
+    // Progress SVG scrub math + binary search
+    assert.equal(mapProgressXToStep(44, 44, 500, 10), 0);
+    assert.equal(mapProgressXToStep(294, 44, 500, 10), 5);
+    assert.equal(mapProgressXToStep(999, 44, 500, 10), 10);
+    assert.equal(findNearestStepIndexForProgressStep(sampleSteps, 6), 5);
+    assert.equal(findNearestStepIndexForProgressStep([], 3), null);
+  });
+
+  it('builds lossless synchronized input segments layering heatmap, matched/failed range, and cursor', () => {
+    const input = 'hello?';
+    const heatmap = [{ start: 0, end: 5, intensity: 3, redundantVisits: 2 }];
+
+    // Exit success of word [0..5]: matched range + heatmap + cursor at offset 5
+    const okView = buildSynchronizedInputSegments(input, heatmap, sampleSteps[3]);
+    assert.equal(okView.segments.map((s) => s.text).join(''), input);
+    assert.equal(okView.cursorOffset, 5);
+    assert.equal(okView.cursorAtEnd, false);
+    assert.equal(okView.segments[0].heatLevel, 3);
+    assert.equal(okView.segments[0].rangeKind, 'matched');
+    assert.equal(okView.segments[1].cursorBefore, true);
+    assert.equal(okView.segments[1].text, '?');
+
+    // Exit success of start [0..6]: cursor at EOF
+    const eofView = buildSynchronizedInputSegments(input, heatmap, sampleSteps[9]);
+    assert.equal(eofView.segments.map((s) => s.text).join(''), input);
+    assert.equal(eofView.cursorAtEnd, true);
+
+    // Empty input edge case
+    const emptyView = buildSynchronizedInputSegments('', [], sampleSteps[0]);
+    assert.deepEqual(emptyView.segments, []);
+    assert.equal(emptyView.cursorAtEnd, true);
+
+    // Multiline line:column helper
+    assert.deepEqual(offsetToLineColumn('ab\ncd\r\nef', 4), { line: 2, column: 2 });
+    assert.deepEqual(offsetToLineColumn('ab\ncd\r\nef', 7), { line: 3, column: 1 });
+  });
+});
+
+describe('Level 2 Debug in Dart launch configuration & step decoration formatting', () => {
+  it('builds Dart-Code launch configuration and validates ineligible targets', () => {
+    const prepared: PrepareDebugHarnessResult = {
+      eligible: true,
+      scriptPath: '/repo/.dart_tool/petitparser_ide/debug_1234abcd.dart',
+      workingDirectory: '/repo',
+      packageConfigPath: '/repo/.dart_tool/package_config.json',
+      targetLabel: 'CalcGrammar.expr',
+      libraryPath: '/repo/lib/calc.dart',
+      hasUnsavedChanges: false,
+      unsavedFiles: [],
+      eligibility: {
+        eligible: true,
+        targetKind: 'grammar',
+        targetLabel: 'CalcGrammar.expr',
+        libraryImportUri: 'package:repo/calc.dart',
+        factoryKey: 'package:repo/calc.dart#CalcGrammar',
+        suggestedFactories: [],
+        hasUnsavedChanges: false,
+        unsavedFiles: [],
+        hasFlutterImport: false,
+      },
+    };
+    const cfg = buildDartDebugLaunchConfiguration(prepared);
+    assert.equal(cfg.type, 'dart');
+    assert.equal(cfg.request, 'launch');
+    assert.equal(cfg.name, 'PetitParser Debug: CalcGrammar.expr');
+    assert.equal(cfg.program, prepared.scriptPath);
+    assert.equal(cfg.cwd, '/repo');
+    assert.equal(cfg.console, 'debugConsole');
+
+    assert.throws(() =>
+      buildDartDebugLaunchConfiguration({ ...prepared, eligible: false }),
+    );
+  });
+
+  it('clamps maxDebugSteps safely and formats inline editor step annotations', () => {
+    assert.equal(clampMaxDebugSteps(undefined), DEFAULT_MAX_DEBUG_STEPS);
+    assert.equal(clampMaxDebugSteps(Number.NaN), DEFAULT_MAX_DEBUG_STEPS);
+    assert.equal(clampMaxDebugSteps(-5), 0);
+    assert.equal(clampMaxDebugSteps(0), 0);
+    assert.equal(clampMaxDebugSteps(50000), 50000);
+    assert.equal(clampMaxDebugSteps(9999999), MAX_ALLOWED_DEBUG_STEPS);
+
+    const enterText = formatDebugStepAnnotation({
+      stepIndex: 0,
+      totalSteps: 10,
+      label: 'expr',
+      phase: 'enter',
+      outcome: 'pending',
+      startPosition: 0,
+      endPosition: 0,
+      position: 0,
+    });
+    assert.ok(enterText.includes('Step 1/10'));
+    assert.ok(enterText.includes('ENTER expr @ 0'));
+
+    const okText = formatDebugStepAnnotation({
+      stepIndex: 3,
+      totalSteps: 10,
+      label: 'word',
+      phase: 'exit',
+      outcome: 'success',
+      startPosition: 0,
+      endPosition: 5,
+      position: 5,
+      valuePreview: 'hello',
+    });
+    assert.ok(okText.includes('OK word [0..5] => hello'));
+
+    const failText = formatDebugStepAnnotation({
+      stepIndex: 4,
+      totalSteps: 10,
+      label: 'branchA',
+      phase: 'exit',
+      outcome: 'failure',
+      startPosition: 0,
+      endPosition: 5,
+      position: 5,
+      failureMessage: '"!" expected',
+    });
+    assert.ok(failText.includes('FAIL branchA @ 5: "!" expected'));
   });
 });

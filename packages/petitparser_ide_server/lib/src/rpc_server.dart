@@ -276,6 +276,26 @@ final class PetitParserRpcServer {
       return service.disposeLiveDartRunners();
     });
 
+    _registerTracked('petitparser/prepareDebugHarness', (map, _) {
+      return service.prepareDebugHarness(
+        filePath: _reqString(map, 'filePath'),
+        input: _optString(map, 'input') ?? '',
+        grammarName: _optString(map, 'grammarName'),
+        ruleName: _optString(map, 'ruleName'),
+        parserName: _optString(map, 'parserName'),
+        allowLiveDart: _optBool(map, 'allowLiveDart') ?? false,
+        factoryExpression: _optString(map, 'factoryExpression'),
+        factories: _optStringMap(map, 'factories'),
+        optimized: _optBool(map, 'optimized') ?? false,
+      );
+    });
+
+    _registerTracked('petitparser/cleanupDebugHarness', (map, _) {
+      return service.cleanupDebugHarness(
+        scriptPath: _optString(map, 'scriptPath'),
+      );
+    });
+
     _registerTracked('petitparser/runPlayground', (map, cancelToken) {
       final timeoutMs = _optInt(map, 'timeoutMs');
       return service.runPlayground(
@@ -293,6 +313,7 @@ final class PetitParserRpcServer {
         maxSteps: _optInt(map, 'maxSteps') ?? 100000,
         maxTraceNodes: _optInt(map, 'maxTraceNodes') ?? 4000,
         maxProgressPoints: _optInt(map, 'maxProgressPoints') ?? 360,
+        maxDebugSteps: _optInt(map, 'maxDebugSteps') ?? 20000,
         timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
         cancelToken: cancelToken,
       );

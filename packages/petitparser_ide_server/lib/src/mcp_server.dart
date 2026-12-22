@@ -319,6 +319,12 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             'maxSteps': Schema.int(
               description: 'Hard parser step budget cap (default 100000).',
             ),
+            'maxDebugSteps': Schema.int(
+              description:
+                  'Maximum chronological time-travel debugger step events to '
+                  'include (default 0 to keep agent payloads compact; set > 0 '
+                  'to return debugSteps and debugSpans).',
+            ),
           },
           required: ['filePath', 'input'],
         ),
@@ -345,6 +351,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
           optimized: args['optimized'] as bool? ?? false,
           labeledOnly: args['labeledOnly'] as bool? ?? true,
           maxSteps: args['maxSteps'] as int? ?? 100000,
+          maxDebugSteps: args['maxDebugSteps'] as int? ?? 0,
         );
       }),
     );

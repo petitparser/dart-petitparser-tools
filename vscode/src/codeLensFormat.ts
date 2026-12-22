@@ -17,7 +17,7 @@ export function buildCodeLensSpecs(
 ): CodeLensCommandSpec[] {
   if (item.kind === 'grammarClass' || item.kind === 'grammarMixin') {
     const target = { filePath, grammarName: item.grammarName };
-    return [
+    const specs: CodeLensCommandSpec[] = [
       {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
@@ -45,6 +45,16 @@ export function buildCodeLensSpecs(
         tooltip: 'Synthesize valid sample inputs for this parser in the Playground',
       },
     ];
+    if (item.kind === 'grammarClass') {
+      specs.push({
+        title: '$(debug-alt) Debug in Dart',
+        command: 'petitparser.debugInDart',
+        arguments: [target],
+        tooltip:
+          'Launch native Dart-Code breakpoint debugging for this GrammarDefinition',
+      });
+    }
+    return specs;
   }
 
   if (item.kind === 'production') {
@@ -75,6 +85,13 @@ export function buildCodeLensSpecs(
         command: 'petitparser.generateSample',
         arguments: [target],
         tooltip: 'Synthesize valid sample inputs for this production in the Playground',
+      },
+      {
+        title: '$(debug-alt) Debug',
+        command: 'petitparser.debugInDart',
+        arguments: [target],
+        tooltip:
+          'Launch native Dart-Code breakpoint debugging starting at this production',
       },
     ];
 
@@ -164,6 +181,13 @@ export function buildCodeLensSpecs(
         command: 'petitparser.generateSample',
         arguments: [target],
         tooltip: 'Synthesize valid sample inputs for this parser in the Playground',
+      },
+      {
+        title: '$(debug-alt) Debug in Dart',
+        command: 'petitparser.debugInDart',
+        arguments: [target],
+        tooltip:
+          'Launch native Dart-Code breakpoint debugging for this standalone parser',
       },
     ];
   }

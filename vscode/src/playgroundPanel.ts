@@ -2,11 +2,20 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import {
+  clampMaxDebugSteps,
+  DEFAULT_MAX_DEBUG_STEPS,
+  formatDebugStepAnnotation,
+} from './debugLaunchConfig';
+import {
   canConfigureFactoryForReason,
   evaluateLiveDartAccess,
   sanitizeLiveDartFactories,
 } from './liveDartPolicy';
-import { revealSpan } from './navigation';
+import {
+  clearDebugHighlight,
+  highlightDebugSpan,
+  revealSpan,
+} from './navigation';
 import {
   JsonRpcError,
   RPC_ERROR_CANCELLED,
@@ -18,6 +27,8 @@ import {
   GenerateSamplesResult,
   InspectGrammarResult,
   LiveDartEligibilityResult,
+  PlaygroundDebugStepOutcome,
+  PlaygroundDebugStepPhase,
   PlaygroundMode,
   PlaygroundResult,
   SpanPayload,
@@ -55,7 +66,29 @@ type IncomingPlaygroundMessage =
   | { type: 'generateSample' }
   | { type: 'selectGeneratedSample'; index: number }
   | { type: 'saveAsTest'; input?: string }
+  | { type: 'debugInDart'; input?: string }
+  | {
+      type: 'debugStepChanged';
+      span?: SpanPayload;
+      stepIndex: number;
+      totalSteps: number;
+      label: string;
+      phase: PlaygroundDebugStepPhase;
+      outcome: PlaygroundDebugStepOutcome;
+      startPosition: number;
+      endPosition: number;
+      position: number;
+      failureMessage?: string;
+      valuePreview?: string;
+    }
+  | { type: 'debugClear' }
   | { type: 'jumpToSpan'; span: SpanPayload };
+
+export type PlaygroundDebugInDartHandler = (req: {
+  target: VisualizerTarget;
+  input: string;
+  optimized: boolean;
+}) => Promise<void>;
 
 export class PlaygroundPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -80,11 +113,32 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   private sampleSeed = 42;
   private webviewReady = false;
   private pendingGenerateAfterReady = false;
+  private debugInDartHandler: PlaygroundDebugInDartHandler | null = null;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly serverClient: PetitParserServerClient,
   ) {}
+
+  setDebugInDartHandler(handler: PlaygroundDebugInDartHandler): void {
+    this.debugInDartHandler = handler;
+  }
+
+  get isSessionLiveDartApproved(): boolean {
+    return this.sessionLiveDartApproved;
+  }
+
+  approveSessionLiveDart(): void {
+    this.sessionLiveDartApproved = true;
+  }
+
+  get currentInput(): string {
+    return this.state.input;
+  }
+
+  get currentOptimized(): boolean {
+    return this.state.optimized;
+  }
 
   get isOpen(): boolean {
     return this.panel !== null;
@@ -141,6 +195,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         this.activeRunHandle = null;
         this.activeGenerateHandle?.cancel();
         this.activeGenerateHandle = null;
+        clearDebugHighlight();
         this.panel = null;
         this.webviewReady = false;
         this.pendingGenerateAfterReady = false;
@@ -334,17 +389,18 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       await this.executeRun();
       return;
     }
-    if (this.state.mode === 'live') {
-      await this.executeRun();
-    }
+    await this.executeRun();
   }
 
-  async configureLiveDartFactory(targetOverride?: VisualizerTarget): Promise<void> {
+  async configureLiveDartFactory(
+    targetOverride?: VisualizerTarget,
+    options: { switchPlaygroundToLive?: boolean } = {},
+  ): Promise<boolean> {
     if (!vscode.workspace.isTrusted) {
       void vscode.window.showWarningMessage(
         'Workspace Trust is required to configure petitparser.liveDart.factories.',
       );
-      return;
+      return false;
     }
 
     const filePath = targetOverride?.filePath ?? this.state.filePath;
@@ -352,7 +408,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       void vscode.window.showInformationMessage(
         'Open a PetitParser Dart file or the Playground first to configure a Live Dart factory.',
       );
-      return;
+      return false;
     }
 
     try {
@@ -395,9 +451,10 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         title: `Configure Live Dart Factory (${eligibility.targetLabel})`,
         placeHolder: `Choose or enter a Dart expression for ${eligibility.factoryKey}`,
       });
-      if (!picked) return;
+      if (!picked) return false;
 
       const updated: Record<string, string> = { ...factories };
+      let savedFactory = false;
       if (picked.action === 'remove') {
         delete updated[eligibility.factoryKey];
       } else {
@@ -412,10 +469,11 @@ export class PlaygroundPanelManager implements vscode.Disposable {
                 ? 'Factory expression cannot be empty.'
                 : null,
           });
-          if (!expr) return;
+          if (!expr) return false;
         }
-        if (!expr) return;
+        if (!expr) return false;
         updated[eligibility.factoryKey] = expr.trim();
+        savedFactory = true;
       }
 
       const config = vscode.workspace.getConfiguration('petitparser.liveDart');
@@ -431,19 +489,26 @@ export class PlaygroundPanelManager implements vscode.Disposable {
           : `Saved Live Dart factory for ${eligibility.factoryKey}.`,
       );
 
-      if (this.panel && path.resolve(this.state.filePath) === path.resolve(filePath)) {
+      if (
+        (options.switchPlaygroundToLive ?? true) &&
+        this.panel &&
+        path.resolve(this.state.filePath) === path.resolve(filePath)
+      ) {
         await this.requestSwitchMode('live');
       }
+      return savedFactory;
     } catch (err) {
       void vscode.window.showErrorMessage(
         `Failed to configure Live Dart factory: ${err instanceof Error ? err.message : String(err)}`,
       );
+      return false;
     }
   }
 
   dispose(): void {
     this.activeRunHandle?.cancel();
     this.activeGenerateHandle?.cancel();
+    clearDebugHighlight();
     this.panel?.dispose();
     this.panel = null;
   }
@@ -539,6 +604,49 @@ export class PlaygroundPanelManager implements vscode.Disposable {
           await this.executeRun();
         }
         await this.saveCurrentSampleAsTest();
+        break;
+      case 'debugInDart':
+        if (msg.input !== undefined) {
+          this.state.input = msg.input;
+        }
+        if (this.debugInDartHandler && this.state.filePath) {
+          await this.debugInDartHandler({
+            target: {
+              filePath: this.state.filePath,
+              grammarName: this.state.grammarName,
+              ruleName: this.state.ruleName,
+              parserName: this.state.parserName,
+            },
+            input: this.state.input,
+            optimized: this.state.optimized,
+          });
+        }
+        break;
+      case 'debugStepChanged':
+        if (msg.span) {
+          const annotation = formatDebugStepAnnotation({
+            stepIndex: msg.stepIndex,
+            totalSteps: msg.totalSteps,
+            label: msg.label,
+            phase: msg.phase,
+            outcome: msg.outcome,
+            startPosition: msg.startPosition,
+            endPosition: msg.endPosition,
+            position: msg.position,
+            failureMessage: msg.failureMessage,
+            valuePreview: msg.valuePreview,
+          });
+          await highlightDebugSpan(msg.span, {
+            outcome: msg.outcome,
+            annotation,
+            preserveFocus: true,
+          }).catch(() => undefined);
+        } else {
+          clearDebugHighlight();
+        }
+        break;
+      case 'debugClear':
+        clearDebugHighlight();
         break;
       case 'jumpToSpan':
         await revealSpan(msg.span);
@@ -785,6 +893,13 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       .get<boolean>('allowLiveDart', false);
   }
 
+  private getMaxDebugSteps(): number {
+    const raw = vscode.workspace
+      .getConfiguration('petitparser.playground')
+      .get<number>('maxDebugSteps', DEFAULT_MAX_DEBUG_STEPS);
+    return clampMaxDebugSteps(raw);
+  }
+
   private getLiveDartFactories(): Record<string, string> {
     const raw = vscode.workspace
       .getConfiguration('petitparser.liveDart')
@@ -945,6 +1060,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
     if (!this.panel || !this.state.filePath) return;
     this.activeRunHandle?.cancel();
     this.lastResult = null;
+    clearDebugHighlight();
     const runId = ++this.runCounter;
 
     // Enforce Workspace Trust & opt-in before every Live Dart execution.
@@ -1021,6 +1137,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
         factories,
         optimized: this.state.optimized,
         labeledOnly: this.state.labeledOnly,
+        maxDebugSteps: this.getMaxDebugSteps(),
       });
       this.activeRunHandle = handle;
       const result = await handle.promise;
@@ -1301,6 +1418,163 @@ export class PlaygroundPanelManager implements vscode.Disposable {
   font-size: 12px;
   margin-top: 6px;
 }
+.pp-dbg-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--pp-border);
+  background: var(--pp-surface-bg);
+  font-size: 12px;
+  flex: none;
+}
+.pp-dbg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pp-dbg-slider {
+  flex: 1 1 140px;
+  min-width: 100px;
+  accent-color: var(--pp-accent);
+  cursor: pointer;
+}
+.pp-dbg-counter {
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  color: var(--pp-muted-fg);
+  white-space: nowrap;
+}
+.pp-dbg-note {
+  font-size: 11px;
+  color: var(--pp-warning);
+}
+.pp-dbg-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--pp-border);
+  background: var(--pp-panel-bg);
+  font-size: 12px;
+  flex: none;
+}
+.pp-dbg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pp-dbg-input-box {
+  font-family: var(--pp-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 6px 8px;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  background: var(--pp-surface-bg);
+  max-height: 92px;
+  overflow: auto;
+  line-height: 1.55;
+}
+.pp-dbg-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  vertical-align: text-bottom;
+  background: var(--pp-accent);
+  margin: 0 1px 0 -1px;
+  border-radius: 1px;
+}
+.pp-dbg-range-matched {
+  outline: 1px solid var(--pp-success);
+  border-bottom: 2px solid var(--pp-success);
+}
+.pp-dbg-range-matched:not([class*="pp-heat-"]) {
+  background: color-mix(in srgb, var(--pp-success) 22%, transparent);
+}
+.pp-dbg-range-failed {
+  outline: 1px solid var(--pp-danger);
+  border-bottom: 2px solid var(--pp-danger);
+}
+.pp-dbg-range-failed:not([class*="pp-heat-"]) {
+  background: color-mix(in srgb, var(--pp-danger) 24%, transparent);
+}
+.pp-dbg-range-active {
+  border-bottom: 2px solid var(--pp-accent);
+}
+.pp-dbg-range-active:not([class*="pp-heat-"]) {
+  background: color-mix(in srgb, var(--pp-accent) 20%, transparent);
+}
+.pp-dbg-stack {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+}
+.pp-dbg-frame {
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--pp-border);
+  border-radius: 3px;
+  background: var(--pp-surface-bg);
+  color: var(--pp-fg);
+}
+.pp-dbg-frame-top {
+  border-color: var(--pp-accent);
+  font-weight: 600;
+}
+.pp-dbg-frame-bp {
+  border-color: var(--pp-danger);
+}
+.pp-dbg-bp-chip {
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--pp-danger);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--pp-danger) 14%, transparent);
+  color: var(--pp-fg);
+}
+.pp-trace-row {
+  cursor: pointer;
+}
+.pp-trace-row-active {
+  background: color-mix(in srgb, var(--pp-accent) 22%, transparent);
+  outline: 1px solid var(--pp-accent);
+}
+.pp-bp-dot {
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--pp-border);
+  background: transparent;
+  color: var(--pp-muted-fg);
+  font-size: 9px;
+  line-height: 1;
+}
+.pp-bp-dot-active {
+  border-color: var(--pp-danger);
+  background: var(--pp-danger);
+  color: #ffffff;
+}
+.pp-progress-scrubbable {
+  cursor: crosshair;
+  touch-action: none;
+}
+.pp-dbg-fail-text {
+  color: var(--pp-danger);
+  font-family: var(--pp-font-mono);
+}
+.pp-dbg-val-text {
+  color: var(--pp-muted-fg);
+  font-family: var(--pp-font-mono);
+}
 `;
 
     const bodyHtml = `
@@ -1334,6 +1608,7 @@ export class PlaygroundPanelManager implements vscode.Disposable {
       <label for="pg-labeled-only">Labeled rules only</label>
     </span>
     <button type="button" id="pg-run" class="pp-primary">Run</button>
+    <button type="button" id="pg-debug-dart" title="Launch native Dart-Code breakpoint debugging in .dart_tool/petitparser_ide/ with the current target, rule, factory, and sample input">Debug in Dart</button>
   </div>
 </header>
 
@@ -1363,6 +1638,39 @@ export class PlaygroundPanelManager implements vscode.Disposable {
 <div id="pg-transparency" class="pp-banner pp-banner-warning" hidden></div>
 <div id="pg-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
 <div id="pg-summary" class="pp-summary-strip" aria-live="polite">Ready</div>
+
+<section id="pg-dbg-bar" class="pp-dbg-bar" aria-label="Time-travel parser debugger" hidden>
+  <div class="pp-dbg-row">
+    <button type="button" id="pg-dbg-first" title="Jump to first recorded step">|◀</button>
+    <button type="button" id="pg-dbg-prev" title="Step backward (Alt+Left)">◀</button>
+    <input type="range" id="pg-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
+    <button type="button" id="pg-dbg-next" title="Step forward (Alt+Right)">▶</button>
+    <button type="button" id="pg-dbg-last" title="Jump to last recorded step">▶|</button>
+    <span id="pg-dbg-counter" class="pp-dbg-counter">Scrub 0 steps</span>
+    <button type="button" id="pg-dbg-farthest-fail" title="Jump to farthest failure step">Farthest Failure</button>
+    <button type="button" id="pg-dbg-worst-cliff" title="Jump to worst backtracking cliff">Worst Cliff</button>
+    <button type="button" id="pg-dbg-exit" title="Exit time-travel mode and clear Dart editor highlight" hidden>Exit</button>
+  </div>
+  <div class="pp-dbg-row">
+    <span class="pp-field">
+      <label for="pg-dbg-bp-rule">Break on rule</label>
+      <select id="pg-dbg-bp-rule">
+        <option value="">Select rule...</option>
+      </select>
+    </span>
+    <button type="button" id="pg-dbg-bp-toggle" title="Toggle breakpoint on selected rule">Toggle Breakpoint</button>
+    <button type="button" id="pg-dbg-bp-prev" title="Continue backward to previous rule breakpoint" disabled>◀● Prev BP</button>
+    <button type="button" id="pg-dbg-bp-next" title="Continue forward to next rule breakpoint" disabled>Next BP ●▶</button>
+    <div id="pg-dbg-bp-list" class="pp-chip-list"></div>
+    <span id="pg-dbg-note" class="pp-dbg-note" hidden></span>
+  </div>
+</section>
+
+<section id="pg-dbg-inspector" class="pp-dbg-inspector" aria-label="Time-travel step inspector" hidden>
+  <div id="pg-dbg-meta" class="pp-dbg-meta-row"></div>
+  <div id="pg-dbg-input" class="pp-dbg-input-box" aria-label="Synchronized input cursor, matched or failed range, and backtrack heatmap"></div>
+  <div id="pg-dbg-stack" class="pp-dbg-stack" aria-label="Active rule call stack"></div>
+</section>
 
 <div class="pp-tablist pp-pg-tablist" role="tablist" aria-label="Playground diagnostics" id="pg-tablist">
   <button type="button" role="tab" id="pg-tab-result" data-tab="result" aria-selected="true" tabindex="0">Result</button>

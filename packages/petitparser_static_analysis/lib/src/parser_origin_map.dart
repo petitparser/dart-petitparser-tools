@@ -258,6 +258,38 @@ final class ParserOriginMap {
     return spanFor(parent);
   }
 
+  /// Rebuilds all identity-hashed collections in place after crossing a Dart
+  /// `Isolate` boundary.
+  ///
+  /// Dart's `Isolate` message transfer preserves object identity (`identical`)
+  /// across the copied graph, but `Map.identity()` and `Set.identity()` retain
+  /// stale bucket indices from the sending isolate's identity hash codes.
+  void rehashAfterIsolateTransfer() {
+    _rehashMap(nodeOrigins);
+    _rehashSet(ruleWrappers);
+    _rehashMap(ruleKeyForWrapper);
+    _rehashMap(childOrigins);
+    _rehashMap(settableOrigins);
+    _rehashMap(resolvableOrigins);
+    _rehashSet(syntheticNodes);
+  }
+
+  static void _rehashMap<K, V>(Map<K, V> map) {
+    if (map.isEmpty) return;
+    final entries = map.entries.toList(growable: false);
+    map
+      ..clear()
+      ..addEntries(entries);
+  }
+
+  static void _rehashSet<E>(Set<E> set) {
+    if (set.isEmpty) return;
+    final items = set.toList(growable: false);
+    set
+      ..clear()
+      ..addAll(items);
+  }
+
   /// Returns the [AstSpan] for [node] in [filePath].
   static AstSpan spanOf(String filePath, AstNode node, {String? label}) =>
       AstSpan.fromEntity(filePath, node, label: label);
