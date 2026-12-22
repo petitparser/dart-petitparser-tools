@@ -24,6 +24,10 @@ Shared pure-Dart static analysis core for PetitParser tooling. Zero `analysis_se
 - `RailroadSvgRenderer`: Direct-from-`Parser` compositional Railroad SVG renderer stopping at identity-checked production boundaries (`data-rule`, `data-origin-id`), deduplicated `<style>`, and zero inline hex colors (`--pp-*` CSS variables with light fallbacks).
 - `DependencyGraphModel` & `FastLayeredLayout`: Rule dependency graph with Tarjan SCC cycle detection (`package:more/graph.dart`), `±1`/`±2`/All neighborhood focus scoping, scalable `FastLayeredLayout` (`maxDummyNodes = 2000`, `6`/`12` barycenter sweeps, `overlapRemovalCutoff = 150`) alongside `stress`/`tree`/`radial` layouts, theme-aware SVGs with namespaced `<marker>` IDs, plus Graphviz DOT and Mermaid exporters.
 
+### Static Mode Playground & Program-Wide Discovery
+- `StaticPlaygroundRunner` & `CompiledStaticPlayground`: Single-pass fused `callCC` instrumentation with swappable session slots and a 3-stage safety pipeline (Stage 1 static fatal-lint gate blocking `left_recursion`/`nullable_repeater`, Stage 2 step-budgeted instrumented pass preserving partial diagnostics on abort, Stage 3 clean uninstrumented timing pass), producing Result (full vs. partial match), collapsible Trace tree, leaf-level farthest-failure Diagnose stacks, recursive `activeDepth == 0` inclusive Profile, Backtrack hotspots + coalesced Input Heatmap runs, and extrema-downsampled Progress timeline + theme-aware Progress SVG.
+- `ParserDiscovery`: Discovers all independent and inline-instantiated parsers across one or more libraries (`GrammarDefinition`s, mixins, top-level/class parsers, local variables, loops, closures, `.parse()` / `.build()` calls), resolves intra-file and cross-file dependencies, groups independent `ParserCluster`s, and produces categorized correctness/performance/architecture/verification recommendations.
+
 ## Structured Graph Checks over `Analyzer`: Why & How to Update
 
 ### Why we built thin structured checks directly over `Analyzer`

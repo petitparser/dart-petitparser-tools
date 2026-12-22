@@ -112,6 +112,18 @@ final class EvaluatedGrammar {
       startRuleKey == null ? null : rules[startRuleKey];
 }
 
+/// Structural declaration or instantiation site of an
+/// [EvaluatedStandaloneParser].
+enum StandaloneParserKind {
+  topLevelVariable,
+  topLevelFunction,
+  classField,
+  classMethod,
+  localVariable,
+  inlineInvocation,
+  grammarBuildCall,
+}
+
 /// An evaluated standalone `Parser` root outside `GrammarDefinition`.
 final class EvaluatedStandaloneParser {
   EvaluatedStandaloneParser({
@@ -123,6 +135,10 @@ final class EvaluatedStandaloneParser {
     this.ignoredUnnecessaryResolvables = const {},
     required this.unresolvedUserSettables,
     required this.skippedActionKinds,
+    this.kind = StandaloneParserKind.topLevelVariable,
+    this.enclosingName,
+    this.isInsideLoop = false,
+    this.isRebuiltPerCall = false,
   });
 
   /// Variable, function, or call label for reporting.
@@ -153,6 +169,19 @@ final class EvaluatedStandaloneParser {
 
   /// Action/opaque kinds encountered during evaluation.
   final Set<String> skippedActionKinds;
+
+  /// Kind of declaration or inline instantiation site.
+  final StandaloneParserKind kind;
+
+  /// Enclosing class, mixin, method, or function name (if any).
+  final String? enclosingName;
+
+  /// `true` when constructed or invoked inside a loop (`for`/`while`/`do`).
+  final bool isInsideLoop;
+
+  /// `true` when constructed freshly inside a non-parser-returning executable
+  /// body or closure on every call instead of being cached.
+  final bool isRebuiltPerCall;
 }
 
 /// Result of symbolically evaluating all PetitParser grammars and standalone
@@ -182,21 +211,38 @@ final class SymbolicEvaluationResult {
 final class SymbolicParserEvaluator {
   /// Evaluates [unit] (and optional sibling [allUnits] from `RuleContext` so
   /// `part` files and same-library mixins resolve completely).
+  ///
+  /// Pass additional resolved [supplementaryUnits] from imported libraries
+  /// (e.g., via `AnalysisSession.getResolvedLibrary` in `petitparser_ide_server`)
+  /// to resolve cross-library `mixin ... on GrammarDefinition` hierarchies,
+  /// base `GrammarDefinition` classes, and imported helper parsers without
+  /// emitting declarations from those imported libraries as top-level results.
   static SymbolicEvaluationResult evaluate(
     CompilationUnit unit, {
     Iterable<CompilationUnit>? allUnits,
+    Iterable<CompilationUnit> supplementaryUnits = const [],
+    bool includeInlineCodeParsers = false,
   }) {
-    final units = allUnits == null ? [unit] : allUnits.toList(growable: false);
-    final index = _LibraryAstIndex.build(units);
-    final runner = _EvaluatorSession(index);
+    final primaryUnits = allUnits == null
+        ? [unit]
+        : allUnits.toList(growable: false);
+    final index = _LibraryAstIndex.build(
+      primaryUnits,
+      supplementaryUnits: supplementaryUnits.toList(growable: false),
+    );
+    final runner = _EvaluatorSession(
+      index,
+      includeInlineCodeParsers: includeInlineCodeParsers,
+    );
     return runner.evaluateAll();
   }
 }
 
-/// Indexed AST declarations across all units of a library (defining unit +
-/// `part` files).
+/// Indexed AST declarations across all primary units of a library (defining
+/// unit + `part` files) plus optional cross-library [supplementaryUnits].
 final class _LibraryAstIndex {
   _LibraryAstIndex._({
+    required this.primaryUnits,
     required this.units,
     required this.unitPaths,
     required this.classes,
@@ -215,6 +261,7 @@ final class _LibraryAstIndex {
     required this.externallyReferencedMethods,
   });
 
+  final List<CompilationUnit> primaryUnits;
   final List<CompilationUnit> units;
   final Map<CompilationUnit, String> unitPaths;
   final Map<ClassElement, ClassDeclaration> classes;
@@ -245,7 +292,17 @@ final class _LibraryAstIndex {
   /// `build(start: d.rule)` or `ref0(d.rule)` outside the class).
   final Set<MethodElement> externallyReferencedMethods;
 
-  static _LibraryAstIndex build(List<CompilationUnit> units) {
+  static _LibraryAstIndex build(
+    List<CompilationUnit> primaryUnits, {
+    List<CompilationUnit> supplementaryUnits = const [],
+  }) {
+    final seenUnits = Set<CompilationUnit>.identity();
+    final units = <CompilationUnit>[
+      for (final unit in primaryUnits)
+        if (seenUnits.add(unit)) unit,
+      for (final unit in supplementaryUnits)
+        if (seenUnits.add(unit)) unit,
+    ];
     final unitPaths = <CompilationUnit, String>{};
     final classes = <ClassElement, ClassDeclaration>{};
     final mixins = <MixinElement, MixinDeclaration>{};
@@ -338,6 +395,7 @@ final class _LibraryAstIndex {
     }
 
     return _LibraryAstIndex._(
+      primaryUnits: primaryUnits,
       units: units,
       unitPaths: unitPaths,
       classes: classes,
@@ -603,9 +661,10 @@ final class _MacroInstance {
 }
 
 final class _EvaluatorSession {
-  _EvaluatorSession(this.index);
+  _EvaluatorSession(this.index, {this.includeInlineCodeParsers = false});
 
   final _LibraryAstIndex index;
+  final bool includeInlineCodeParsers;
   final ParserOriginMap origins = ParserOriginMap();
 
   // Per-root mutable state reset before evaluating each grammar / standalone
@@ -626,6 +685,11 @@ final class _EvaluatorSession {
   // Per-session AST-node-keyed synthetic callbacks and sentinels so distinct
   // call sites never collide even under compiler closure canonicalization,
   // while re-evaluating the exact same AST node preserves equality.
+  //
+  // Callbacks are created via top-level factories capturing only an integer ID
+  // so evaluated `Parser` graphs retain zero AST/AnalysisSession references and
+  // are 100% sendable across Dart `Isolate` boundaries.
+  int _nextCallbackId = 1;
   final Map<AstNode, bool Function(dynamic)> _whereCallbacks = Map.identity();
   final Map<AstNode, Object? Function(dynamic)> _mapCallbacks = Map.identity();
   final Map<AstNode, ContinuationHandler<dynamic, Object?>> _callCcHandlers =
@@ -638,7 +702,7 @@ final class _EvaluatorSession {
     final grammars = <EvaluatedGrammar>[];
     final standaloneParsers = <EvaluatedStandaloneParser>[];
 
-    for (final unit in index.units) {
+    for (final unit in index.primaryUnits) {
       final path = index.unitPaths[unit] ?? '';
       for (final decl in unit.declarations) {
         if (decl is ClassDeclaration) {
@@ -657,9 +721,16 @@ final class _EvaluatorSession {
           } else {
             _evaluateNonGrammarMixin(decl, path, standaloneParsers);
           }
+        } else if (includeInlineCodeParsers && decl is ExtensionDeclaration) {
+          _evaluateExtension(decl, path, standaloneParsers);
         } else if (decl is TopLevelVariableDeclaration) {
           for (final variable in decl.variables.variables) {
-            _evaluateStandaloneVariable(variable, path, standaloneParsers);
+            _evaluateStandaloneVariable(
+              variable,
+              path,
+              standaloneParsers,
+              kind: StandaloneParserKind.topLevelVariable,
+            );
           }
         } else if (decl is FunctionDeclaration) {
           _evaluateStandaloneFunction(decl, path, standaloneParsers);
@@ -1095,13 +1166,38 @@ final class _EvaluatorSession {
   ) {
     final body = decl.body;
     if (body is! BlockClassBody) return;
+    final className = decl.namePart.typeName.lexeme;
     for (final member in body.members) {
       if (member is FieldDeclaration) {
         for (final variable in member.fields.variables) {
-          _evaluateStandaloneVariable(variable, filePath, output);
+          _evaluateStandaloneVariable(
+            variable,
+            filePath,
+            output,
+            kind: StandaloneParserKind.classField,
+            enclosingName: className,
+          );
         }
       } else if (member is MethodDeclaration) {
-        _evaluateStandaloneMethod(member, filePath, output);
+        _evaluateStandaloneMethod(
+          member,
+          filePath,
+          output,
+          enclosingName: className,
+        );
+      } else if (includeInlineCodeParsers && member is ConstructorDeclaration) {
+        final ctorBody = member.body;
+        if (ctorBody is BlockFunctionBody) {
+          final ctorName = member.name == null
+              ? className
+              : '$className.${member.name!.lexeme}';
+          _evaluateDeepImperativeNode(
+            ctorBody.block,
+            enclosingName: ctorName,
+            filePath: filePath,
+            output: output,
+          );
+        }
       }
     }
   }
@@ -1111,13 +1207,53 @@ final class _EvaluatorSession {
     String filePath,
     List<EvaluatedStandaloneParser> output,
   ) {
+    final mixinName = decl.name.lexeme;
     for (final member in decl.body.members) {
       if (member is FieldDeclaration) {
         for (final variable in member.fields.variables) {
-          _evaluateStandaloneVariable(variable, filePath, output);
+          _evaluateStandaloneVariable(
+            variable,
+            filePath,
+            output,
+            kind: StandaloneParserKind.classField,
+            enclosingName: mixinName,
+          );
         }
       } else if (member is MethodDeclaration) {
-        _evaluateStandaloneMethod(member, filePath, output);
+        _evaluateStandaloneMethod(
+          member,
+          filePath,
+          output,
+          enclosingName: mixinName,
+        );
+      }
+    }
+  }
+
+  void _evaluateExtension(
+    ExtensionDeclaration decl,
+    String filePath,
+    List<EvaluatedStandaloneParser> output,
+  ) {
+    final extName = decl.name?.lexeme ?? '<extension>';
+    for (final member in decl.body.members) {
+      if (member is FieldDeclaration) {
+        for (final variable in member.fields.variables) {
+          _evaluateStandaloneVariable(
+            variable,
+            filePath,
+            output,
+            kind: StandaloneParserKind.classField,
+            enclosingName: extName,
+          );
+        }
+      } else if (member is MethodDeclaration) {
+        _evaluateStandaloneMethod(
+          member,
+          filePath,
+          output,
+          enclosingName: extName,
+        );
       }
     }
   }
@@ -1125,8 +1261,10 @@ final class _EvaluatorSession {
   void _evaluateStandaloneVariable(
     VariableDeclaration variable,
     String filePath,
-    List<EvaluatedStandaloneParser> output,
-  ) {
+    List<EvaluatedStandaloneParser> output, {
+    StandaloneParserKind kind = StandaloneParserKind.topLevelVariable,
+    String? enclosingName,
+  }) {
     final initializer = variable.initializer;
     if (initializer == null) return;
     if (!PetitParserTypeChecker.isParserType(initializer.staticType)) return;
@@ -1172,6 +1310,8 @@ final class _EvaluatorSession {
           ..addAll(_failedResolveResolvables),
         unresolvedUserSettables: unresolvedUser,
         skippedActionKinds: {..._skippedActions},
+        kind: kind,
+        enclosingName: enclosingName,
       ),
     );
   }
@@ -1215,7 +1355,15 @@ final class _EvaluatorSession {
             ..addAll(_failedResolveResolvables),
           unresolvedUserSettables: unresolvedUser,
           skippedActionKinds: {..._skippedActions},
+          kind: StandaloneParserKind.topLevelFunction,
         ),
+      );
+    } else if (includeInlineCodeParsers) {
+      _evaluateDeepImperativeNode(
+        body,
+        enclosingName: decl.name.lexeme,
+        filePath: filePath,
+        output: output,
       );
     } else if (body is BlockFunctionBody) {
       _evaluateImperativeBlock(
@@ -1230,8 +1378,9 @@ final class _EvaluatorSession {
   void _evaluateStandaloneMethod(
     MethodDeclaration decl,
     String filePath,
-    List<EvaluatedStandaloneParser> output,
-  ) {
+    List<EvaluatedStandaloneParser> output, {
+    String? enclosingName,
+  }) {
     final element = decl.declaredFragment?.element;
     final body = decl.body;
     if (body is EmptyFunctionBody) return;
@@ -1262,12 +1411,27 @@ final class _EvaluatorSession {
             ..addAll(_failedResolveResolvables),
           unresolvedUserSettables: unresolvedUser,
           skippedActionKinds: {..._skippedActions},
+          kind: StandaloneParserKind.classMethod,
+          enclosingName: enclosingName,
         ),
       );
+    } else if (includeInlineCodeParsers) {
+      final fullName = enclosingName == null
+          ? decl.name.lexeme
+          : '$enclosingName.${decl.name.lexeme}';
+      _evaluateDeepImperativeNode(
+        body,
+        enclosingName: fullName,
+        filePath: filePath,
+        output: output,
+      );
     } else if (body is BlockFunctionBody) {
+      final fullName = enclosingName == null
+          ? decl.name.lexeme
+          : '$enclosingName.${decl.name.lexeme}';
       _evaluateImperativeBlock(
         body.block,
-        name: decl.name.lexeme,
+        name: fullName,
         filePath: filePath,
         output: output,
       );
@@ -1434,10 +1598,574 @@ final class _EvaluatorSession {
             ..addAll(_failedResolveResolvables),
           unresolvedUserSettables: rootUnresolved,
           skippedActionKinds: {..._skippedActions},
+          kind: element == null
+              ? StandaloneParserKind.inlineInvocation
+              : StandaloneParserKind.localVariable,
+          enclosingName: name,
+          isRebuiltPerCall: true,
         ),
       );
     }
   }
+
+  /// Deeply discovers and symbolically evaluates all local `Parser` variables,
+  /// nested blocks (`if`/`for`/`while`/`do`/`try`/`switch`), closures,
+  /// inline `.parse()`/`.accept()`/`.allMatches()`/`.fastParseOn()` calls
+  /// anywhere in expressions, and `GrammarDefinition.build()` instantiations.
+  void _evaluateDeepImperativeNode(
+    AstNode rootNode, {
+    required String enclosingName,
+    required String filePath,
+    required List<EvaluatedStandaloneParser> output,
+  }) {
+    _resetRootState();
+    final blockResolved = <Element>{};
+    rootNode.accept(_ResolveArgCollector(resolvedElements: blockResolved));
+
+    final discovered = <_DeepDiscoveredEntry>[];
+    final referencedAsChild = <Element>{};
+    final capturedSpans = <AstSpan>{};
+    final skippedByElement = <Element, Set<String>>{};
+
+    void scanInlineCalls(
+      AstNode exprRoot,
+      Map<Element, _EvalValue> scope, {
+      required bool inLoop,
+      required String ownerLabel,
+    }) {
+      final invocations = <(Expression, String, bool)>[];
+      exprRoot.accept(_InlineParseInvocationCollector(invocations));
+      for (final (rawTarget, methodName, inCollectionFor) in invocations) {
+        final unwrapped = PetitParserTypeChecker.unwrapParentheses(rawTarget);
+        // Skip `.parse(...)` invoked directly on a local variable identifier
+        // (the local variable itself is already captured) or on a top-level /
+        // field identifier (already discovered as a top-level/class parser,
+        // unless it is a `GrammarDefinition.build()` call).
+        if (unwrapped is SimpleIdentifier) {
+          final targetEl = unwrapped.element;
+          if (targetEl != null && scope.containsKey(targetEl)) {
+            continue;
+          }
+          if (targetEl is PropertyAccessorElement ||
+              targetEl is TopLevelVariableElement ||
+              targetEl is FieldElement) {
+            continue;
+          }
+        }
+        final isBuildCall = _isGrammarBuildInvocation(unwrapped);
+        final span = AstSpan.fromEntity(filePath, unwrapped);
+        if (!capturedSpans.add(span)) continue;
+
+        final prevRead = _readScopeElements;
+        final reads = <Element>{};
+        _readScopeElements = reads;
+        final savedActions = {..._skippedActions};
+        _skippedActions.clear();
+        final parser = _evalParser(
+          unwrapped,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: null,
+        );
+        final entryActions = {..._skippedActions};
+        _skippedActions
+          ..clear()
+          ..addAll(savedActions);
+        _readScopeElements = prevRead;
+        for (final readEl in reads) {
+          referencedAsChild.add(readEl);
+          final depActions = skippedByElement[readEl];
+          if (depActions != null) {
+            entryActions.addAll(depActions);
+          }
+        }
+        discovered.add(
+          _DeepDiscoveredEntry(
+            element: null,
+            name: '$ownerLabel.$methodName()',
+            enclosingName: ownerLabel,
+            span: span,
+            parser: parser,
+            kind: isBuildCall
+                ? StandaloneParserKind.grammarBuildCall
+                : StandaloneParserKind.inlineInvocation,
+            isInsideLoop: inLoop || inCollectionFor,
+            skippedActionKinds: entryActions,
+          ),
+        );
+      }
+    }
+
+    late final void Function(
+      FunctionBody body,
+      Map<Element, _EvalValue> scope, {
+      required bool inLoop,
+      required String ownerLabel,
+    })
+    walkBody;
+
+    void scanClosures(
+      AstNode node,
+      Map<Element, _EvalValue> scope, {
+      required bool inLoop,
+      required String ownerLabel,
+    }) {
+      final closures = <FunctionExpression>[];
+      node.accept(_DirectClosureCollector(closures));
+      for (var i = 0; i < closures.length; i++) {
+        final closure = closures[i];
+        final closureScope = Map<Element, _EvalValue>.of(scope);
+        walkBody(
+          closure.body,
+          closureScope,
+          inLoop: inLoop,
+          ownerLabel: '$ownerLabel.<closure>',
+        );
+      }
+    }
+
+    void walkStatement(
+      Statement stmt,
+      Map<Element, _EvalValue> scope, {
+      required bool inLoop,
+      required String ownerLabel,
+    }) {
+      if (stmt is Block) {
+        final childScope = Map<Element, _EvalValue>.of(scope);
+        for (final inner in stmt.statements) {
+          walkStatement(
+            inner,
+            childScope,
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+        }
+      } else if (stmt is VariableDeclarationStatement) {
+        for (final variable in stmt.variables.variables) {
+          final init = variable.initializer;
+          if (init == null) continue;
+          final element = variable.declaredFragment?.element;
+          final prevRead = _readScopeElements;
+          final reads = <Element>{};
+          _readScopeElements = reads;
+          final savedActions = {..._skippedActions};
+          _skippedActions.clear();
+          final value = _evalExpressionValue(
+            init,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: null,
+          );
+          final entryActions = {..._skippedActions};
+          _skippedActions
+            ..clear()
+            ..addAll(savedActions);
+          _readScopeElements = prevRead;
+
+          for (final readEl in reads) {
+            if (readEl != element) {
+              referencedAsChild.add(readEl);
+              final depActions = skippedByElement[readEl];
+              if (depActions != null) {
+                entryActions.addAll(depActions);
+              }
+            }
+          }
+
+          if (value != null && element != null) {
+            scope[element] = value;
+            skippedByElement[element] = entryActions;
+          }
+          if (value is _ParserValue) {
+            final span = AstSpan.fromEntity(filePath, variable.name);
+            if (capturedSpans.add(span)) {
+              final isBuildCall = _isGrammarBuildInvocation(
+                PetitParserTypeChecker.unwrapParentheses(init),
+              );
+              discovered.add(
+                _DeepDiscoveredEntry(
+                  element: element,
+                  name: variable.name.lexeme,
+                  enclosingName: ownerLabel,
+                  span: span,
+                  parser: value.parser,
+                  kind: isBuildCall
+                      ? StandaloneParserKind.grammarBuildCall
+                      : StandaloneParserKind.localVariable,
+                  isInsideLoop: inLoop,
+                  skippedActionKinds: entryActions,
+                ),
+              );
+            }
+          } else {
+            // Non-parser variable initializer may contain inline `.parse(...)`
+            // (e.g., `final result = digit().plus().parse(input);`) or closures.
+            scanInlineCalls(
+              init,
+              scope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+            scanClosures(init, scope, inLoop: inLoop, ownerLabel: ownerLabel);
+          }
+        }
+      } else if (stmt is ExpressionStatement) {
+        final expr = stmt.expression;
+        // Execute side effects (like `p.set(...)` or `builder.group()..left()`)
+        // first so local bindings stay up to date.
+        _execStatement(
+          stmt,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: null,
+        );
+        scanInlineCalls(expr, scope, inLoop: inLoop, ownerLabel: ownerLabel);
+        scanClosures(expr, scope, inLoop: inLoop, ownerLabel: ownerLabel);
+      } else if (stmt is ReturnStatement) {
+        final expr = stmt.expression;
+        if (expr != null) {
+          scanInlineCalls(expr, scope, inLoop: inLoop, ownerLabel: ownerLabel);
+          scanClosures(expr, scope, inLoop: inLoop, ownerLabel: ownerLabel);
+        }
+      } else if (stmt is IfStatement) {
+        scanInlineCalls(
+          stmt.expression,
+          scope,
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        scanClosures(
+          stmt.expression,
+          scope,
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        walkStatement(
+          stmt.thenStatement,
+          Map<Element, _EvalValue>.of(scope),
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        final elseStmt = stmt.elseStatement;
+        if (elseStmt != null) {
+          walkStatement(
+            elseStmt,
+            Map<Element, _EvalValue>.of(scope),
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+        }
+      } else if (stmt is ForStatement) {
+        final parts = stmt.forLoopParts;
+        final loopScope = Map<Element, _EvalValue>.of(scope);
+        if (parts is ForEachParts) {
+          scanInlineCalls(
+            parts.iterable,
+            loopScope,
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+          scanClosures(
+            parts.iterable,
+            loopScope,
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+        } else if (parts is ForParts) {
+          if (parts is ForPartsWithExpression && parts.initialization != null) {
+            scanInlineCalls(
+              parts.initialization!,
+              loopScope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+            scanClosures(
+              parts.initialization!,
+              loopScope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+          } else if (parts is ForPartsWithDeclarations) {
+            for (final v in parts.variables.variables) {
+              final init = v.initializer;
+              if (init != null) {
+                scanInlineCalls(
+                  init,
+                  loopScope,
+                  inLoop: inLoop,
+                  ownerLabel: ownerLabel,
+                );
+                scanClosures(
+                  init,
+                  loopScope,
+                  inLoop: inLoop,
+                  ownerLabel: ownerLabel,
+                );
+              }
+            }
+          }
+          if (parts.condition != null) {
+            scanInlineCalls(
+              parts.condition!,
+              loopScope,
+              inLoop: true,
+              ownerLabel: ownerLabel,
+            );
+            scanClosures(
+              parts.condition!,
+              loopScope,
+              inLoop: true,
+              ownerLabel: ownerLabel,
+            );
+          }
+          for (final updater in parts.updaters) {
+            scanInlineCalls(
+              updater,
+              loopScope,
+              inLoop: true,
+              ownerLabel: ownerLabel,
+            );
+            scanClosures(
+              updater,
+              loopScope,
+              inLoop: true,
+              ownerLabel: ownerLabel,
+            );
+          }
+        }
+        walkStatement(
+          stmt.body,
+          loopScope,
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+      } else if (stmt is WhileStatement) {
+        scanInlineCalls(
+          stmt.condition,
+          scope,
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+        scanClosures(
+          stmt.condition,
+          scope,
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+        walkStatement(
+          stmt.body,
+          Map<Element, _EvalValue>.of(scope),
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+      } else if (stmt is DoStatement) {
+        walkStatement(
+          stmt.body,
+          Map<Element, _EvalValue>.of(scope),
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+        scanInlineCalls(
+          stmt.condition,
+          scope,
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+        scanClosures(
+          stmt.condition,
+          scope,
+          inLoop: true,
+          ownerLabel: ownerLabel,
+        );
+      } else if (stmt is TryStatement) {
+        walkStatement(
+          stmt.body,
+          Map<Element, _EvalValue>.of(scope),
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        for (final clause in stmt.catchClauses) {
+          walkStatement(
+            clause.body,
+            Map<Element, _EvalValue>.of(scope),
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+        }
+        final fin = stmt.finallyBlock;
+        if (fin != null) {
+          walkStatement(
+            fin,
+            Map<Element, _EvalValue>.of(scope),
+            inLoop: inLoop,
+            ownerLabel: ownerLabel,
+          );
+        }
+      } else if (stmt is SwitchStatement) {
+        scanInlineCalls(
+          stmt.expression,
+          scope,
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        scanClosures(
+          stmt.expression,
+          scope,
+          inLoop: inLoop,
+          ownerLabel: ownerLabel,
+        );
+        for (final member in stmt.members) {
+          final memberScope = Map<Element, _EvalValue>.of(scope);
+          for (final inner in member.statements) {
+            walkStatement(
+              inner,
+              memberScope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+          }
+        }
+      } else if (stmt is FunctionDeclarationStatement) {
+        final fn = stmt.functionDeclaration;
+        walkBody(
+          fn.functionExpression.body,
+          Map<Element, _EvalValue>.of(scope),
+          inLoop: inLoop,
+          ownerLabel: '$ownerLabel.${fn.name.lexeme}',
+        );
+      } else {
+        _execStatement(
+          stmt,
+          filePath: filePath,
+          scope: scope,
+          grammarContext: null,
+        );
+      }
+    }
+
+    walkBody =
+        (
+          FunctionBody body,
+          Map<Element, _EvalValue> scope, {
+          required bool inLoop,
+          required String ownerLabel,
+        }) {
+          if (body is BlockFunctionBody) {
+            walkStatement(
+              body.block,
+              scope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+          } else if (body is ExpressionFunctionBody) {
+            scanInlineCalls(
+              body.expression,
+              scope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+            scanClosures(
+              body.expression,
+              scope,
+              inLoop: inLoop,
+              ownerLabel: ownerLabel,
+            );
+          }
+        };
+
+    if (rootNode is FunctionBody) {
+      walkBody(rootNode, {}, inLoop: false, ownerLabel: enclosingName);
+    } else if (rootNode is Statement) {
+      walkStatement(rootNode, {}, inLoop: false, ownerLabel: enclosingName);
+    }
+
+    // Identify local parser variables embedded into another local parser via
+    // graph reachability (e.g., wired later with `.set(...)`).
+    for (var i = 0; i < discovered.length; i++) {
+      final elI = discovered[i].element;
+      if (elI == null) continue;
+      final parserI = discovered[i].parser;
+      for (var j = i + 1; j < discovered.length; j++) {
+        final parserJ = discovered[j].parser;
+        if (!identical(parserI, parserJ) &&
+            allParser(parserJ).any((p) => identical(p, parserI))) {
+          referencedAsChild.add(elI);
+          break;
+        }
+      }
+    }
+
+    final unresolvedUser = _collectUnresolvedUserSettables(const {});
+    for (final entry in discovered) {
+      final element = entry.element;
+      if (element != null && blockResolved.contains(element)) continue;
+      if (element != null && referencedAsChild.contains(element)) continue;
+
+      final parser = entry.parser;
+      final reachable = Set<Parser<dynamic>>.identity()
+        ..addAll(allParser(parser));
+      final rootUnresolved = <SettableParser<dynamic>>[];
+      final seenUnresolved = Set<SettableParser<dynamic>>.identity();
+      for (final s in unresolvedUser) {
+        if ((reachable.contains(s) || identical(s, parser)) &&
+            seenUnresolved.add(s)) {
+          rootUnresolved.add(s);
+        }
+      }
+      final preResolved = _resolvedRootUnsetSettables[parser];
+      if (preResolved != null) {
+        for (final s in preResolved) {
+          if (seenUnresolved.add(s)) {
+            rootUnresolved.add(s);
+          }
+        }
+      }
+
+      final entrySkipped = <String>{...entry.skippedActionKinds};
+      for (final node in reachable) {
+        if (node is MapParser) {
+          entrySkipped.add('.map');
+        } else if (node is WhereParser) {
+          entrySkipped.add('.where');
+        } else if (node is ContinuationParser) {
+          entrySkipped.add('.callCC');
+        } else if (node is OpaqueParser) {
+          entrySkipped.add('opaque');
+        }
+      }
+
+      output.add(
+        EvaluatedStandaloneParser(
+          name: entry.name,
+          filePath: filePath,
+          origin: entry.span,
+          parser: parser,
+          skipUnnecessaryResolvable: false,
+          ignoredUnnecessaryResolvables: Set.identity()
+            ..addAll(_failedResolveResolvables),
+          unresolvedUserSettables: rootUnresolved,
+          skippedActionKinds: entrySkipped,
+          kind: entry.kind,
+          enclosingName: entry.enclosingName,
+          isInsideLoop: entry.isInsideLoop,
+          isRebuiltPerCall: true,
+        ),
+      );
+    }
+  }
+
+  static bool _isGrammarBuildInvocation(Expression expr) =>
+      expr is MethodInvocation &&
+      (PetitParserTypeChecker.isPetitParserMethod(
+            expr.methodName.element,
+            name: 'build',
+            enclosingName: 'GrammarDefinition',
+          ) ||
+          PetitParserTypeChecker.isPetitParserMethod(
+            expr.methodName.element,
+            name: 'buildFrom',
+            enclosingName: 'GrammarDefinition',
+          ));
 
   Parser<dynamic> _evalFunctionBody(
     FunctionBody body, {
@@ -1886,7 +2614,7 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          builder.wrapper(left, right, (_, value, _) => value);
+          builder.wrapper(left, right, _identityWrapper);
         }
         return null;
       case 'group':
@@ -1935,7 +2663,7 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           // ignore: deprecated_member_use
-          group.wrapper(left, right, (_, value, _) => value);
+          group.wrapper(left, right, _identityWrapper);
         }
       case 'prefix':
         if (args.isNotEmpty) {
@@ -1945,7 +2673,7 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          group.prefix(op, (_, value) => value);
+          group.prefix(op, _identityPrefix);
         }
       case 'postfix':
         if (args.isNotEmpty) {
@@ -1955,7 +2683,7 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          group.postfix(op, (value, _) => value);
+          group.postfix(op, _identityPostfix);
         }
       case 'left':
         if (args.isNotEmpty) {
@@ -1965,7 +2693,7 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          group.left(op, (left, _, _) => left);
+          group.left(op, _identityBinary);
         }
       case 'right':
         if (args.isNotEmpty) {
@@ -1975,7 +2703,7 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          group.right(op, (left, _, _) => left);
+          group.right(op, _identityBinary);
         }
       case 'optional':
         try {
@@ -2421,8 +3149,8 @@ final class _EvaluatorSession {
       }
     }
 
-    // 6. Direct call to a same-library helper method/function returning Parser
-    // (outside `refN`, e.g., private helper or direct call).
+    // 6. Direct call to a same-library or imported helper method/function
+    // returning Parser (outside `refN`, e.g., private helper or direct call).
     if (element is MethodElement &&
         grammarContext != null &&
         index.methods.containsKey(element) &&
@@ -2432,6 +3160,29 @@ final class _EvaluatorSession {
       final placeholder = grammarContext.placeholders[element];
       if (placeholder != null) {
         return placeholder;
+      }
+    }
+    if (element is TopLevelFunctionElement &&
+        call.argumentList.arguments.isEmpty &&
+        PetitParserTypeChecker.isParserType(element.returnType)) {
+      final cached = _rootVariableCache[element];
+      if (cached != null) return cached;
+      final fnDecl = index.topLevelFunctions[element];
+      if (fnDecl != null &&
+          fnDecl.functionExpression.body is! EmptyFunctionBody &&
+          _evaluatingVariables.add(element)) {
+        try {
+          final evaluated = _evalFunctionBody(
+            fnDecl.functionExpression.body,
+            filePath: index.topLevelFunctionPaths[element] ?? filePath,
+            scope: {},
+            grammarContext: null,
+          );
+          _rootVariableCache[element] = evaluated;
+          return evaluated;
+        } finally {
+          _evaluatingVariables.remove(element);
+        }
       }
     }
 
@@ -3848,30 +4599,23 @@ final class _EvaluatorSession {
       target is SequenceParser7 ||
       target is SequenceParser8;
 
-  bool Function(dynamic) _whereCallbackFor(AstNode node) =>
-      _whereCallbacks.putIfAbsent(node, () {
-        final Object key = node;
-        return (_) => key.hashCode != -1;
-      });
+  bool Function(dynamic) _whereCallbackFor(AstNode node) => _whereCallbacks
+      .putIfAbsent(node, () => _makeWhereCallback(_nextCallbackId++));
 
-  Object? Function(dynamic) _mapCallbackFor(AstNode node) =>
-      _mapCallbacks.putIfAbsent(node, () {
-        final Object key = node;
-        return (value) => key.hashCode == -1 ? null : value;
-      });
+  Object? Function(dynamic) _mapCallbackFor(AstNode node) => _mapCallbacks
+      .putIfAbsent(node, () => _makeMapCallback(_nextCallbackId++));
 
   ContinuationHandler<dynamic, Object?> _callCcHandlerFor(AstNode node) =>
-      _callCcHandlers.putIfAbsent(node, () {
-        final Object key = node;
-        return (continuation, ctx) =>
-            key.hashCode == -1 ? ctx.failure('unreachable') : continuation(ctx);
-      });
+      _callCcHandlers.putIfAbsent(
+        node,
+        () => _makeCallCcHandler(_nextCallbackId++),
+      );
 
   bool Function(String) _predicateCallbackFor(AstNode node) =>
-      _predicateCallbacks.putIfAbsent(node, () {
-        final Object key = node;
-        return (_) => key.hashCode == -1;
-      });
+      _predicateCallbacks.putIfAbsent(
+        node,
+        () => _makePredicateCallback(_nextCallbackId++),
+      );
 
   Object? _evalConstantOutput(
     Expression expr,
@@ -4093,3 +4837,126 @@ final class _AstMethodRefCollector extends RecursiveAstVisitor<void> {
 /// Unique sentinel object used for non-constant `.constant(expr)` outputs so
 /// two distinct call sites never compare equal in `RepeatedChoice`.
 final class _OpaqueConstant {}
+
+Object? _identityWrapper(Object? _, Object? value, Object? _) => value;
+Object? _identityPrefix(Object? _, Object? value) => value;
+Object? _identityPostfix(Object? value, Object? _) => value;
+Object? _identityBinary(Object? left, Object? _, Object? _) => left;
+
+bool Function(dynamic) _makeWhereCallback(int key) =>
+    (_) => key != -1;
+
+Object? Function(dynamic) _makeMapCallback(int key) =>
+    (value) => key == -1 ? null : value;
+
+ContinuationHandler<dynamic, Object?> _makeCallCcHandler(int key) =>
+    (continuation, ctx) =>
+        key == -1 ? ctx.failure('unreachable') : continuation(ctx);
+
+bool Function(String) _makePredicateCallback(int key) =>
+    (_) => key == -1;
+
+final class _DeepDiscoveredEntry {
+  const _DeepDiscoveredEntry({
+    required this.element,
+    required this.name,
+    required this.enclosingName,
+    required this.span,
+    required this.parser,
+    required this.kind,
+    required this.isInsideLoop,
+    required this.skippedActionKinds,
+  });
+
+  final Element? element;
+  final String name;
+  final String enclosingName;
+  final AstSpan span;
+  final Parser<dynamic> parser;
+  final StandaloneParserKind kind;
+  final bool isInsideLoop;
+  final Set<String> skippedActionKinds;
+}
+
+/// Collects inline `.parse(...)`, `.accept(...)`, `.fastParseOn(...)`,
+/// `.allMatches(...)`, and standalone `GrammarDefinition.build()` /
+/// `buildFrom()` calls inside an expression without descending into nested
+/// closures (which are walked separately with their own lexical scope).
+///
+/// Tracks whether each invocation appears inside a collection-`for`
+/// ([ForElement]) body so loop-allocation recommendations fire accurately.
+final class _InlineParseInvocationCollector extends RecursiveAstVisitor<void> {
+  _InlineParseInvocationCollector(this.invocations);
+
+  final List<(Expression, String, bool)> invocations;
+  int _forElementDepth = 0;
+
+  static const Set<String> _parseMethods = {
+    'parse',
+    'accept',
+    'fastParseOn',
+    'allMatches',
+  };
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    // Closures are scanned separately by `_DirectClosureCollector`.
+  }
+
+  @override
+  void visitForElement(ForElement node) {
+    final parts = node.forLoopParts;
+    if (parts is ForEachParts) {
+      parts.iterable.accept(this);
+    } else if (parts is ForParts) {
+      if (parts is ForPartsWithExpression) {
+        parts.initialization?.accept(this);
+      } else if (parts is ForPartsWithDeclarations) {
+        parts.variables.accept(this);
+      }
+      _forElementDepth++;
+      try {
+        parts.condition?.accept(this);
+        parts.updaters.accept(this);
+      } finally {
+        _forElementDepth--;
+      }
+    }
+    _forElementDepth++;
+    try {
+      node.body.accept(this);
+    } finally {
+      _forElementDepth--;
+    }
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.realTarget != null &&
+        _parseMethods.contains(node.methodName.name) &&
+        PetitParserTypeChecker.isPetitParserMethod(node.methodName.element)) {
+      invocations.add((
+        node.realTarget!,
+        node.methodName.name,
+        _forElementDepth > 0,
+      ));
+    } else if (_EvaluatorSession._isGrammarBuildInvocation(node)) {
+      invocations.add((node, node.methodName.name, _forElementDepth > 0));
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// Collects direct child [FunctionExpression] closures under a node without
+/// descending past the closure boundary (since the closure body itself is
+/// recursively scanned by `walkBody`).
+final class _DirectClosureCollector extends RecursiveAstVisitor<void> {
+  _DirectClosureCollector(this.closures);
+
+  final List<FunctionExpression> closures;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    closures.add(node);
+  }
+}
