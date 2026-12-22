@@ -672,6 +672,9 @@ final class PetitParserIdeService {
         final isCyclic = analysis.isCyclic(key);
         final isLeftRecursive = analysis.isLeftRecursive(key);
         final warnings = warningsByRule[key] ?? 0;
+        final incomingCount = analysis.directCallers(key).length;
+        final outgoingCount = analysis.directCallees(key).length;
+        final callSiteCount = analysis.callSitesOf(key).length;
         lenses.add({
           'kind': 'production',
           'grammarName': grammar.name,
@@ -681,16 +684,22 @@ final class PetitParserIdeService {
           'isCyclic': isCyclic,
           'isLeftRecursive': isLeftRecursive,
           'warningCount': warnings,
+          'incomingCount': incomingCount,
+          'outgoingCount': outgoingCount,
+          'callSiteCount': callSiteCount,
         });
       }
       for (final entry in grammar.parameterizedRules.entries) {
         final defSpan = grammar.origins.ruleDefinitions[entry.key];
         if (defSpan == null || defSpan.filePath != normalizedPath) continue;
+        final callSiteCount = analysis.callSitesOf(entry.key).length;
         lenses.add({
           'kind': 'macro',
           'grammarName': grammar.name,
           'ruleName': entry.key.name,
           'parameterCount': entry.value,
+          'incomingCount': callSiteCount,
+          'callSiteCount': callSiteCount,
           'span': bundle.serializeSpan(defSpan),
         });
       }
@@ -698,9 +707,12 @@ final class PetitParserIdeService {
 
     for (final standalone in bundle.evaluation.standaloneParsers) {
       if (standalone.filePath != normalizedPath) continue;
+      final qualifiedName = standalone.enclosingName != null
+          ? '${standalone.enclosingName}.${standalone.name}'
+          : standalone.name;
       lenses.add({
         'kind': 'standalone',
-        'parserName': standalone.name,
+        'parserName': qualifiedName,
         'standaloneKind': standalone.kind.name,
         'span': bundle.serializeSpan(standalone.origin),
       });

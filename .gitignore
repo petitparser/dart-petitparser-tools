@@ -5,3 +5,7 @@ pubspec.lock
 *.iml
 .DS_Store
 coverage/
+vscode/node_modules/
+vscode/dist/
+vscode/dist-test/
+vscode/*.vsix

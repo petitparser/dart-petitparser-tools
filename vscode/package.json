@@ -1,0 +1,299 @@
+{
+  "name": "petitparser-tools",
+  "displayName": "PetitParser Tools",
+  "description": "Visualizers, rule inspection, parser discovery, static playground, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
+  "publisher": "lukas-renggli",
+  "version": "0.3.0",
+  "license": "MIT",
+  "icon": "resources/petitparser.png",
+  "engines": {
+    "vscode": "^1.102.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Visualization",
+    "Linters",
+    "Debuggers"
+  ],
+  "keywords": [
+    "dart",
+    "flutter",
+    "petitparser",
+    "parser",
+    "grammar",
+    "railroad",
+    "peg"
+  ],
+  "extensionDependencies": [
+    "Dart-Code.dart-code"
+  ],
+  "activationEvents": [
+    "onLanguage:dart",
+    "onView:petitparser.productions",
+    "onView:petitparser.ruleInspector",
+    "onCommand:petitparser.enableInProject",
+    "onCommand:petitparser.enableInProjectWithRecommendation",
+    "onCommand:petitparser.configureAnalyzerLints",
+    "onCommand:petitparser.removeFromProject",
+    "onCommand:petitparser.openVisualizer",
+    "onCommand:petitparser.openPlayground",
+    "onCommand:petitparser.scanWorkspaceParsers"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "petitparser",
+          "title": "PetitParser",
+          "icon": "resources/petitparser-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "petitparser": [
+        {
+          "id": "petitparser.productions",
+          "name": "Productions & Parsers"
+        },
+        {
+          "id": "petitparser.ruleInspector",
+          "name": "Rule Inspector"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "petitparser.productions",
+        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars, productions, standalone/inline parsers, and recommendations.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+      },
+      {
+        "view": "petitparser.ruleInspector",
+        "contents": "Move the editor cursor onto a `GrammarDefinition` production method or select a rule in **Productions & Parsers** to inspect FIRST/FOLLOW sets, nullability, cycles, callers, and callees."
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "petitparser.mcpServer",
+        "label": "PetitParser Static Analysis MCP"
+      }
+    ],
+    "commands": [
+      {
+        "command": "petitparser.enableInProject",
+        "title": "Enable in Project",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.enableInProjectWithRecommendation",
+        "title": "Enable in Project (With Team VS Code Recommendation)",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.configureAnalyzerLints",
+        "title": "Configure Analyzer Lints",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.removeFromProject",
+        "title": "Remove from Project",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.openVisualizer",
+        "title": "Open Grammar Visualizer",
+        "category": "PetitParser",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "petitparser.openRailroad",
+        "title": "Show Railroad Diagram",
+        "category": "PetitParser",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "petitparser.openDependencyGraph",
+        "title": "Show Dependency Graph",
+        "category": "PetitParser",
+        "icon": "$(references)"
+      },
+      {
+        "command": "petitparser.openOptimizerDiff",
+        "title": "Show Optimizer Diff",
+        "category": "PetitParser",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "petitparser.openPlayground",
+        "title": "Open Static Playground",
+        "category": "PetitParser",
+        "icon": "$(play)"
+      },
+      {
+        "command": "petitparser.inspectRule",
+        "title": "Inspect Rule (FIRST/FOLLOW)",
+        "category": "PetitParser",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "petitparser.refreshTrees",
+        "title": "Refresh",
+        "category": "PetitParser",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "petitparser.filterProductions",
+        "title": "Filter Productions & Parsers",
+        "category": "PetitParser",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "petitparser.clearProductionsFilter",
+        "title": "Clear Productions Filter",
+        "category": "PetitParser",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "petitparser.scanWorkspaceParsers",
+        "title": "Scan Workspace for Parsers & Recommendations",
+        "category": "PetitParser",
+        "icon": "$(search)"
+      },
+      {
+        "command": "petitparser.restartIdeServer",
+        "title": "Restart IDE Server",
+        "category": "PetitParser"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "petitparser.openVisualizer",
+          "when": "view == petitparser.productions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.openPlayground",
+          "when": "view == petitparser.productions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "petitparser.filterProductions",
+          "when": "view == petitparser.productions",
+          "group": "navigation@3"
+        },
+        {
+          "command": "petitparser.scanWorkspaceParsers",
+          "when": "view == petitparser.productions",
+          "group": "navigation@4"
+        },
+        {
+          "command": "petitparser.refreshTrees",
+          "when": "view == petitparser.productions || view == petitparser.ruleInspector",
+          "group": "navigation@5"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "petitparser.openRailroad",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "petitparser.openPlayground",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "petitparser.openDependencyGraph",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule)$/",
+          "group": "1_visualize@1"
+        },
+        {
+          "command": "petitparser.openOptimizerDiff",
+          "when": "view == petitparser.productions && viewItem =~ /^(grammar|rule|standalone)$/",
+          "group": "1_visualize@2"
+        },
+        {
+          "command": "petitparser.inspectRule",
+          "when": "view == petitparser.productions && viewItem == rule",
+          "group": "2_inspect@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "petitparser.openVisualizer",
+          "when": "resourceLangId == dart",
+          "group": "petitparser@1"
+        },
+        {
+          "command": "petitparser.openPlayground",
+          "when": "resourceLangId == dart",
+          "group": "petitparser@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "PetitParser Tools",
+      "properties": {
+        "petitparser.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline CodeLens actions and badges (nullable, cyclic, warnings) above GrammarDefinition declarations, production methods, and standalone parsers."
+        },
+        "petitparser.onboarding.promptToEnableAnalyzerPlugin": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prompt once per trusted workspace when a PetitParser project does not yet configure petitparser_analyzer_plugin in analysis_options.yaml."
+        },
+        "petitparser.onboarding.pluginVersion": {
+          "type": "string",
+          "default": "^0.1.0",
+          "description": "Default pub version constraint inserted when enabling petitparser_analyzer_plugin in analysis_options.yaml."
+        },
+        "petitparser.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Register the strictly read-only Static Mode petitparser_mcp_server with VS Code MCP hosts (launched lazily only when requested by an MCP client)."
+        },
+        "petitparser.server.idleTimeoutSeconds": {
+          "type": "number",
+          "default": 600,
+          "minimum": 0,
+          "description": "Idle shutdown timeout in seconds for the companion petitparser_ide_server when no PetitParser Webviews or Dart PetitParser editors are open (0 disables idle shutdown)."
+        },
+        "petitparser.server.useCachedSnapshot": {
+          "type": "boolean",
+          "default": true,
+          "description": "Compile and reuse a cached Dart kernel snapshot of petitparser_ide_server in extension globalStorageUri (keyed by extension and Dart SDK version) for faster startup."
+        },
+        "petitparser.server.dartExecutable": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override path to the Dart SDK executable used to launch petitparser_ide_server. Leave empty to auto-detect via Dart-Code or PATH."
+        },
+        "petitparser.server.packagePath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override path to a local packages/petitparser_ide_server checkout."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node esbuild.mjs --tests && node --test dist-test/*.test.cjs",
+    "clean": "rm -rf dist dist-test"
+  },
+  "dependencies": {
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.102.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

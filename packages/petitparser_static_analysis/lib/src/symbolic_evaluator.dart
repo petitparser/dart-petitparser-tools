@@ -787,6 +787,16 @@ final class _EvaluatorSession {
       }
       if (_isParameterized(method)) {
         parameterizedRules[key] = method.formalParameters.length;
+        final decl = index.methods[method];
+        if (decl != null) {
+          final methodPath =
+              index.methodFilePaths[method] ?? key.filePath ?? '';
+          origins.ruleDefinitions[key] = AstSpan.fromEntity(
+            methodPath,
+            decl.name,
+            label: key.displayName,
+          );
+        }
         continue;
       }
       final wrapper = _evaluateGrammarProduction(method, key, context);
@@ -979,6 +989,16 @@ final class _EvaluatorSession {
       if (_isParameterized(method)) {
         if (method.enclosingElement == mixinElement) {
           parameterizedRules[key] = method.formalParameters.length;
+          final decl = index.methods[method];
+          if (decl != null) {
+            final methodPath =
+                index.methodFilePaths[method] ?? key.filePath ?? '';
+            origins.ruleDefinitions[key] = AstSpan.fromEntity(
+              methodPath,
+              decl.name,
+              label: key.displayName,
+            );
+          }
         }
         continue;
       }

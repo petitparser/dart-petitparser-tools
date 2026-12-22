@@ -1,0 +1,884 @@
+import type {
+  InspectGrammarResult,
+  PlaygroundResult,
+  PlaygroundTraceNodePayload,
+  SpanPayload,
+} from '../types';
+import {
+  computeHeatmapLevel,
+  parseSafeSvgElement,
+} from './canvasController';
+import { wireAccessibleTabs } from './tabs';
+
+interface VsCodeApi {
+  postMessage(message: unknown): void;
+  getState<T>(): T | undefined;
+  setState<T>(state: T): void;
+}
+
+declare function acquireVsCodeApi(): VsCodeApi;
+
+type PlaygroundTab =
+  | 'result'
+  | 'trace'
+  | 'diagnose'
+  | 'profile'
+  | 'backtrack'
+  | 'progress';
+
+interface PersistedPlaygroundState {
+  tab: PlaygroundTab;
+  history: string[];
+}
+
+interface HostTargetState {
+  filePath: string;
+  grammarName?: string;
+  ruleName?: string;
+  parserName?: string;
+  optimized: boolean;
+  labeledOnly: boolean;
+  input: string;
+}
+
+type HostMessage =
+  | { type: 'targets'; state: HostTargetState; inspect: InspectGrammarResult }
+  | { type: 'running' }
+  | {
+      type: 'result';
+      state: HostTargetState;
+      inspect?: InspectGrammarResult | null;
+      result: PlaygroundResult;
+    }
+  | { type: 'error'; message: string };
+
+const MAX_HISTORY = 12;
+
+const vscode = acquireVsCodeApi();
+const persisted = vscode.getState<PersistedPlaygroundState>() ?? {
+  tab: 'result',
+  history: [],
+};
+
+const headingEl = document.getElementById('pg-heading')!;
+const selTarget = document.getElementById('pg-target') as HTMLSelectElement;
+const selRule = document.getElementById('pg-rule') as HTMLSelectElement;
+const wrapRule = document.getElementById('pg-rule-wrap')!;
+const chkOptimized = document.getElementById('pg-optimized') as HTMLInputElement;
+const chkLabeledOnly = document.getElementById(
+  'pg-labeled-only',
+) as HTMLInputElement;
+const btnRun = document.getElementById('pg-run') as HTMLButtonElement;
+const btnClear = document.getElementById('pg-clear') as HTMLButtonElement;
+const selHistory = document.getElementById('pg-history') as HTMLSelectElement;
+const inputEl = document.getElementById('pg-input') as HTMLTextAreaElement;
+
+const transparencyEl = document.getElementById('pg-transparency')!;
+const errorEl = document.getElementById('pg-error')!;
+const summaryEl = document.getElementById('pg-summary')!;
+
+const contentEls: Record<PlaygroundTab, HTMLElement> = {
+  result: document.getElementById('pg-content-result')!,
+  trace: document.getElementById('pg-content-trace')!,
+  diagnose: document.getElementById('pg-content-diagnose')!,
+  profile: document.getElementById('pg-content-profile')!,
+  backtrack: document.getElementById('pg-content-backtrack')!,
+  progress: document.getElementById('pg-content-progress')!,
+};
+
+let activeTab: PlaygroundTab = persisted.tab;
+let history: string[] = [...persisted.history];
+let latestResult: PlaygroundResult | null = null;
+let latestInput = '';
+let suppressControlEvents = false;
+let debounceTimer: number | undefined;
+
+// Dirty-flag lazy rendering: only render the active tab on updates!
+const dirtyTabs = new Set<PlaygroundTab>([
+  'result',
+  'trace',
+  'diagnose',
+  'profile',
+  'backtrack',
+  'progress',
+]);
+
+wireAccessibleTabs<PlaygroundTab>({
+  tablist: document.getElementById('pg-tablist')!,
+  tabs: [
+    document.getElementById('pg-tab-result') as HTMLButtonElement,
+    document.getElementById('pg-tab-trace') as HTMLButtonElement,
+    document.getElementById('pg-tab-diagnose') as HTMLButtonElement,
+    document.getElementById('pg-tab-profile') as HTMLButtonElement,
+    document.getElementById('pg-tab-backtrack') as HTMLButtonElement,
+    document.getElementById('pg-tab-progress') as HTMLButtonElement,
+  ],
+  panels: new Map<PlaygroundTab, HTMLElement>([
+    ['result', document.getElementById('pg-panel-result')!],
+    ['trace', document.getElementById('pg-panel-trace')!],
+    ['diagnose', document.getElementById('pg-panel-diagnose')!],
+    ['profile', document.getElementById('pg-panel-profile')!],
+    ['backtrack', document.getElementById('pg-panel-backtrack')!],
+    ['progress', document.getElementById('pg-panel-progress')!],
+  ]),
+  initialTab: activeTab,
+  onSelect: (tab) => {
+    activeTab = tab;
+    saveState();
+    renderActiveTabIfDirty();
+  },
+});
+
+function saveState(): void {
+  vscode.setState<PersistedPlaygroundState>({ tab: activeTab, history });
+}
+
+function recordHistory(sample: string): void {
+  if (!sample.trim()) return;
+  history = [sample, ...history.filter((h) => h !== sample)].slice(
+    0,
+    MAX_HISTORY,
+  );
+  saveState();
+  renderHistoryOptions();
+}
+
+function renderHistoryOptions(): void {
+  selHistory.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent =
+    history.length > 0 ? `Recent samples (${history.length})...` : 'No history yet';
+  selHistory.appendChild(placeholder);
+
+  history.forEach((item, index) => {
+    const opt = document.createElement('option');
+    opt.value = String(index);
+    const preview = item.replace(/\n/g, '↵');
+    opt.textContent = preview.length > 48 ? `${preview.slice(0, 48)}…` : preview;
+    selHistory.appendChild(opt);
+  });
+}
+
+function postRun(
+  recordSample: boolean,
+  options: { resetRule?: boolean } = {},
+): void {
+  const input = inputEl.value;
+  latestInput = input;
+  if (recordSample) {
+    recordHistory(input);
+  }
+  const targetVal = selTarget.value;
+  const payload: Record<string, unknown> = {
+    type: 'run',
+    input,
+    optimized: chkOptimized.checked,
+    labeledOnly: chkLabeledOnly.checked,
+  };
+  if (targetVal.startsWith('grammar:')) {
+    payload.grammarName = targetVal.slice('grammar:'.length);
+    payload.ruleName = options.resetRule ? '' : selRule.value;
+    payload.parserName = '';
+  } else if (targetVal.startsWith('standalone:')) {
+    payload.parserName = targetVal.slice('standalone:'.length);
+    payload.grammarName = '';
+    payload.ruleName = '';
+  }
+  vscode.postMessage(payload);
+}
+
+inputEl.addEventListener('input', () => {
+  window.clearTimeout(debounceTimer);
+  debounceTimer = window.setTimeout(() => postRun(false), 180);
+});
+
+btnRun.addEventListener('click', () => {
+  window.clearTimeout(debounceTimer);
+  postRun(true);
+});
+
+btnClear.addEventListener('click', () => {
+  inputEl.value = '';
+  postRun(false);
+  inputEl.focus();
+});
+
+selHistory.addEventListener('change', () => {
+  const idx = Number.parseInt(selHistory.value, 10);
+  if (Number.isInteger(idx) && history[idx] !== undefined) {
+    inputEl.value = history[idx];
+    selHistory.value = '';
+    postRun(false);
+  }
+});
+
+selTarget.addEventListener('change', () => {
+  if (suppressControlEvents) return;
+  postRun(false, { resetRule: true });
+});
+selRule.addEventListener('change', () => {
+  if (suppressControlEvents) return;
+  postRun(false);
+});
+chkOptimized.addEventListener('change', () => {
+  if (suppressControlEvents) return;
+  postRun(false);
+});
+chkLabeledOnly.addEventListener('change', () => {
+  if (suppressControlEvents) return;
+  postRun(false);
+});
+
+function populateSelectors(
+  inspect: InspectGrammarResult | null | undefined,
+  state: HostTargetState,
+): void {
+  suppressControlEvents = true;
+  try {
+    selTarget.replaceChildren();
+    if (inspect) {
+      for (const g of inspect.grammars) {
+        const opt = document.createElement('option');
+        opt.value = `grammar:${g.name}`;
+        opt.textContent = `${g.name}${g.isMixin ? ' (mixin)' : ''}`;
+        selTarget.appendChild(opt);
+      }
+      for (const s of inspect.standaloneParsers) {
+        const name = s.enclosingName ? `${s.enclosingName}.${s.name}` : s.name;
+        const opt = document.createElement('option');
+        opt.value = `standalone:${name}`;
+        opt.textContent = `${name} (standalone)`;
+        selTarget.appendChild(opt);
+      }
+    }
+
+    if (state.parserName) {
+      selTarget.value = `standalone:${state.parserName}`;
+    } else if (state.grammarName) {
+      selTarget.value = `grammar:${state.grammarName}`;
+    }
+
+    const activeGrammar = inspect?.grammars.find(
+      (g) => g.name === state.grammarName,
+    );
+    selRule.replaceChildren();
+    if (activeGrammar && !state.parserName) {
+      wrapRule.hidden = false;
+      for (const r of activeGrammar.rules) {
+        const opt = document.createElement('option');
+        opt.value = r.name;
+        opt.textContent = r.name;
+        selRule.appendChild(opt);
+      }
+      if (state.ruleName) {
+        selRule.value = state.ruleName;
+      }
+    } else {
+      wrapRule.hidden = true;
+    }
+
+    chkOptimized.checked = state.optimized;
+    chkLabeledOnly.checked = state.labeledOnly;
+    if (inputEl.value !== state.input && document.activeElement !== inputEl) {
+      inputEl.value = state.input;
+      latestInput = state.input;
+    }
+
+    const label =
+      state.parserName ??
+      (state.grammarName
+        ? state.ruleName
+          ? `${state.grammarName}.${state.ruleName}()`
+          : state.grammarName
+        : 'Playground');
+    headingEl.textContent = `PetitParser Playground — ${label}`;
+  } finally {
+    suppressControlEvents = false;
+  }
+}
+
+function updateSummaryAndBanners(r: PlaygroundResult): void {
+  // Static-mode fidelity transparency banner
+  const notes: string[] = [];
+  if (r.hasOpaque) {
+    notes.push('OpaqueParser placeholder(s) present (dynamic/custom parser code not executed)');
+  }
+  if (r.skippedActionKinds.length > 0) {
+    notes.push(
+      `Skipped runtime actions: ${r.skippedActionKinds.join(', ')}`,
+    );
+  }
+  if (notes.length > 0) {
+    transparencyEl.textContent = `Static Mode notice: ${notes.join(' · ')}.`;
+    transparencyEl.hidden = false;
+  } else {
+    transparencyEl.hidden = true;
+  }
+
+  summaryEl.replaceChildren();
+
+  const statusBadge = document.createElement('span');
+  statusBadge.className = 'pp-badge';
+  if (r.fatalErrors.length > 0) {
+    statusBadge.classList.add('pp-badge-err');
+    statusBadge.textContent = 'Blocked (Fatal Lint)';
+  } else if (r.abortedByStepBudget) {
+    statusBadge.classList.add('pp-badge-err');
+    statusBadge.textContent = 'Step Budget Aborted';
+  } else if (r.isSuccess && r.isFullMatch) {
+    statusBadge.classList.add('pp-badge-ok');
+    statusBadge.textContent = 'Full Match';
+  } else if (r.isSuccess) {
+    statusBadge.classList.add('pp-badge-warn');
+    statusBadge.textContent = `Partial Match (${r.matchedPosition}/${r.inputLength}, ${r.trailingLength} trailing)`;
+  } else {
+    statusBadge.classList.add('pp-badge-err');
+    const posText =
+      r.failureLine !== undefined && r.failureColumn !== undefined
+        ? `${r.failureLine}:${r.failureColumn}`
+        : `offset ${r.failurePosition ?? 0}`;
+    statusBadge.textContent = `Failure @ ${posText}`;
+  }
+
+  const stepsEl = document.createElement('span');
+  stepsEl.className = 'pp-mono';
+  stepsEl.textContent = `${r.totalSteps.toLocaleString()} steps`;
+
+  summaryEl.append(statusBadge, stepsEl);
+
+  if (r.durationMicros !== undefined) {
+    const timeEl = document.createElement('span');
+    timeEl.className = 'pp-mono';
+    timeEl.textContent = formatMicros(r.durationMicros);
+    summaryEl.appendChild(timeEl);
+  }
+
+  if (r.optimized) {
+    const optBadge = document.createElement('span');
+    optBadge.className = 'pp-badge';
+    optBadge.textContent = 'Optimized';
+    summaryEl.appendChild(optBadge);
+  }
+}
+
+function renderActiveTabIfDirty(): void {
+  if (!latestResult || !dirtyTabs.has(activeTab)) return;
+  dirtyTabs.delete(activeTab);
+
+  switch (activeTab) {
+    case 'result':
+      renderResultTab(latestResult);
+      break;
+    case 'trace':
+      renderTraceTab(latestResult);
+      break;
+    case 'diagnose':
+      renderDiagnoseTab(latestResult);
+      break;
+    case 'profile':
+      renderProfileTab(latestResult);
+      break;
+    case 'backtrack':
+      renderBacktrackTab(latestResult);
+      break;
+    case 'progress':
+      renderProgressTab(latestResult);
+      break;
+  }
+}
+
+function renderResultTab(r: PlaygroundResult): void {
+  const container = contentEls.result;
+  container.replaceChildren();
+
+  if (r.fatalErrors.length > 0) {
+    const heading = document.createElement('h2');
+    heading.style.fontSize = '13px';
+    heading.textContent = 'Execution blocked by fatal grammar errors';
+    container.appendChild(heading);
+
+    const list = document.createElement('ul');
+    for (const err of r.fatalErrors) {
+      const li = document.createElement('li');
+      const strong = document.createElement('strong');
+      strong.className = 'pp-mono';
+      strong.textContent = `${err.kind}: `;
+      li.append(strong, document.createTextNode(err.message));
+      if (err.span) {
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(createJumpButton(err.span));
+      }
+      list.appendChild(li);
+    }
+    container.appendChild(list);
+    return;
+  }
+
+  if (r.abortedByStepBudget) {
+    const notice = document.createElement('p');
+    notice.className = 'pp-banner pp-banner-error';
+    notice.textContent = `Execution aborted after ${r.totalSteps.toLocaleString()} steps to prevent runaway backtracking. Partial Trace, Backtrack, and Progress diagnostics are available in the other tabs.`;
+    container.appendChild(notice);
+  }
+
+  // Input slice visual preview
+  const sliceBox = document.createElement('div');
+  sliceBox.className = 'pp-slice-box';
+  if (latestInput.length === 0) {
+    sliceBox.textContent = '(empty input)';
+  } else if (r.isSuccess) {
+    const matched = document.createElement('span');
+    matched.className = 'pp-slice-matched';
+    matched.textContent = latestInput.slice(0, r.matchedPosition);
+    sliceBox.appendChild(matched);
+    if (r.trailingLength > 0) {
+      const trailing = document.createElement('span');
+      trailing.className = 'pp-slice-trailing';
+      trailing.textContent = latestInput.slice(r.matchedPosition);
+      sliceBox.appendChild(trailing);
+    }
+  } else {
+    const pos = Math.min(
+      latestInput.length,
+      Math.max(0, r.failurePosition ?? 0),
+    );
+    sliceBox.appendChild(document.createTextNode(latestInput.slice(0, pos)));
+    const marker = document.createElement('span');
+    marker.className = 'pp-slice-fail-pos';
+    marker.textContent = pos < latestInput.length ? latestInput[pos] : '⏎';
+    sliceBox.appendChild(marker);
+    if (pos + 1 < latestInput.length) {
+      sliceBox.appendChild(document.createTextNode(latestInput.slice(pos + 1)));
+    }
+  }
+  container.appendChild(sliceBox);
+
+  if (r.isSuccess) {
+    const label = document.createElement('div');
+    label.style.color = 'var(--pp-muted-fg)';
+    label.textContent = 'Value preview (Static Mode):';
+    const pre = document.createElement('pre');
+    pre.className = 'pp-slice-box';
+    pre.textContent = r.valuePreview ?? 'null';
+    container.append(label, pre);
+  } else {
+    const msg = document.createElement('p');
+    msg.className = 'pp-mono';
+    msg.textContent = `Failure: ${r.failureMessage ?? 'parse failed'} (position ${r.failurePosition ?? 0})`;
+    container.appendChild(msg);
+  }
+}
+
+function renderTraceTab(r: PlaygroundResult): void {
+  const container = contentEls.trace;
+  container.replaceChildren();
+
+  if (r.traceTruncated) {
+    const note = document.createElement('p');
+    note.className = 'pp-banner pp-banner-warning';
+    note.textContent =
+      'Trace output was truncated at maxTraceNodes to keep rendering responsive.';
+    container.appendChild(note);
+  }
+
+  if (r.trace.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = 'No trace events recorded.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const rootList = document.createElement('ul');
+  rootList.className = 'pp-trace-list pp-trace-root';
+  for (const node of r.trace) {
+    rootList.appendChild(buildTraceItem(node, 0));
+  }
+  container.appendChild(rootList);
+}
+
+function buildTraceItem(
+  node: PlaygroundTraceNodePayload,
+  depth: number,
+): HTMLLIElement {
+  const li = document.createElement('li');
+  const row = document.createElement('div');
+  row.className = 'pp-trace-row';
+
+  const hasChildren = Boolean(node.children && node.children.length > 0);
+  let childList: HTMLUListElement | null = null;
+  let expanded = depth < 2;
+
+  if (hasChildren) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pp-trace-toggle';
+    toggle.textContent = expanded ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.addEventListener('click', () => {
+      expanded = !expanded;
+      toggle.textContent = expanded ? '▾' : '▸';
+      toggle.setAttribute('aria-expanded', String(expanded));
+      if (childList) {
+        childList.hidden = !expanded;
+      }
+    });
+    row.appendChild(toggle);
+  }
+
+  const badge = document.createElement('span');
+  badge.className = `pp-badge ${node.aborted ? 'pp-badge-warn' : node.isSuccess ? 'pp-badge-ok' : 'pp-badge-err'}`;
+  badge.textContent = node.aborted ? 'ABORT' : node.isSuccess ? 'OK' : 'FAIL';
+
+  const label = document.createElement('span');
+  label.className = 'pp-mono';
+  label.textContent = node.label;
+
+  const spanText = document.createElement('span');
+  spanText.className = 'pp-mono';
+  spanText.style.color = 'var(--pp-muted-fg)';
+  spanText.textContent = `[${node.startPosition}..${node.endPosition}] · ${formatMicros(node.durationMicros)}`;
+
+  row.append(badge, label, spanText);
+
+  if (node.failureMessage) {
+    const fail = document.createElement('span');
+    fail.style.color = 'var(--pp-danger)';
+    fail.textContent = node.failureMessage;
+    row.appendChild(fail);
+  } else if (node.valuePreview) {
+    const val = document.createElement('span');
+    val.className = 'pp-mono';
+    val.style.color = 'var(--pp-muted-fg)';
+    val.textContent = `=> ${node.valuePreview}`;
+    row.appendChild(val);
+  }
+
+  if (node.originSpan) {
+    row.appendChild(createJumpButton(node.originSpan));
+  }
+
+  li.appendChild(row);
+
+  if (hasChildren && node.children) {
+    childList = document.createElement('ul');
+    childList.className = 'pp-trace-list';
+    childList.hidden = !expanded;
+    for (const child of node.children) {
+      childList.appendChild(buildTraceItem(child, depth + 1));
+    }
+    li.appendChild(childList);
+  }
+
+  return li;
+}
+
+function renderDiagnoseTab(r: PlaygroundResult): void {
+  const container = contentEls.diagnose;
+  container.replaceChildren();
+
+  if (r.diagnose.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = 'No leaf failures recorded.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'pp-table';
+  const caption = document.createElement('caption');
+  caption.textContent = `Farthest Failures (position ${r.farthestFailurePosition ?? 0})`;
+  table.appendChild(caption);
+
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const col of ['Location', 'Expected / Message', 'Parser', 'Rule Stack', 'Source']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = col;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const d of r.diagnose) {
+    const tr = document.createElement('tr');
+    const tdPos = document.createElement('td');
+    tdPos.className = 'pp-mono';
+    tdPos.textContent = `${d.line}:${d.column} (#${d.position})`;
+
+    const tdMsg = document.createElement('td');
+    tdMsg.textContent = d.message;
+
+    const tdParser = document.createElement('td');
+    tdParser.className = 'pp-mono';
+    tdParser.textContent = d.parserLabel;
+
+    const tdStack = document.createElement('td');
+    tdStack.className = 'pp-mono';
+    tdStack.textContent = d.ruleStack.join(' → ') || '—';
+
+    const tdSrc = document.createElement('td');
+    if (d.originSpan) {
+      tdSrc.appendChild(createJumpButton(d.originSpan));
+    } else {
+      tdSrc.textContent = '—';
+    }
+
+    tr.append(tdPos, tdMsg, tdParser, tdStack, tdSrc);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+function renderProfileTab(r: PlaygroundResult): void {
+  const container = contentEls.profile;
+  container.replaceChildren();
+
+  if (r.profile.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = 'No profile entries recorded.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'pp-table';
+  const caption = document.createElement('caption');
+  caption.textContent = 'Inclusive Rule Profile (recursive double-counting removed)';
+  table.appendChild(caption);
+
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const col of ['Rule / Parser', 'Calls', 'Success', 'Failure', 'Inclusive Time', 'Source']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = col;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const entry of r.profile) {
+    const tr = document.createElement('tr');
+    const tdLabel = document.createElement('td');
+    tdLabel.className = 'pp-mono';
+    tdLabel.textContent = entry.label;
+
+    const tdCalls = document.createElement('td');
+    tdCalls.className = 'pp-mono';
+    tdCalls.textContent = String(entry.invocations);
+
+    const tdOk = document.createElement('td');
+    tdOk.className = 'pp-mono';
+    tdOk.textContent = String(entry.successes);
+
+    const tdFail = document.createElement('td');
+    tdFail.className = 'pp-mono';
+    tdFail.textContent = String(entry.failures);
+
+    const tdTime = document.createElement('td');
+    tdTime.className = 'pp-mono';
+    tdTime.textContent = formatMicros(entry.inclusiveMicros);
+
+    const tdSrc = document.createElement('td');
+    if (entry.originSpan) {
+      tdSrc.appendChild(createJumpButton(entry.originSpan));
+    } else {
+      tdSrc.textContent = '—';
+    }
+
+    tr.append(tdLabel, tdCalls, tdOk, tdFail, tdTime, tdSrc);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+function renderBacktrackTab(r: PlaygroundResult): void {
+  const container = contentEls.backtrack;
+  container.replaceChildren();
+
+  // Character-aligned backtrack heatmap overlay
+  const heatHeading = document.createElement('div');
+  heatHeading.style.fontWeight = '600';
+  heatHeading.style.marginBottom = '6px';
+  heatHeading.textContent = 'Input Backtrack Heatmap (redundant re-parses per offset)';
+  container.appendChild(heatHeading);
+
+  const heatBox = document.createElement('div');
+  heatBox.className = 'pp-heatmap-box';
+  if (latestInput.length === 0) {
+    heatBox.textContent = '(empty input)';
+  } else if (r.heatmap.length === 0) {
+    heatBox.textContent = latestInput;
+  } else {
+    let cursor = 0;
+    for (const seg of r.heatmap) {
+      if (seg.start > cursor) {
+        heatBox.appendChild(
+          document.createTextNode(latestInput.slice(cursor, seg.start)),
+        );
+      }
+      const span = document.createElement('span');
+      const level = computeHeatmapLevel(seg.intensity);
+      span.className = `pp-heat-${level}`;
+      span.title = `${seg.redundantVisits} redundant visit(s)`;
+      span.textContent = latestInput.slice(seg.start, seg.end);
+      heatBox.appendChild(span);
+      cursor = seg.end;
+    }
+    if (cursor < latestInput.length) {
+      heatBox.appendChild(document.createTextNode(latestInput.slice(cursor)));
+    }
+  }
+  container.appendChild(heatBox);
+
+  if (r.backtrackHotspots.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = 'No redundant backtracking hotspots detected.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'pp-table';
+  const caption = document.createElement('caption');
+  caption.textContent = `Backtrack Hotspots (${r.backtrackHotspots.length})`;
+  table.appendChild(caption);
+
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const col of ['Rule / Parser', 'Redundant Visits', 'Max @ Offset', 'Worst Offset', 'Total Calls', 'Source']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = col;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const b of r.backtrackHotspots) {
+    const tr = document.createElement('tr');
+    const tdLabel = document.createElement('td');
+    tdLabel.className = 'pp-mono';
+    tdLabel.textContent = b.label;
+
+    const tdRed = document.createElement('td');
+    tdRed.className = 'pp-mono';
+    tdRed.textContent = String(b.redundantVisits);
+
+    const tdMax = document.createElement('td');
+    tdMax.className = 'pp-mono';
+    tdMax.textContent = String(b.maxVisitsAtSingleOffset);
+
+    const tdOff = document.createElement('td');
+    tdOff.className = 'pp-mono';
+    tdOff.textContent = String(b.worstOffset);
+
+    const tdTotal = document.createElement('td');
+    tdTotal.className = 'pp-mono';
+    tdTotal.textContent = String(b.totalInvocations);
+
+    const tdSrc = document.createElement('td');
+    if (b.originSpan) {
+      tdSrc.appendChild(createJumpButton(b.originSpan));
+    } else {
+      tdSrc.textContent = '—';
+    }
+
+    tr.append(tdLabel, tdRed, tdMax, tdOff, tdTotal, tdSrc);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+function renderProgressTab(r: PlaygroundResult): void {
+  const container = contentEls.progress;
+  container.replaceChildren();
+
+  if (!r.progressSvg) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = 'No progress chart available.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const wrap = document.createElement('div');
+  wrap.className = 'pp-progress-wrap';
+  const parsed = parseSafeSvgElement(r.progressSvg);
+  if (parsed) {
+    wrap.appendChild(parsed);
+  }
+  container.appendChild(wrap);
+}
+
+function createJumpButton(span: SpanPayload): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pp-link-btn pp-mono';
+  btn.textContent = span.line !== undefined ? `L${span.line}` : 'Jump';
+  btn.addEventListener('click', () => {
+    vscode.postMessage({ type: 'jumpToSpan', span });
+  });
+  return btn;
+}
+
+function formatMicros(us: number): string {
+  if (us < 1000) return `${us} µs`;
+  if (us < 1_000_000) return `${(us / 1000).toFixed(2)} ms`;
+  return `${(us / 1_000_000).toFixed(2)} s`;
+}
+
+window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'targets') {
+    errorEl.hidden = true;
+    populateSelectors(msg.inspect, msg.state);
+    return;
+  }
+
+  if (msg.type === 'running') {
+    summaryEl.textContent = 'Running in Static Mode...';
+    return;
+  }
+
+  if (msg.type === 'error') {
+    errorEl.textContent = msg.message;
+    errorEl.hidden = false;
+    summaryEl.textContent = 'Error';
+    return;
+  }
+
+  if (msg.type === 'result') {
+    errorEl.hidden = true;
+    if (msg.inspect) {
+      populateSelectors(msg.inspect, msg.state);
+    }
+    latestResult = msg.result;
+    latestInput = msg.state.input;
+    updateSummaryAndBanners(msg.result);
+    dirtyTabs.add('result');
+    dirtyTabs.add('trace');
+    dirtyTabs.add('diagnose');
+    dirtyTabs.add('profile');
+    dirtyTabs.add('backtrack');
+    dirtyTabs.add('progress');
+    renderActiveTabIfDirty();
+  }
+});
+
+renderHistoryOptions();
+vscode.postMessage({ type: 'ready' });

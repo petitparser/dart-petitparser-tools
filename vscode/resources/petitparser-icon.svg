@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="24" height="24">
+  <!-- Monochrome Activity Bar icon traced from the official PetitParser logo (petitparser.png) -->
+  <path
+    d="M38 412V105H162C226 105 248 138 248 184C248 232 224 265 160 265H38"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="24"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <path
+    d="M284 99H408C464 99 482 132 481 178C480 245 444 294 360 294H330L308 412H228L284 99ZM355 158L341 234H358C385 234 396 210 397 184C398 168 392 158 374 158H355Z"
+    fill="currentColor"
+    fill-rule="evenodd"
+  />
+</svg>

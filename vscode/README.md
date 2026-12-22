@@ -1,0 +1,51 @@
+# PetitParser Tools for VS Code
+
+Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages/petitparser) grammars operating directly on standard `.dart` source files (`GrammarDefinition` classes, cross-library mixins, `ExpressionBuilder` blocks, standalone declarations, and inline parsers) — with no custom `.peg` DSL.
+
+## Capabilities
+
+- **One-Click Analyzer Plugin Onboarding (`analysis_options.yaml`):**
+  - Detects PetitParser projects (single packages, Flutter apps, Pub Workspaces with `resolution: workspace`, and independent multi-package repos) and offers a Workspace-Trust-gated, non-nagging prompt to enable `petitparser_analyzer_plugin`.
+  - Performs comment- and formatting-preserving YAML patching directly in TypeScript (no IDE server startup required), checks for shadowing nested `analysis_options.yaml` files, optionally updates `.vscode/extensions.json`, and restarts the Dart Analysis Server automatically.
+  - Commands:
+    - `PetitParser: Enable in Project`
+    - `PetitParser: Enable in Project (With Team VS Code Recommendation)`
+    - `PetitParser: Configure Analyzer Lints`
+    - `PetitParser: Remove from Project`
+- **Inline CodeLens:**
+  - Quick actions (`Railroad`, `Dependency Graph`, `Optimizer Diff`, `Playground`, `FIRST/FOLLOW`), incoming & outgoing reference counts (`N in · M out`, `macro (N) · M in`), and compact status badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, macros, and standalone parsers.
+- **Two Native Sidebar TreeViews:**
+  - **Productions & Parsers:** Lists `GrammarDefinition` classes and mixins (with their productions and parameterized macros), standalone and inline discovered parsers, and a collapsible **Recommendations** node per file and per workspace scan (`PetitParser: Scan Workspace for Parsers & Recommendations`).
+  - **Rule Inspector (Cursor-Synced):** Automatically updates as the cursor moves across Dart productions to display Properties (nullability, reachability, cycle chains, `OpaqueParser` fidelity), attributed **FIRST** and **FOLLOW** sets, **Callees**, and **Callers & Call Sites** with one-click navigation.
+- **Grammar Visualizer Webview (`ViewColumn.Beside`):**
+  - **Railroad Diagram:** Active Rule or All Rules view, Optimized toggle, cursor-anchored pan/zoom SVG canvas, bidirectional click-to-jump to Dart spans, and **Export SVG** (computed and rendered in Dart via `petitparser_static_analysis`).
+  - **Dependency Graph:** Four Dart-computed layouts (`layered`, `stress`, `tree`, `radial` rendered in `petitparser_static_analysis` and served over JSON-RPC), `All` / `±1 hop` / `±2 hops` neighborhood focus, SCC cycle highlighting, and **Export SVG / DOT / Mermaid**.
+  - **Optimizer Diff:** Node-count reduction metrics, before/after Railroad SVG preview, rule summaries, and clickable rewrite spans.
+- **Static Mode Playground Webview (`ViewColumn.Beside`):**
+  - Safe zero-arbitrary-code-execution Static Mode powered by `petitparser_ide_server`'s cancelable worker `Isolate`, with explicit transparency banners for `OpaqueParser` / skipped runtime actions (`.where`, `.map`, `.callCC`, `.optionalWith`).
+  - Six lazy-rendered diagnostic tabs: **Result**, **Trace**, **Diagnose**, **Profile**, **Backtrack & Heatmap**, and **Progress Chart**.
+- **Read-Only Static MCP Registration (`McpServerDefinitionProvider`):**
+  - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled`).
+
+## Settings
+
+| Setting | Default | Description |
+| :--- | :---: | :--- |
+| `petitparser.codeLens.enabled` | `true` | Enable inline CodeLens actions and badges on PetitParser Dart declarations. |
+| `petitparser.onboarding.promptToEnableAnalyzerPlugin` | `true` | Prompt once per trusted workspace when `petitparser_analyzer_plugin` is not yet configured. |
+| `petitparser.onboarding.pluginVersion` | `^0.1.0` | Default version constraint written to `analysis_options.yaml`. |
+| `petitparser.mcp.enabled` | `true` | Register the read-only Static Mode `petitparser_mcp_server` lazily with VS Code MCP hosts. |
+| `petitparser.server.idleTimeoutSeconds` | `600` | Idle shutdown timeout for `petitparser_ide_server` (seconds; `0` disables). |
+| `petitparser.server.useCachedSnapshot` | `true` | Compile and cache Dart kernel snapshots (`.dill`) in `globalStorageUri` keyed by extension and SDK version. |
+| `petitparser.server.dartExecutable` | `""` | Optional override path to the Dart SDK executable. |
+| `petitparser.server.packagePath` | `""` | Optional override path to a local `packages/petitparser_ide_server` checkout. |
+
+## Development
+
+```bash
+cd vscode
+npm install
+npm run typecheck
+npm run build
+npm test
+```

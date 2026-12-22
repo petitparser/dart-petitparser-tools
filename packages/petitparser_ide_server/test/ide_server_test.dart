@@ -300,7 +300,26 @@ mixin LexicalTokens on GrammarDefinition {
         'grammar.dart',
       );
       final lenses = await service.codeLens(filePath: unnormalizedPath);
-      check((lenses['lenses'] as List).isNotEmpty).isTrue;
+      final lensList = (lenses['lenses'] as List).cast<Map<String, Object?>>();
+      check(lensList.isNotEmpty).isTrue;
+      final startLens = lensList.firstWhere(
+        (l) => l['kind'] == 'production' && l['ruleName'] == 'start',
+      );
+      check(startLens['incomingCount']).equals(0);
+      check(startLens['outgoingCount']).equals(1);
+      check(startLens['callSiteCount']).equals(0);
+
+      final exprLenses = await service.codeLens(
+        filePath: p.join(pkgDir.path, 'lib', 'expr.dart'),
+      );
+      final exprLensList = (exprLenses['lenses'] as List)
+          .cast<Map<String, Object?>>();
+      final exprLens = exprLensList.firstWhere(
+        (l) => l['kind'] == 'production' && l['ruleName'] == 'expr',
+      );
+      check(exprLens['incomingCount']).isA<int>();
+      check(exprLens['outgoingCount']).isA<int>().isGreaterOrEqual(1);
+      check(exprLens['callSiteCount']).isA<int>();
 
       final diags = await service.diagnostics(filePath: grammarPath);
       check(diags['diagnostics']).isA<List<Object?>>();
