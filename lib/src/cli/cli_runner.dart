@@ -31,7 +31,7 @@ final class CliOutput {
 }
 
 /// Runs `petitparser_tools` CLI commands
-/// (`init`, `configure`, `doctor`, `upgrade`, `remove`).
+/// (`init`, `configure`, `doctor`, `upgrade`, `remove`, `import`).
 Future<int> runPetitParserTools(
   List<String> args, {
   CliOutput? output,

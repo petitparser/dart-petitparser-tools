@@ -33,8 +33,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
          instructions:
              'Static PetitParser grammar analysis, program-wide parser '
              'discovery, dependency resolution, recommendations, production '
-             'inspection, dependency graphs, and safe Static Mode execution '
-             'over standard Dart files'
+             'inspection, dependency graphs, safe Static Mode execution over '
+             'standard Dart files, and importing external grammars (ANTLR4, '
+             'ABNF, Yacc/Bison, Tree-sitter) via petitparser_import_grammar'
              '${allowLive ? ' (Live mode enabled via --allow-live).' : '.'}',
        ) {
     _idleMonitor = IdleMonitor(

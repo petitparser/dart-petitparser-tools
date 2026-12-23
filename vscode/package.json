@@ -345,6 +345,11 @@
     "menus": {
       "editor/title": [
         {
+          "command": "petitparser.importGrammar",
+          "when": "resourceFilename =~ /\\.(g4|abnf|y|yacc)$|^grammar\\.(js|json)$/i",
+          "group": "navigation@1"
+        },
+        {
           "command": "petitparser.railroad.showAllProductions",
           "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && !petitparser.railroad.allProductions",
           "group": "navigation@1"

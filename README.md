@@ -28,7 +28,17 @@ dart pub global activate petitparser_tools
 petitparser_tools init
 ```
 
-Additional commands: `configure`, `upgrade`, `doctor`, and `remove`.
+Additional commands: `configure`, `upgrade`, `doctor`, `remove`, and `import`.
+
+To import an external grammar (ANTLR4 single or split lexer/parser `.g4`, RFC 5234 / RFC 7405 `.abnf`, Yacc/Bison `.y`/`.yacc`, or Tree-sitter `grammar.js`/`grammar.json`) into a Dart 3 `GrammarDefinition` or `GrammarModel` JSON IR:
+
+```bash
+petitparser_tools import MyParser.g4 MyLexer.g4 -o lib/my_grammar.dart
+petitparser_tools import MyParser.g4 -I grammars/ --trivia trim --analyze
+petitparser_tools import grammar.abnf --json --no-eliminate-left-recursion
+```
+
+Key flags: `--format` (`auto` | `antlr` | `abnf` | `yacc` | `tree-sitter` | `tree-sitter-json`), `--output` / `-o`, `--class-name`, `--start-rule`, `--include-dir` / `-I`, `--trivia` (`trim` | `preserve`), `--naming` (`camel` | `preserve`), `--[no-]eliminate-left-recursion`, `--[no-]end-on-start`, `--json`, `--analyze`, and `--dry-run`.
 
 ### Analyzer Plugin (`analysis_options.yaml`)
 
@@ -48,7 +58,7 @@ VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hos
 - **Analyzer Diagnostics & Assists:** 16 default-on correctness warnings with clickable related locations, 15 opt-in performance and style lints, 18 quick fixes, and 24 refactoring assists for `GrammarDefinition`, mixins, `ExpressionBuilder`, and standalone `Parser` expressions.
 - **Visualizers & Production Inspector:** Dedicated **Railroad** and **Dependencies** Webview panels (pan/zoom, follow-selection with Pin, SVG/DOT/Mermaid export), plus **Parsers & Productions** and **Production Inspector** Activity Bar views (`FIRST`/`FOLLOW` consumers, calling/called productions, cycles, and Problems-panel recommendations).
 - **Interactive Run & Parser Debugger:** Safe **Static Mode** (result Text/Tree view, trace, profile, progress chart, backtrack heatmap), opt-in **Live Mode** in trusted workspaces, a time-travel step scrubber synced with editor highlights, and one-click **`Debug in Dart`**.
-- **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, and parser Run execution over standard MCP stdio.
+- **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, parser Run execution, and external grammar import (`petitparser_import_grammar`) over standard MCP stdio.
 
 ## Development
 
