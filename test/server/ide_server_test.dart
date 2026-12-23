@@ -859,155 +859,181 @@ class SlowGrammar extends GrammarDefinition {
 
     test('thin executables bin/petitparser_ide_server.dart and '
         'bin/petitparser_mcp_server.dart run over stdio', () async {
-      // 1. IDE JSON-RPC mode (--framing=line).
       final ideServerBin = _locateIdeServerBin('petitparser_ide_server.dart');
       final mcpServerBin = _locateIdeServerBin('petitparser_mcp_server.dart');
-      final ideProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        ideServerBin,
-        '--framing=line',
-        '--idle-timeout=0',
-      ]);
-      final ideLines = ideProc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      final ideQueue = StreamIterator<String>(ideLines);
+      final tmpDir = Directory.systemTemp.createTempSync('pp_stdio_bins_');
+      final spawned = <Process>[];
+      try {
+        // Precompile both entrypoints once so the 6 stdio checks avoid
+        // redundant cold `dart run` CFE compilations on slow CI runners.
+        final ideDill = p.join(tmpDir.path, 'ide_server.dill');
+        final mcpDill = p.join(tmpDir.path, 'mcp_server.dill');
+        final compileIde = await Process.run(Platform.resolvedExecutable, [
+          'compile',
+          'kernel',
+          ideServerBin,
+          '-o',
+          ideDill,
+        ]);
+        check(
+          because: 'compile ide_server failed: ${compileIde.stderr}',
+          compileIde.exitCode,
+        ).equals(0);
+        final compileMcp = await Process.run(Platform.resolvedExecutable, [
+          'compile',
+          'kernel',
+          mcpServerBin,
+          '-o',
+          mcpDill,
+        ]);
+        check(
+          because: 'compile mcp_server failed: ${compileMcp.stderr}',
+          compileMcp.exitCode,
+        ).equals(0);
 
-      ideProc.stdin.writeln(
-        jsonEncode({'jsonrpc': '2.0', 'id': 1, 'method': 'petitparser/ping'}),
-      );
-      check(await ideQueue.moveNext()).isTrue;
-      final pingResp = jsonDecode(ideQueue.current) as Map<String, Object?>;
-      check((pingResp['result'] as Map<String, Object?>)['ok']).equals(true);
+        Future<Process> startBin(String dill, List<String> args) async {
+          final proc = await Process.start(Platform.resolvedExecutable, [
+            dill,
+            ...args,
+          ]);
+          spawned.add(proc);
+          return proc;
+        }
 
-      ideProc.stdin.writeln(
-        jsonEncode({'jsonrpc': '2.0', 'id': 2, 'method': 'shutdown'}),
-      );
-      check(await ideQueue.moveNext()).isTrue;
-      final shutResp = jsonDecode(ideQueue.current) as Map<String, Object?>;
-      check(shutResp['id']).equals(2);
-      check(shutResp['result']).isNull;
-      await ideQueue.cancel();
-      await ideProc.stdin.close();
-      check(await ideProc.exitCode).equals(0);
+        // 1. IDE JSON-RPC mode (--framing=line).
+        final ideProc = await startBin(ideDill, [
+          '--framing=line',
+          '--idle-timeout=0',
+        ]);
+        final ideLines = ideProc.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+        final ideQueue = StreamIterator<String>(ideLines);
 
-      // 2. Dedicated MCP executable bin/petitparser_mcp_server.dart.
-      final mcpProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        mcpServerBin,
-      ]);
-      final mcpLines = mcpProc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      final mcpQueue = StreamIterator<String>(mcpLines);
+        ideProc.stdin.writeln(
+          jsonEncode({'jsonrpc': '2.0', 'id': 1, 'method': 'petitparser/ping'}),
+        );
+        check(await ideQueue.moveNext()).isTrue;
+        final pingResp = jsonDecode(ideQueue.current) as Map<String, Object?>;
+        check((pingResp['result'] as Map<String, Object?>)['ok']).equals(true);
 
-      mcpProc.stdin.writeln(
-        jsonEncode({
-          'jsonrpc': '2.0',
-          'id': 1,
-          'method': 'initialize',
-          'params': {
-            'protocolVersion': ProtocolVersion.latestSupported.versionString,
-            'capabilities': <String, Object?>{},
-            'clientInfo': {'name': 'stdio-test', 'version': '0.1.0'},
-          },
-        }),
-      );
-      check(await mcpQueue.moveNext()).isTrue;
-      final initResp = jsonDecode(mcpQueue.current) as Map<String, Object?>;
-      final serverInfo =
-          (initResp['result'] as Map<String, Object?>)['serverInfo']
-              as Map<String, Object?>;
-      check(serverInfo['name']).equals('petitparser-tools');
+        ideProc.stdin.writeln(
+          jsonEncode({'jsonrpc': '2.0', 'id': 2, 'method': 'shutdown'}),
+        );
+        check(await ideQueue.moveNext()).isTrue;
+        final shutResp = jsonDecode(ideQueue.current) as Map<String, Object?>;
+        check(shutResp['id']).equals(2);
+        check(shutResp['result']).isNull;
+        await ideQueue.cancel();
+        await ideProc.stdin.close();
+        check(await ideProc.exitCode).equals(0);
 
-      await mcpQueue.cancel();
-      await mcpProc.stdin.close();
-      check(await mcpProc.exitCode).equals(0);
+        // 2. Dedicated MCP executable bin/petitparser_mcp_server.dart.
+        final mcpProc = await startBin(mcpDill, const []);
+        final mcpLines = mcpProc.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+        final mcpQueue = StreamIterator<String>(mcpLines);
 
-      // 3. IDE server running in --mcp mode.
-      final ideMcpProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        ideServerBin,
-        '--mcp',
-        '--idle-timeout=0',
-      ]);
-      final ideMcpLines = ideMcpProc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      final ideMcpQueue = StreamIterator<String>(ideMcpLines);
+        mcpProc.stdin.writeln(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'initialize',
+            'params': {
+              'protocolVersion': ProtocolVersion.latestSupported.versionString,
+              'capabilities': <String, Object?>{},
+              'clientInfo': {'name': 'stdio-test', 'version': '0.1.0'},
+            },
+          }),
+        );
+        check(await mcpQueue.moveNext()).isTrue;
+        final initResp = jsonDecode(mcpQueue.current) as Map<String, Object?>;
+        final serverInfo =
+            (initResp['result'] as Map<String, Object?>)['serverInfo']
+                as Map<String, Object?>;
+        check(serverInfo['name']).equals('petitparser-tools');
 
-      ideMcpProc.stdin.writeln(
-        jsonEncode({
-          'jsonrpc': '2.0',
-          'id': 1,
-          'method': 'initialize',
-          'params': {
-            'protocolVersion': ProtocolVersion.latestSupported.versionString,
-            'capabilities': <String, Object?>{},
-            'clientInfo': {'name': 'ide-mcp-test', 'version': '0.1.0'},
-          },
-        }),
-      );
-      check(await ideMcpQueue.moveNext()).isTrue;
-      final ideMcpResp =
-          jsonDecode(ideMcpQueue.current) as Map<String, Object?>;
-      final ideMcpInfo =
-          (ideMcpResp['result'] as Map<String, Object?>)['serverInfo']
-              as Map<String, Object?>;
-      check(ideMcpInfo['name']).equals('petitparser-tools');
+        await mcpQueue.cancel();
+        await mcpProc.stdin.close();
+        check(await mcpProc.exitCode).equals(0);
 
-      await ideMcpQueue.cancel();
-      await ideMcpProc.stdin.close();
-      check(await ideMcpProc.exitCode).equals(0);
+        // 3. IDE server running in --mcp mode.
+        final ideMcpProc = await startBin(ideDill, [
+          '--mcp',
+          '--idle-timeout=0',
+        ]);
+        final ideMcpLines = ideMcpProc.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+        final ideMcpQueue = StreamIterator<String>(ideMcpLines);
 
-      // 4. Default --framing=lsp exits promptly on `shutdown` AND on
-      // `--idle-timeout=1` EVEN WHILE stdin remains open!
-      List<int> lspFrame(Map<String, Object?> msg) {
-        final body = utf8.encode(jsonEncode(msg));
-        final hdr = ascii.encode('Content-Length: ${body.length}\r\n\r\n');
-        return [...hdr, ...body];
+        ideMcpProc.stdin.writeln(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'initialize',
+            'params': {
+              'protocolVersion': ProtocolVersion.latestSupported.versionString,
+              'capabilities': <String, Object?>{},
+              'clientInfo': {'name': 'ide-mcp-test', 'version': '0.1.0'},
+            },
+          }),
+        );
+        check(await ideMcpQueue.moveNext()).isTrue;
+        final ideMcpResp =
+            jsonDecode(ideMcpQueue.current) as Map<String, Object?>;
+        final ideMcpInfo =
+            (ideMcpResp['result'] as Map<String, Object?>)['serverInfo']
+                as Map<String, Object?>;
+        check(ideMcpInfo['name']).equals('petitparser-tools');
+
+        await ideMcpQueue.cancel();
+        await ideMcpProc.stdin.close();
+        check(await ideMcpProc.exitCode).equals(0);
+
+        // 4. Default --framing=lsp exits promptly on `shutdown` AND on
+        // `--idle-timeout=1` EVEN WHILE stdin remains open!
+        List<int> lspFrame(Map<String, Object?> msg) {
+          final body = utf8.encode(jsonEncode(msg));
+          final hdr = ascii.encode('Content-Length: ${body.length}\r\n\r\n');
+          return [...hdr, ...body];
+        }
+
+        final lspProc = await startBin(ideDill, ['--idle-timeout=0']);
+        final lspBytes = <int>[];
+        final lspSub = lspProc.stdout.listen(lspBytes.addAll);
+        lspProc.stdin.add(
+          lspFrame({'jsonrpc': '2.0', 'id': 1, 'method': 'petitparser/ping'}),
+        );
+        lspProc.stdin.add(
+          lspFrame({'jsonrpc': '2.0', 'id': 2, 'method': 'shutdown'}),
+        );
+        await lspProc.stdin.flush();
+        // Deliberately do NOT close lspProc.stdin before checking exitCode!
+        check(await lspProc.exitCode.timeout(const Duration(seconds: 45)))
+            .equals(0);
+        await lspSub.cancel();
+        final lspOut = utf8.decode(lspBytes);
+        check(lspOut).contains('Content-Length:');
+        check(lspOut).contains('"ok":true');
+
+        // 5. Automatic idle shutdown exits process with stdin still open.
+        final idleProc = await startBin(ideDill, ['--idle-timeout=1']);
+        check(await idleProc.exitCode.timeout(const Duration(seconds: 45)))
+            .equals(0);
+
+        // 6. Dedicated MCP executable also exits cleanly on --idle-timeout=1
+        // while stdin remains open.
+        final mcpIdleProc = await startBin(mcpDill, ['--idle-timeout=1']);
+        check(await mcpIdleProc.exitCode.timeout(const Duration(seconds: 45)))
+            .equals(0);
+      } finally {
+        for (final proc in spawned) {
+          proc.kill();
+        }
+        tmpDir.deleteSync(recursive: true);
       }
-
-      final lspProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        ideServerBin,
-        '--idle-timeout=0',
-      ]);
-      final lspBytes = <int>[];
-      final lspSub = lspProc.stdout.listen(lspBytes.addAll);
-      lspProc.stdin.add(
-        lspFrame({'jsonrpc': '2.0', 'id': 1, 'method': 'petitparser/ping'}),
-      );
-      lspProc.stdin.add(
-        lspFrame({'jsonrpc': '2.0', 'id': 2, 'method': 'shutdown'}),
-      );
-      await lspProc.stdin.flush();
-      // Deliberately do NOT close lspProc.stdin before checking exitCode!
-      check(await lspProc.exitCode.timeout(const Duration(seconds: 15)))
-          .equals(0);
-      await lspSub.cancel();
-      final lspOut = utf8.decode(lspBytes);
-      check(lspOut).contains('Content-Length:');
-      check(lspOut).contains('"ok":true');
-
-      // 5. Automatic idle shutdown exits process with stdin still open.
-      final idleProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        ideServerBin,
-        '--idle-timeout=1',
-      ]);
-      check(await idleProc.exitCode.timeout(const Duration(seconds: 15)))
-          .equals(0);
-
-      // 6. Dedicated MCP executable also exits cleanly on --idle-timeout=1
-      // while stdin remains open.
-      final mcpIdleProc = await Process.start(Platform.resolvedExecutable, [
-        'run',
-        mcpServerBin,
-        '--idle-timeout=1',
-      ]);
-      check(await mcpIdleProc.exitCode.timeout(const Duration(seconds: 15)))
-          .equals(0);
     }, timeout: const Timeout.factor(2));
 
     test('WorkspaceAnalysisManager scopes Pub Workspace members to workspace '
