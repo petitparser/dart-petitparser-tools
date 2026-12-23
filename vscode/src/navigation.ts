@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { RunDebugStepOutcome, SpanPayload } from './types';
+import { SpanPayload } from './types';
 
 export {
   ActiveRuleMatch,
@@ -12,13 +12,6 @@ export {
 let highlightDecoration: vscode.TextEditorDecorationType | null = null;
 let highlightClearTimer: NodeJS.Timeout | undefined;
 let lastHighlightedEditor: vscode.TextEditor | null = null;
-
-let debugPendingDecoration: vscode.TextEditorDecorationType | null = null;
-let debugSuccessDecoration: vscode.TextEditorDecorationType | null = null;
-let debugFailureDecoration: vscode.TextEditorDecorationType | null = null;
-let lastDebugEditor: vscode.TextEditor | null = null;
-let lastDebugDecoration: vscode.TextEditorDecorationType | null = null;
-let debugHighlightVersion = 0;
 
 /**
  * Opens and reveals a UTF-16 `SpanPayload` in VS Code with a brief visual
@@ -75,81 +68,6 @@ export function spanToRange(
   return new vscode.Range(start, end);
 }
 
-/**
- * Applies a persistent live highlight decoration on the corresponding `.dart`
- * production/expression span while stepping in the Level 1 time-travel debugger,
- * preserving focus in the Run Webview by default.
- */
-export async function highlightDebugSpan(
-  span: SpanPayload,
-  options: {
-    outcome: RunDebugStepOutcome;
-    annotation: string;
-    preserveFocus?: boolean;
-  },
-): Promise<vscode.TextEditor | undefined> {
-  if (!span.filePath) {
-    clearDebugHighlight();
-    return undefined;
-  }
-  const version = ++debugHighlightVersion;
-  const uri = vscode.Uri.file(span.filePath);
-  const doc = await vscode.workspace.openTextDocument(uri);
-  if (version !== debugHighlightVersion) {
-    return undefined;
-  }
-  const existingEditor = vscode.window.visibleTextEditors.find(
-    (e) => path.resolve(e.document.uri.fsPath) === path.resolve(span.filePath),
-  );
-  const viewColumn = existingEditor?.viewColumn ?? vscode.ViewColumn.One;
-  const range = spanToRange(doc, span);
-
-  const editor = await vscode.window.showTextDocument(doc, {
-    viewColumn,
-    preserveFocus: options.preserveFocus ?? true,
-  });
-  if (version !== debugHighlightVersion) {
-    return undefined;
-  }
-  editor.revealRange(
-    range,
-    vscode.TextEditorRevealType.InCenterIfOutsideViewport,
-  );
-
-  clearDebugHighlightInternal();
-  const decoration = getDebugDecoration(options.outcome);
-  lastDebugEditor = editor;
-  lastDebugDecoration = decoration;
-  editor.setDecorations(decoration, [
-    {
-      range,
-      renderOptions: {
-        after: {
-          contentText: options.annotation,
-        },
-      },
-    },
-  ]);
-  return editor;
-}
-
-/**
- * Clears any active Level 1 time-travel debugger highlight decoration from the
- * `.dart` editor and invalidates any in-flight async highlight requests.
- */
-export function clearDebugHighlight(): void {
-  debugHighlightVersion++;
-  clearDebugHighlightInternal();
-}
-
-function clearDebugHighlightInternal(): void {
-  if (lastDebugEditor && lastDebugDecoration) {
-    lastDebugEditor.setDecorations(lastDebugDecoration, []);
-  }
-  lastDebugEditor = null;
-  lastDebugDecoration = null;
-}
-
 export function disposeNavigationResources(): void {
   if (highlightClearTimer) {
     clearTimeout(highlightClearTimer);
@@ -161,77 +79,6 @@ export function disposeNavigationResources(): void {
   lastHighlightedEditor = null;
   highlightDecoration?.dispose();
   highlightDecoration = null;
-
-  clearDebugHighlight();
-  debugPendingDecoration?.dispose();
-  debugPendingDecoration = null;
-  debugSuccessDecoration?.dispose();
-  debugSuccessDecoration = null;
-  debugFailureDecoration?.dispose();
-  debugFailureDecoration = null;
-}
-
-function getDebugDecoration(
-  outcome: RunDebugStepOutcome,
-): vscode.TextEditorDecorationType {
-  if (outcome === 'success') {
-    if (!debugSuccessDecoration) {
-      debugSuccessDecoration = vscode.window.createTextEditorDecorationType({
-        backgroundColor: new vscode.ThemeColor(
-          'diffEditor.insertedTextBackground',
-        ),
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        borderColor: new vscode.ThemeColor('testing.iconPassed'),
-        borderRadius: '2px',
-        isWholeLine: false,
-        after: {
-          color: new vscode.ThemeColor('testing.iconPassed'),
-          margin: '0 0 0 10px',
-          fontStyle: 'italic',
-        },
-      });
-    }
-    return debugSuccessDecoration;
-  }
-  if (outcome === 'failure' || outcome === 'aborted') {
-    if (!debugFailureDecoration) {
-      debugFailureDecoration = vscode.window.createTextEditorDecorationType({
-        backgroundColor: new vscode.ThemeColor(
-          'diffEditor.removedTextBackground',
-        ),
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        borderColor: new vscode.ThemeColor('editorError.foreground'),
-        borderRadius: '2px',
-        isWholeLine: false,
-        after: {
-          color: new vscode.ThemeColor('editorError.foreground'),
-          margin: '0 0 0 10px',
-          fontStyle: 'italic',
-        },
-      });
-    }
-    return debugFailureDecoration;
-  }
-  if (!debugPendingDecoration) {
-    debugPendingDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: new vscode.ThemeColor(
-        'editor.focusedStackFrameHighlightBackground',
-      ),
-      borderWidth: '1px',
-      borderStyle: 'solid',
-      borderColor: new vscode.ThemeColor('focusBorder'),
-      borderRadius: '2px',
-      isWholeLine: false,
-      after: {
-        color: new vscode.ThemeColor('descriptionForeground'),
-        margin: '0 0 0 10px',
-        fontStyle: 'italic',
-      },
-    });
-  }
-  return debugPendingDecoration;
 }
 
 function flashRange(editor: vscode.TextEditor, range: vscode.Range): void {

@@ -10,7 +10,6 @@ import {
   buildDartDebugLaunchConfiguration,
   clampMaxDebugSteps,
   DEFAULT_MAX_DEBUG_STEPS,
-  formatDebugStepAnnotation,
   MAX_ALLOWED_DEBUG_STEPS,
 } from '../src/debugLaunchConfig';
 import { buildRecommendationDiagnosticSpecs } from '../src/diagnosticSpecs';
@@ -55,8 +54,12 @@ import {
 import {
   buildSynchronizedInputSegments,
   clientXToProgressSvgX,
+  findAdjacentOutcomeStepIndex,
   findFarthestFailureStepIndex,
   findNearestStepIndexForProgressStep,
+  findStepIndexForBacktrack,
+  findStepIndexForDiagnose,
+  findStepIndexForProduction,
   findStepIndexForTraceId,
   findWorstBacktrackCliff,
   mapProgressXToStep,
@@ -509,8 +512,13 @@ describe('Webview CSP, [hidden] CSS rule, HTML escaping, and SVG theme bindings'
       scriptUri: 'vscode-webview://test/run.js',
     });
     assert.ok(runHtml.includes('id="run-input-backdrop"'));
+    assert.ok(runHtml.includes('field-sizing: content;'));
+    assert.ok(runHtml.includes('min-block-size: calc(1lh + 10px);'));
+    assert.ok(runHtml.includes('max-block-size: calc(10lh + 10px);'));
     assert.ok(runHtml.includes('container-type: inline-size;'));
-    assert.ok(runHtml.includes('@container (min-width: 620px)'));
+    assert.ok(runHtml.includes('@container (min-width: 540px)'));
+    assert.equal(runHtml.includes('id="run-summary"'), false);
+    assert.equal(runHtml.includes('pp-dbg-card'), false);
     assert.equal(runHtml.includes('Live Dart'), false);
     assert.equal(runHtml.includes('Generate'), false);
     assert.equal(runHtml.includes('Clear Highlight'), false);
@@ -944,9 +952,93 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     assert.deepEqual(offsetToLineColumn('ab\ncd\r\nef', 4), { line: 2, column: 2 });
     assert.deepEqual(offsetToLineColumn('ab\ncd\r\nef', 7), { line: 3, column: 1 });
   });
+
+  it('navigates prev/next success/failure exit steps and resolves Diagnose, Profile, and Backtrack entries', () => {
+    // Prev / next exit success and failure (aborted counts as failure)
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 0, 'success', 'next'),
+      3,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 3, 'success', 'prev'),
+      null,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 0, 'failure', 'next'),
+      4,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 4, 'failure', 'next'),
+      null,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 7, 'failure', 'prev'),
+      4,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(sampleSteps, 4, 'success', 'next'),
+      7,
+    );
+    assert.equal(
+      findAdjacentOutcomeStepIndex(
+        [{ ...sampleSteps[4], outcome: 'aborted' }],
+        null,
+        'failure',
+        'next',
+      ),
+      0,
+    );
+    assert.equal(findAdjacentOutcomeStepIndex([], null, 'success', 'next'), null);
+
+    // Diagnose lookup: exact failing exit matching label/stack, fallback nearest
+    assert.equal(
+      findStepIndexForDiagnose(sampleSteps, {
+        position: 5,
+        parserLabel: sampleSteps[4].label,
+        ruleStack: sampleSteps[4].ruleStack,
+      }),
+      4,
+    );
+    assert.equal(
+      findStepIndexForDiagnose(sampleSteps, {
+        position: 99,
+        parserLabel: 'missing',
+        ruleStack: [],
+      }),
+      8,
+    );
+
+    // Profile lookup: prefers failing exit when failures > 0
+    assert.equal(
+      findStepIndexForProduction(sampleSteps, {
+        label: sampleSteps[4].label,
+        ruleName: sampleSteps[4].ruleName,
+        failures: 1,
+      }),
+      4,
+    );
+    assert.equal(
+      findStepIndexForProduction(sampleSteps, {
+        label: sampleSteps[3].label,
+        ruleName: sampleSteps[3].ruleName,
+        failures: 0,
+      }),
+      3,
+    );
+
+    // Backtrack lookup: matches worstOffset with highest visitCount
+    assert.equal(
+      findStepIndexForBacktrack(sampleSteps, {
+        label: sampleSteps[7].label,
+        ruleName: sampleSteps[7].ruleName,
+        worstOffset: sampleSteps[7].startPosition,
+      }),
+      7,
+    );
+  });
 });
 
-describe('Level 2 Debug in Dart launch configuration & step decoration formatting', () => {
+describe('Level 2 Debug in Dart launch configuration & maxDebugSteps', () => {
   it('builds Dart-Code launch configuration and validates ineligible targets', () => {
     const prepared: PrepareDebugHarnessResult = {
       eligible: true,
@@ -982,52 +1074,13 @@ describe('Level 2 Debug in Dart launch configuration & step decoration formattin
     );
   });
 
-  it('clamps maxDebugSteps safely and formats inline editor step annotations', () => {
+  it('clamps maxDebugSteps safely', () => {
     assert.equal(clampMaxDebugSteps(undefined), DEFAULT_MAX_DEBUG_STEPS);
     assert.equal(clampMaxDebugSteps(Number.NaN), DEFAULT_MAX_DEBUG_STEPS);
     assert.equal(clampMaxDebugSteps(-5), 0);
     assert.equal(clampMaxDebugSteps(0), 0);
     assert.equal(clampMaxDebugSteps(50000), 50000);
     assert.equal(clampMaxDebugSteps(9999999), MAX_ALLOWED_DEBUG_STEPS);
-
-    const enterText = formatDebugStepAnnotation({
-      stepIndex: 0,
-      totalSteps: 10,
-      label: 'expr',
-      phase: 'enter',
-      outcome: 'pending',
-      startPosition: 0,
-      endPosition: 0,
-      position: 0,
-    });
-    assert.ok(enterText.includes('Step 1/10'));
-    assert.ok(enterText.includes('ENTER expr @ 0'));
-
-    const okText = formatDebugStepAnnotation({
-      stepIndex: 3,
-      totalSteps: 10,
-      label: 'word',
-      phase: 'exit',
-      outcome: 'success',
-      startPosition: 0,
-      endPosition: 5,
-      position: 5,
-      valuePreview: 'hello',
-    });
-    assert.ok(okText.includes('OK word [0..5] => hello'));
-
-    const failText = formatDebugStepAnnotation({
-      stepIndex: 4,
-      totalSteps: 10,
-      label: 'branchA',
-      phase: 'exit',
-      outcome: 'failure',
-      startPosition: 0,
-      endPosition: 5,
-      position: 5,
-      failureMessage: '"!" expected',
-    });
-    assert.ok(failText.includes('FAIL branchA @ 5: "!" expected'));
   });
 });
 
@@ -1533,9 +1586,21 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(html.includes('id="run-dbg-bp-card"'), false);
     assert.equal(html.includes('pp-bp-gutter'), false);
     assert.equal(html.includes('Live Dart'), false);
-    assert.ok(html.includes('@container (min-width: 620px)'));
+    assert.equal(html.includes('id="run-summary"'), false);
+    assert.equal(html.includes('pp-dbg-card'), false);
+    assert.ok(html.includes('field-sizing: content;'));
+    assert.ok(html.includes('@container (min-width: 540px)'));
     assert.ok(html.includes('container-type: inline-size;'));
     assert.ok(html.includes('height: 100%;'));
+    // Verify controls appear before progress, which appears before stack/bottom
+    assert.ok(
+      html.indexOf('id="run-dbg-controls"') <
+        html.indexOf('id="run-dbg-progress-section"'),
+    );
+    assert.ok(
+      html.indexOf('id="run-dbg-progress-section"') <
+        html.indexOf('id="run-dbg-bottom"'),
+    );
     // Sticky header table uses border-collapse: separate and flush scrollports
     assert.ok(SHARED_WEBVIEW_CSS.includes('border-collapse: separate;'));
     assert.ok(SHARED_WEBVIEW_CSS.includes('z-index: 2;'));
@@ -1751,7 +1816,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       },
     });
 
-    assert.ok(env.byId.get('run-summary')?.textContent.includes('Full Match'));
+    assert.ok(env.byId.get('run-status-icon')?.querySelector('.pp-status-icon-ok') !== null);
+    assert.equal(env.byId.get('run-status-icon')?.hidden, false);
+    assert.ok(env.byId.get('run-status-meta')?.textContent.includes('5 steps'));
+    assert.equal(env.byId.get('run-status-meta')?.textContent.includes('Record(3)'), false);
     assert.equal(env.byId.get('run-count-diagnose')?.textContent, '2');
     assert.equal(env.byId.get('run-count-backtrack')?.textContent, '2');
     // Static tooltip carries skipped-action details without a persistent banner
@@ -1762,14 +1830,14 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
     assert.equal(backdrop.textContent, '1+2');
 
-    // Result tab fills space and toggles cleanly between Text and Tree views
+    // Result tab fills space with floating upper-right icon toggle between Text and Tree views
     const resultContainer = env.byId.get('run-content-result')!;
+    assert.ok(resultContainer.querySelector('.pp-result-box') !== null);
     assert.ok(resultContainer.querySelector('.pp-result-value-fill') !== null);
-    const viewButtons = resultContainer.querySelectorAll('.pp-mode-btn');
-    assert.deepEqual(
-      viewButtons.map((b) => b.textContent),
-      ['Text', 'Tree'],
-    );
+    assert.ok(resultContainer.querySelector('.pp-result-view-toggle') !== null);
+    assert.equal(resultContainer.textContent.includes('Record(3)'), false);
+    const viewButtons = resultContainer.querySelectorAll('.pp-view-icon-btn');
+    assert.equal(viewButtons.length, 2);
     viewButtons[1].dispatch('click');
     assert.ok(resultContainer.querySelector('[role="tree"]') !== null);
     assert.ok(resultContainer.textContent.includes('Record(3)'));
@@ -1785,19 +1853,38 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       labeledOnly: false,
     });
 
-    // Switch to Debug tab: shows Progress SVG, activates step 0, and highlights shared input backdrop
+    // Switch to Debug tab: flat layout, Progress SVG middle, compact Stack bottom,
+    // Prev/Next Success/Failure icons, and NEVER posts debugStepChanged/debugClear!
+    const postedBeforeDebug = env.postedMessages.length;
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
-    assert.equal(env.byId.get('run-dbg-workspace')?.hidden, false);
-    assert.equal(env.byId.get('run-dbg-progress-card')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-controls')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-progress-section')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-progress-wrap')?.children.length, 1);
-    assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('calc_grammar.dart:12'));
+    assert.equal(env.byId.get('run-dbg-bottom')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-next-ok')?.disabled, false);
+    assert.equal(env.byId.get('run-dbg-prev-ok')?.disabled, true);
+    assert.equal(env.byId.get('run-dbg-next-fail')?.disabled, true);
+    assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-row-actions') !== null);
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
     // Debug tab highlights active step cleanly without bleeding Backtrack heatmap
     assert.equal(backdrop.querySelector('.pp-heat-2'), null);
+    // Clicking Next Success advances to step 1 without jumping into code editor
+    env.byId.get('run-dbg-next-ok')!.dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
+    assert.equal(env.postedMessages.length, postedBeforeDebug);
+    assert.equal(
+      env.postedMessages.some(
+        (m) =>
+          (m as Record<string, unknown>).type === 'debugStepChanged' ||
+          (m as Record<string, unknown>).type === 'debugClear',
+      ),
+      false,
+    );
 
-    // Switch to Trace tab: custom square SVG icons, compact `$a:$b · $c µs → $r`, no BP dots
+    // Switch to Trace tab: custom square SVG icons, compact `$a:$b · $c µs → $r`,
+    // no BP dots, hover-only Debug & Open in Code icons, and no truncation banner
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-trace'),
     });
@@ -1807,22 +1894,28 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie-spacer').length >= 1);
     assert.equal(traceContainer.querySelectorAll('.pp-bp-gutter').length, 0);
     assert.ok(traceContainer.querySelectorAll('.pp-status-icon-ok').length >= 2);
-    assert.ok(traceContainer.textContent.includes('token_mixin.dart:36'));
+    assert.ok(traceContainer.querySelectorAll('.pp-row-actions').length >= 2);
     assert.ok(traceContainer.textContent.includes('1:1–4 · 30 µs'));
     assert.ok(traceContainer.textContent.includes('1:1–2 · 12 µs → 1'));
     assert.equal(traceContainer.textContent.includes('line 1, col'), false);
+    assert.equal(traceContainer.textContent.includes('truncated'), false);
 
-    // Switch to Profile tab: responsive bar chart column + default Time descending sort
+    // Switch to Profile tab: responsive bar chart column, hover-only actions, clickable rows, default Time desc sort
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-profile'),
     });
     const profileContainer = env.byId.get('run-content-profile')!;
-    assert.ok(profileContainer.textContent.includes('token_mixin.dart:36'));
     const profileTable = profileContainer.querySelector('table')!;
     assert.equal(profileTable.querySelectorAll('.pp-profile-bar').length, 2);
+    assert.equal(profileTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.equal(
       profileTable.tHead?.rows[0]?.cells[5]?.getAttribute('aria-sort'),
       'descending',
+    );
+    profileTable.tBodies[0].rows[0].dispatch('click');
+    assert.equal(
+      (env.postedMessages[env.postedMessages.length - 1] as Record<string, unknown>).type,
+      'jumpToSpan',
     );
     const callsSortBtn = profileTable.querySelectorAll('.pp-sort-btn')[1];
     callsSortBtn.dispatch('click');
@@ -1832,7 +1925,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const profileRowsDesc = profileTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
     assert.deepEqual(profileRowsDesc, ['number', 'start']);
 
-    // Switch to Diagnose tab: middle-ellipsized production stack with full tooltip
+    // Switch to Diagnose tab: middle-ellipsized production stack with full tooltip, clickable rows & hover icons
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-diagnose'),
     });
@@ -1840,6 +1933,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(diagContainer.textContent.includes('line 1, col 3'));
     assert.ok(diagContainer.textContent.includes('start → … → number'));
     const diagTable = diagContainer.querySelector('table')!;
+    assert.equal(diagTable.querySelectorAll('.pp-row-actions').length, 2);
+    assert.ok(diagTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
     const firstStackCell = diagTable.tBodies[0].rows[0].cells[3];
     assert.equal(firstStackCell.textContent, 'start → … → number');
     assert.equal(firstStackCell.title, 'start → expr → term → number');
@@ -1848,7 +1943,12 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const diagRowsAsc = diagTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
     assert.deepEqual(diagRowsAsc, ['line 1, col 1', 'line 1, col 3']);
 
-    // Switch to Backtrack tab: heatmap renders in shared input box (no duplicate box below)
+    // Clicking Diagnose row's open-in-debugger icon switches to Debug tab
+    const diagDebugBtn = diagTable.tBodies[0].rows[0].querySelectorAll('.pp-row-action-btn')[0];
+    diagDebugBtn.dispatch('click');
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
+
+    // Switch to Backtrack tab: heatmap renders in shared input box, hover icons & clickable rows
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-backtrack'),
     });
@@ -1856,6 +1956,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const btContainer = env.byId.get('run-content-backtrack')!;
     assert.equal(btContainer.querySelector('.pp-heatmap-box'), null);
     const btTable = btContainer.querySelector('table')!;
+    assert.equal(btTable.querySelectorAll('.pp-row-actions').length, 2);
+    assert.ok(btTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
     assert.equal(
       btTable.tHead?.rows[0]?.cells[1]?.getAttribute('aria-sort'),
       'descending',
@@ -1973,12 +2075,13 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       env.byId.get('run-content-result')!.querySelector('.pp-inline-table-wrap') !==
         null,
     );
-    // Debug tab shows read-only Progress card even when debugSteps is empty
+    // Debug tab shows read-only Progress timeline even when debugSteps is empty
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
-    assert.equal(env.byId.get('run-dbg-workspace')?.hidden, true);
-    assert.equal(env.byId.get('run-dbg-progress-card')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-controls')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-bottom')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-progress-section')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-progress-wrap')?.children.length, 1);
 
     // Partial match highlights matched (green) + trailing (yellow) directly in backdrop

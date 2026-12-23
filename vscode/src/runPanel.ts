@@ -4,18 +4,13 @@ import * as vscode from 'vscode';
 import {
   clampMaxDebugSteps,
   DEFAULT_MAX_DEBUG_STEPS,
-  formatDebugStepAnnotation,
 } from './debugLaunchConfig';
 import {
   canConfigureFactoryForReason,
   evaluateLiveAccess,
   sanitizeLiveFactories,
 } from './livePolicy';
-import {
-  clearDebugHighlight,
-  highlightDebugSpan,
-  revealSpan,
-} from './navigation';
+import { revealSpan } from './navigation';
 import { buildRunHtml } from './panelTemplates';
 import {
   JsonRpcError,
@@ -27,8 +22,6 @@ import {
   InspectGrammarResult,
   LiveEligibilityResult,
   ParserTarget,
-  RunDebugStepOutcome,
-  RunDebugStepPhase,
   RunMode,
   RunResult,
   SpanPayload,
@@ -62,21 +55,6 @@ type IncomingRunMessage =
   | { type: 'manageWorkspaceTrust' }
   | { type: 'saveAndRefresh' }
   | { type: 'debugInDart'; input?: string }
-  | {
-      type: 'debugStepChanged';
-      span?: SpanPayload;
-      stepIndex: number;
-      totalSteps: number;
-      label: string;
-      phase: RunDebugStepPhase;
-      outcome: RunDebugStepOutcome;
-      startPosition: number;
-      endPosition: number;
-      position: number;
-      failureMessage?: string;
-      valuePreview?: string;
-    }
-  | { type: 'debugClear' }
   | { type: 'jumpToSpan'; span: SpanPayload };
 
 export type RunDebugInDartHandler = (req: {
@@ -203,7 +181,6 @@ export class RunPanelManager implements vscode.Disposable {
       panel.onDidDispose(() => {
         this.activeRunHandle?.cancel();
         this.activeRunHandle = null;
-        clearDebugHighlight();
         this.panel = null;
         this.webviewReady = false;
         this.serverClient.decrementActiveViews();
@@ -509,7 +486,6 @@ export class RunPanelManager implements vscode.Disposable {
 
   dispose(): void {
     this.activeRunHandle?.cancel();
-    clearDebugHighlight();
     this.panel?.dispose();
     this.panel = null;
   }
@@ -566,32 +542,6 @@ export class RunPanelManager implements vscode.Disposable {
             optimized: false,
           });
         }
-        break;
-      case 'debugStepChanged':
-        if (msg.span) {
-          const annotation = formatDebugStepAnnotation({
-            stepIndex: msg.stepIndex,
-            totalSteps: msg.totalSteps,
-            label: msg.label,
-            phase: msg.phase,
-            outcome: msg.outcome,
-            startPosition: msg.startPosition,
-            endPosition: msg.endPosition,
-            position: msg.position,
-            failureMessage: msg.failureMessage,
-            valuePreview: msg.valuePreview,
-          });
-          await highlightDebugSpan(msg.span, {
-            outcome: msg.outcome,
-            annotation,
-            preserveFocus: true,
-          }).catch(() => undefined);
-        } else {
-          clearDebugHighlight();
-        }
-        break;
-      case 'debugClear':
-        clearDebugHighlight();
         break;
       case 'jumpToSpan':
         await revealSpan(msg.span);
@@ -802,7 +752,6 @@ export class RunPanelManager implements vscode.Disposable {
     if (!this.panel || !this.state.filePath) return;
     this.activeRunHandle?.cancel();
     this.lastResult = null;
-    clearDebugHighlight();
     const runId = ++this.runCounter;
 
     if (this.state.mode === 'live') {

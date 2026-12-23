@@ -46,10 +46,12 @@ export function buildRunHtml(params: PanelTemplateParams): string {
   const extraCss = `
 body {
   overflow: hidden;
+  background: var(--pp-surface-bg);
 }
 main.pp-main {
   flex: 1 1 auto;
   min-height: 0;
+  background: var(--pp-surface-bg);
 }
 header.pp-run-header {
   display: flex;
@@ -59,7 +61,7 @@ header.pp-run-header {
   flex-wrap: wrap;
   padding: 6px 12px;
   border-bottom: 1px solid var(--pp-border);
-  background: var(--pp-panel-bg);
+  background: var(--pp-surface-bg);
   flex: none;
 }
 .pp-run-header-group {
@@ -148,7 +150,7 @@ header.pp-run-header {
   background: var(--vscode-button-foreground, #ffffff);
 }
 
-/* Shared Input Box with Synchronized Backdrop Highlighting */
+/* Shared Input Box with Auto-Sizing (1–10 lines) and Synchronized Backdrop */
 .pp-input-area {
   padding: 6px 12px 7px;
   border-bottom: 1px solid var(--pp-border);
@@ -174,12 +176,19 @@ header.pp-run-header {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--pp-muted-fg);
+  min-height: 20px;
+}
+.pp-run-status-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 .pp-input-meta {
   font-family: var(--pp-font-mono);
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
+  color: var(--pp-muted-fg);
 }
 .pp-input-toolbar {
   padding-bottom: 0;
@@ -192,7 +201,7 @@ header.pp-run-header {
   position: relative;
   border: 1px solid var(--vscode-input-border, var(--pp-border));
   border-radius: 3px;
-  background: var(--vscode-input-background, #ffffff);
+  background: var(--vscode-input-background, var(--pp-surface-bg));
   overflow: hidden;
 }
 .pp-input-editor:focus-within {
@@ -209,7 +218,7 @@ header.pp-run-header {
   word-spacing: normal;
   text-indent: 0;
   tab-size: 2;
-  padding: 6px 8px;
+  padding: 5px 8px;
   margin: 0;
   border: 0;
   white-space: pre-wrap;
@@ -238,11 +247,12 @@ header.pp-run-header {
   position: relative;
   z-index: 1;
   display: block;
+  field-sizing: content;
   width: 100%;
-  min-height: 52px;
-  height: 62px;
-  max-height: 180px;
-  resize: vertical;
+  height: auto;
+  min-block-size: calc(1lh + 10px);
+  max-block-size: calc(10lh + 10px);
+  resize: none;
   background: transparent;
   color: var(--vscode-input-foreground, var(--pp-fg));
   caret-color: var(--vscode-editorCursor-foreground, var(--pp-fg));
@@ -303,21 +313,9 @@ header.pp-run-header {
 .pp-heat-3 { background: color-mix(in srgb, var(--pp-danger) 30%, transparent); }
 .pp-heat-4 { background: color-mix(in srgb, var(--pp-danger) 50%, transparent); }
 
-/* Summary Strip & Tablist */
-.pp-summary-strip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-height: 28px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--pp-border);
-  background: var(--pp-panel-bg);
-  font-size: 12px;
-  flex: none;
-}
+/* Flat Tablist */
 .pp-run-tablist {
-  background: var(--pp-panel-bg);
+  background: var(--pp-surface-bg);
   border-bottom: 1px solid var(--pp-border);
   padding: 0 8px;
   flex: none;
@@ -357,7 +355,7 @@ header.pp-run-header {
   flex: none;
 }
 
-/* Result Tab: Full-Height Value Area (Text & Tree Views) */
+/* Result Tab: Full-Height Value Area with Floating Upper-Right Icon Toggle */
 .pp-result-container {
   flex: 1 1 auto;
   min-height: 0;
@@ -366,25 +364,63 @@ header.pp-run-header {
   gap: 8px;
   padding: 8px 12px 10px;
   overflow: hidden;
+  background: var(--pp-surface-bg);
 }
-.pp-result-bar {
+.pp-result-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex: none;
+  flex-direction: column;
+  overflow: hidden;
 }
-.pp-result-bar-left {
+.pp-result-view-toggle {
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--pp-surface-bg);
+}
+.pp-view-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  min-width: 24px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--pp-muted-fg);
+}
+.pp-view-icon-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.pp-view-icon-btn:hover:not(:disabled) {
+  color: var(--pp-fg);
+  background: color-mix(in srgb, var(--pp-fg) 8%, transparent);
+}
+.pp-view-icon-btn[aria-checked="true"] {
+  background: var(--vscode-button-background, var(--pp-accent));
+  color: var(--vscode-button-foreground, #ffffff);
+}
+.pp-view-icon-btn[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, var(--pp-accent));
+  color: var(--vscode-button-foreground, #ffffff);
 }
 .pp-result-value-fill {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 8px 10px;
+  padding: 8px 68px 8px 10px;
   margin: 0;
   border: 1px solid var(--pp-border);
   border-radius: 4px;
@@ -406,8 +442,8 @@ pre.pp-result-value-fill {
 .pp-result-details {
   flex: none;
   border: 1px solid var(--pp-border);
-  border-radius: 5px;
-  background: var(--pp-panel-bg);
+  border-radius: 4px;
+  background: var(--pp-surface-bg);
   padding: 6px 10px;
   max-height: 45%;
   overflow: auto;
@@ -467,7 +503,7 @@ pre.pp-result-value-fill {
   margin-top: 6px;
 }
 
-/* Sub-toolbar (Trace filter & expand/collapse) */
+/* Flat Sub-toolbar (Trace filter & expand/collapse) */
 .pp-sub-toolbar {
   display: flex;
   align-items: center;
@@ -475,12 +511,12 @@ pre.pp-result-value-fill {
   flex-wrap: wrap;
   padding: 6px 12px;
   border-bottom: 1px solid var(--pp-border);
-  background: var(--pp-panel-bg);
+  background: var(--pp-surface-bg);
   flex: none;
 }
 .pp-sub-toolbar input[type="search"] {
-  background: var(--vscode-input-background, #ffffff);
-  color: var(--vscode-input-foreground, #1e293b);
+  background: var(--vscode-input-background, var(--pp-surface-bg));
+  color: var(--vscode-input-foreground, var(--pp-fg));
   border: 1px solid var(--vscode-input-border, var(--pp-border));
   border-radius: 3px;
   font-family: inherit;
@@ -572,6 +608,63 @@ pre.pp-result-value-fill {
   flex: none;
 }
 
+/* Uniform Hover-Only Row Action Icons (Debug & Open in Code Editor) */
+.pp-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+  flex: none;
+}
+.pp-trace-row > .pp-row-actions {
+  margin-inline-start: auto;
+}
+.pp-trace-row:hover .pp-row-actions,
+.pp-trace-row:focus-within .pp-row-actions,
+table.pp-table tbody tr:hover .pp-row-actions,
+table.pp-table tbody tr:focus-within .pp-row-actions,
+.pp-dbg-meta-row:hover .pp-row-actions,
+.pp-dbg-meta-row:focus-within .pp-row-actions {
+  opacity: 1;
+}
+.pp-row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  min-width: 22px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--pp-muted-fg);
+}
+.pp-row-action-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.pp-row-action-btn:hover:not(:disabled) {
+  color: var(--pp-fg);
+  background: color-mix(in srgb, var(--pp-fg) 10%, transparent);
+}
+table.pp-table tbody tr.pp-row-clickable {
+  cursor: pointer;
+}
+table.pp-table tbody tr.pp-row-clickable:hover {
+  background: color-mix(in srgb, var(--pp-fg) 5%, transparent);
+}
+.pp-actions-col {
+  width: 54px;
+  min-width: 54px;
+  padding-inline: 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* Compact Custom Square Status Icons (OK / FAIL / ABORT / ENTER) */
 .pp-status-icon {
   display: inline-flex;
@@ -645,11 +738,6 @@ pre.pp-result-value-fill {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.pp-trace-src {
-  margin-inline-start: auto;
-  padding-inline-start: 6px;
-  flex: none;
-}
 
 /* Diagnose production stack */
 .pp-diag-stack {
@@ -663,16 +751,16 @@ pre.pp-result-value-fill {
 .pp-profile-chart-col {
   display: none;
 }
-@container (min-width: 620px) {
+@container (min-width: 540px) {
   .pp-profile-chart-col {
     display: table-cell;
-    width: 130px;
-    min-width: 110px;
+    width: 120px;
+    min-width: 100px;
   }
 }
-@container (min-width: 800px) {
+@container (min-width: 740px) {
   .pp-profile-chart-col {
-    width: 180px;
+    width: 170px;
   }
 }
 .pp-profile-bar {
@@ -693,61 +781,66 @@ pre.pp-result-value-fill {
   fill: var(--pp-warning);
 }
 
-/* Debug Tab (Time-Travel Debugger + Non-Scrolling Progress Chart) */
-.pp-debug-scroll {
+/* Debug Tab: Flat Layout (Controls Top, Progress Middle, Compact Stack Bottom) */
+.pp-debug-layout {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px 10px;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-.pp-dbg-workspace {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: none;
-}
-.pp-dbg-card {
-  border: 1px solid var(--pp-border);
-  border-radius: 5px;
-  background: var(--pp-panel-bg);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.pp-dbg-progress-card {
-  flex: 1 1 0;
-  min-height: 80px;
+  height: 100%;
+  padding: 0;
   overflow: hidden;
+  background: var(--pp-surface-bg);
 }
-.pp-dbg-row {
+.pp-dbg-controls {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--pp-border);
+  background: var(--pp-surface-bg);
 }
-.pp-dbg-transport {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+.pp-dbg-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--pp-border);
+  flex: none;
 }
 .pp-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: 24px;
   height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--pp-fg);
+}
+.pp-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pp-fg) 8%, transparent);
+  border-color: var(--pp-border);
 }
 .pp-icon-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
+}
+.pp-icon-btn-ok {
+  color: var(--pp-success);
+}
+.pp-icon-btn-fail {
+  color: var(--pp-danger);
+}
+.pp-icon-btn-warn {
+  color: var(--pp-warning);
 }
 .pp-dbg-slider {
-  flex: 1 1 140px;
-  min-width: 100px;
+  flex: 1 1 100px;
+  min-width: 80px;
   accent-color: var(--pp-accent);
   cursor: pointer;
 }
@@ -761,45 +854,16 @@ pre.pp-result-value-fill {
 .pp-dbg-note {
   font-size: 11px;
   color: var(--pp-warning);
+  padding-inline-start: 4px;
 }
-.pp-dbg-meta-row {
+.pp-dbg-progress-section {
+  flex: 1 1 0;
+  min-height: 90px;
+  overflow: hidden;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.pp-dbg-stack {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  font-size: 11px;
-}
-.pp-dbg-frame {
-  display: inline-flex;
-  align-items: center;
-  font-family: var(--pp-font-mono);
-  font-size: 11px;
-  padding: 1px 6px;
-  min-height: 20px;
-  border: 1px solid var(--pp-border);
-  border-radius: 3px;
+  flex-direction: column;
+  padding: 6px 12px;
   background: var(--pp-surface-bg);
-  color: var(--pp-fg);
-}
-.pp-dbg-frame-top {
-  border-color: var(--pp-accent);
-  font-weight: 600;
-}
-.pp-dbg-fail-text {
-  color: var(--pp-danger);
-  font-family: var(--pp-font-mono);
-  font-size: 12px;
-}
-.pp-dbg-val-text {
-  color: var(--pp-muted-fg);
-  font-family: var(--pp-font-mono);
-  font-size: 12px;
 }
 .pp-progress-wrap {
   flex: 1 1 0;
@@ -821,19 +885,69 @@ pre.pp-result-value-fill {
   cursor: crosshair;
   touch-action: none;
 }
+.pp-dbg-bottom {
+  flex: 0 0 auto;
+  max-height: 88px;
+  overflow-y: auto;
+  border-top: 1px solid var(--pp-border);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--pp-surface-bg);
+}
+.pp-dbg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pp-dbg-meta-row > .pp-row-actions {
+  margin-inline-start: auto;
+}
+.pp-dbg-stack {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+}
+.pp-dbg-frame {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  min-height: 20px;
+  border: 1px solid var(--pp-border);
+  border-radius: 3px;
+  background: var(--pp-surface-bg);
+  color: var(--pp-fg);
+}
+.pp-dbg-frame-btn {
+  cursor: pointer;
+}
+.pp-dbg-frame-btn:hover {
+  border-color: var(--pp-accent);
+  color: var(--pp-accent);
+}
+.pp-dbg-frame-top {
+  border-color: var(--pp-accent);
+  font-weight: 600;
+}
+.pp-dbg-fail-text {
+  color: var(--pp-danger);
+  font-family: var(--pp-font-mono);
+  font-size: 12px;
+}
+.pp-dbg-val-text {
+  color: var(--pp-muted-fg);
+  font-family: var(--pp-font-mono);
+  font-size: 12px;
+}
 .pp-link-btn {
   font-size: 11px;
   white-space: nowrap;
-}
-.pp-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0 0 4px 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--pp-heading-fg);
 }
 @media (forced-colors: active) {
   .pp-switch-thumb,
@@ -842,7 +956,8 @@ pre.pp-result-value-fill {
     background: CanvasText;
     border: 1px solid CanvasText;
   }
-  .pp-mode-btn[aria-checked="true"] {
+  .pp-mode-btn[aria-checked="true"],
+  .pp-view-icon-btn[aria-checked="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -872,7 +987,9 @@ pre.pp-result-value-fill {
   <div class="pp-input-header">
     <div class="pp-input-label-group">
       <label for="run-input">Input</label>
+      <span id="run-status-icon" class="pp-run-status-slot" hidden></span>
       <span id="run-input-meta" class="pp-input-meta">0 chars</span>
+      <span id="run-status-meta" class="pp-input-meta" aria-live="polite"></span>
     </div>
     <div class="pp-toolbar pp-input-toolbar">
       <select id="run-history" aria-label="Recent inputs" disabled>
@@ -883,13 +1000,12 @@ pre.pp-result-value-fill {
   </div>
   <div class="pp-input-editor" id="run-input-editor">
     <div class="pp-input-backdrop" id="run-input-backdrop" aria-hidden="true"></div>
-    <textarea id="run-input" spellcheck="false" placeholder="Type input to parse (Ctrl/Cmd+Enter to run)..."></textarea>
+    <textarea id="run-input" rows="1" spellcheck="false" placeholder="Type input to parse..."></textarea>
   </div>
 </section>
 
 <div id="run-live-notice" class="pp-banner pp-banner-warning pp-banner-row" hidden></div>
 <div id="run-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
-<div id="run-summary" class="pp-summary-strip" aria-live="polite">Ready</div>
 
 <div class="pp-tablist pp-run-tablist" role="tablist" aria-label="Run views" id="run-tablist">
   <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0">Result</button>
@@ -908,48 +1024,54 @@ pre.pp-result-value-fill {
   </div>
 
   <div role="tabpanel" id="run-panel-debug" aria-labelledby="run-tab-debug" hidden>
-    <div class="pp-panel-scroll pp-debug-scroll" id="run-content-debug">
+    <div class="pp-debug-layout" id="run-content-debug">
       <p id="run-dbg-empty" class="pp-empty">Run an input to step through execution.</p>
-      <div id="run-dbg-workspace" class="pp-dbg-workspace" hidden>
-        <section class="pp-dbg-card" aria-label="Time-travel step controls">
-          <div class="pp-dbg-row">
-            <div class="pp-dbg-transport">
-              <button type="button" id="run-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v9"/><path d="M12.5 3.5 7 8l5.5 4.5z" fill="currentColor"/></svg>
-              </button>
-              <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Step backward (Alt+Left)" aria-label="Step backward">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 5 8l6 4.5z" fill="currentColor"/></svg>
-              </button>
-              <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Step forward (Alt+Right)" aria-label="Step forward">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5z" fill="currentColor"/></svg>
-              </button>
-              <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v9"/><path d="M3.5 3.5 9 8l-5.5 4.5z" fill="currentColor"/></svg>
-              </button>
-            </div>
-            <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
-            <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
-          </div>
-          <div class="pp-dbg-row">
-            <button type="button" id="run-dbg-farthest-fail" title="Jump to farthest failure step">Farthest Failure</button>
-            <button type="button" id="run-dbg-worst-cliff" title="Jump to worst backtracking cliff">Worst Cliff</button>
-            <span id="run-dbg-note" class="pp-dbg-note" hidden></span>
-          </div>
-        </section>
-
-        <section id="run-dbg-inspector" class="pp-dbg-card" aria-label="Active step inspector" hidden>
-          <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
-          <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active production call stack"></div>
-        </section>
+      <div id="run-dbg-controls" class="pp-dbg-controls" role="toolbar" aria-label="Time-travel step controls" hidden>
+        <button type="button" id="run-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v9"/><path d="M12.5 3.5 7 8l5.5 4.5z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Step backward (Alt+Left)" aria-label="Step backward">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 5 8l6 4.5z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Step forward (Alt+Right)" aria-label="Step forward">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v9"/><path d="M3.5 3.5 9 8l-5.5 4.5z" fill="currentColor"/></svg>
+        </button>
+        <span class="pp-dbg-sep" aria-hidden="true"></span>
+        <button type="button" id="run-dbg-prev-ok" class="pp-icon-btn pp-icon-btn-ok" title="Previous success" aria-label="Previous success">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M7.5 8.5l2 2 4-4.5"/></svg>
+        </button>
+        <button type="button" id="run-dbg-next-ok" class="pp-icon-btn pp-icon-btn-ok" title="Next success" aria-label="Next success">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5l2 2 4-4.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
+        </button>
+        <button type="button" id="run-dbg-prev-fail" class="pp-icon-btn pp-icon-btn-fail" title="Previous failure" aria-label="Previous failure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M8.5 5.5l4.5 5 M13 5.5l-4.5 5"/></svg>
+        </button>
+        <button type="button" id="run-dbg-next-fail" class="pp-icon-btn pp-icon-btn-fail" title="Next failure" aria-label="Next failure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5 5 M7.5 5.5L3 10.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
+        </button>
+        <span class="pp-dbg-sep" aria-hidden="true"></span>
+        <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to farthest failure" aria-label="Jump to farthest failure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5v11"/><path d="M2.5 8h7.5 M7 5l3 3-3 3"/></svg>
+        </button>
+        <button type="button" id="run-dbg-worst-cliff" class="pp-icon-btn pp-icon-btn-warn" title="Jump to worst backtrack cliff" aria-label="Jump to worst backtrack cliff">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5l4.5-2.5 2.5 8.5 4.5-1.5"/><path d="M7.5 11.5h3v-3"/></svg>
+        </button>
+        <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
+        <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
+        <span id="run-dbg-note" class="pp-dbg-note" hidden></span>
       </div>
 
-      <section id="run-dbg-progress-card" class="pp-dbg-card pp-dbg-progress-card" aria-label="Progress timeline" hidden>
-        <div class="pp-section-heading">
-          <span>Progress</span>
-          <span id="run-dbg-progress-hint" class="pp-dbg-counter">Click or drag to scrub</span>
-        </div>
+      <div id="run-dbg-progress-section" class="pp-dbg-progress-section" aria-label="Progress timeline" hidden>
         <div id="run-dbg-progress-wrap" class="pp-progress-wrap"></div>
-      </section>
+      </div>
+
+      <div id="run-dbg-bottom" class="pp-dbg-bottom" aria-label="Active step inspector" hidden>
+        <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
+        <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active production call stack"></div>
+      </div>
     </div>
   </div>
 

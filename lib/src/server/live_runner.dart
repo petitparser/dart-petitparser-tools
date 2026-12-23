@@ -1906,7 +1906,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
     if (val is bool || val is num) {
       return <String, Object?>{
         if (key != null) 'key': key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': '\$val',
       };
     }
@@ -1920,7 +1920,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
     if (depth >= 6 || budget <= 0) {
       return <String, Object?>{
         if (key != null) 'key': key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': _truncate(_safeToString(val), 160),
       };
     }
@@ -1942,7 +1942,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
     if (!seen.add(val)) {
       return <String, Object?>{
         if (key != null) 'key': key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': '(cyclic reference)',
       };
     }
@@ -1952,7 +1952,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
         budget--;
         return <String, Object?>{
           if (key != null) 'key': key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': 'Token[\${val.start}..\${val.stop}] \${_pp_convert.jsonEncode(_truncate(val.input, 60))}',
           'children': [
             visit(val.value, depth + 1, key: 'value'),
@@ -1971,7 +1971,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
         }
         return <String, Object?>{
           if (key != null) 'key': key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': '(\${val.elements.length} elements, \${val.separators.length} separators)',
           'children': children,
         };
@@ -1995,7 +1995,7 @@ Map<String, Object?> _buildValueTree(Object? value) {
         }
         return <String, Object?>{
           if (key != null) 'key': key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': val is List
               ? '[\${val.length} items]'
               : '(\${truncated ? '40+' : '\${items.length}'} items)',
@@ -2026,14 +2026,14 @@ Map<String, Object?> _buildValueTree(Object? value) {
         }
         return <String, Object?>{
           if (key != null) 'key': key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': '{\${val.length} entries}',
           'children': children,
         };
       }
       return <String, Object?>{
         if (key != null) 'key': key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': _truncate(_safeToString(val), 240),
       };
     } finally {
@@ -2083,6 +2083,32 @@ List<Object?>? _extractPositionalRecordFields(Object value) => switch (value) {
     [a, b, c, d, e, f, g, h, i],
   _ => null,
 };
+
+String _cleanTypeName(String raw) {
+  var name = raw;
+  if (name.startsWith('_GrowableList') ||
+      name.startsWith('_FixedLengthList') ||
+      name.startsWith('_UnmodifiableList') ||
+      name.startsWith('_List')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*List'), 'List');
+  } else if (name.startsWith('_Map') ||
+      name.startsWith('_InternalLinkedHashMap') ||
+      name.startsWith('_CompactLinkedHashMap') ||
+      name.startsWith('_ConstMap') ||
+      name.startsWith('_UnmodifiableMap')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*Map'), 'Map');
+  } else if (name.startsWith('_Set') ||
+      name.startsWith('_CompactLinkedHashSet') ||
+      name.startsWith('_ConstSet') ||
+      name.startsWith('_UnmodifiableSet')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*Set'), 'Set');
+  }
+  final dynamicArgs = RegExp(r'<dynamic(?:\\s*,\\s*dynamic)*>');
+  while (dynamicArgs.hasMatch(name)) {
+    name = name.replaceAll(dynamicArgs, '');
+  }
+  return name;
+}
 
 String _safeToString(Object? value) {
   try {

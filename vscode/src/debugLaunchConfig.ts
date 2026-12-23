@@ -1,8 +1,4 @@
-import {
-  RunDebugStepOutcome,
-  RunDebugStepPhase,
-  PrepareDebugHarnessResult,
-} from './types';
+import { PrepareDebugHarnessResult } from './types';
 
 export const DEFAULT_MAX_DEBUG_STEPS = 20000;
 export const MAX_ALLOWED_DEBUG_STEPS = 200000;
@@ -56,50 +52,4 @@ export function buildDartDebugLaunchConfiguration(
     console: 'debugConsole',
     petitparserHarnessPath: prepared.scriptPath,
   };
-}
-
-export interface DebugStepDecorationSummary {
-  stepIndex: number;
-  totalSteps: number;
-  label: string;
-  phase: RunDebugStepPhase;
-  outcome: RunDebugStepOutcome;
-  startPosition: number;
-  endPosition: number;
-  position: number;
-  failureMessage?: string;
-  valuePreview?: string;
-}
-
-/**
- * Formats a concise inline editor annotation shown next to the highlighted
- * `.dart` span while stepping in the Level 1 time-travel debugger.
- */
-export function formatDebugStepAnnotation(
-  summary: DebugStepDecorationSummary,
-): string {
-  const stepNum = summary.stepIndex + 1;
-  const total = Math.max(stepNum, summary.totalSteps);
-  if (summary.phase === 'enter') {
-    return ` ← Step ${stepNum}/${total}: ENTER ${summary.label} @ ${summary.position}`;
-  }
-  if (summary.outcome === 'success') {
-    const preview = summary.valuePreview
-      ? ` => ${clipInline(summary.valuePreview, 36)}`
-      : '';
-    return ` ← Step ${stepNum}/${total}: OK ${summary.label} [${summary.startPosition}..${summary.endPosition}]${preview}`;
-  }
-  if (summary.outcome === 'aborted') {
-    return ` ← Step ${stepNum}/${total}: ABORT ${summary.label} @ ${summary.position}`;
-  }
-  const msg = summary.failureMessage
-    ? `: ${clipInline(summary.failureMessage, 40)}`
-    : '';
-  return ` ← Step ${stepNum}/${total}: FAIL ${summary.label} @ ${summary.position}${msg}`;
-}
-
-function clipInline(text: string, maxChars: number): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim();
-  if (oneLine.length <= maxChars) return oneLine;
-  return `${oneLine.slice(0, Math.max(1, maxChars - 1))}…`;
 }

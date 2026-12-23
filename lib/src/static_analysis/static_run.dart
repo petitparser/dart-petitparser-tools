@@ -1801,6 +1801,35 @@ String _safeToString(Object? value) {
   }
 }
 
+String _cleanTypeName(String raw) {
+  var name = raw;
+  // Normalize private Dart core collection implementations.
+  if (name.startsWith('_GrowableList') ||
+      name.startsWith('_FixedLengthList') ||
+      name.startsWith('_UnmodifiableList') ||
+      name.startsWith('_List')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*List'), 'List');
+  } else if (name.startsWith('_Map') ||
+      name.startsWith('_InternalLinkedHashMap') ||
+      name.startsWith('_CompactLinkedHashMap') ||
+      name.startsWith('_ConstMap') ||
+      name.startsWith('_UnmodifiableMap')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*Map'), 'Map');
+  } else if (name.startsWith('_Set') ||
+      name.startsWith('_CompactLinkedHashSet') ||
+      name.startsWith('_ConstSet') ||
+      name.startsWith('_UnmodifiableSet')) {
+    name = name.replaceFirst(RegExp(r'^_[A-Za-z]*Set'), 'Set');
+  }
+  // Strip noisy `<dynamic>` and `<dynamic, dynamic>` generic type arguments
+  // (repeat to unwrap nested `<dynamic>` if present).
+  final dynamicArgs = RegExp(r'<dynamic(?:\s*,\s*dynamic)*>');
+  while (dynamicArgs.hasMatch(name)) {
+    name = name.replaceAll(dynamicArgs, '');
+  }
+  return name;
+}
+
 /// Builds a bounded, JSON-serializable structured preview tree for any parsed
 /// Dart value (primitives, [Token], [Iterable], [Map], positional [Record]s
 /// from `seq2`..`seq9`, or arbitrary objects).
@@ -1815,7 +1844,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
     if (val is bool || val is num) {
       return <String, Object?>{
         'key': ?key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': '$val',
       };
     }
@@ -1829,7 +1858,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
     if (depth >= 6 || budget <= 0) {
       return <String, Object?>{
         'key': ?key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': _truncate(_safeToString(val), 160),
       };
     }
@@ -1853,7 +1882,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
     if (!seen.add(val)) {
       return <String, Object?>{
         'key': ?key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': '(cyclic reference)',
       };
     }
@@ -1863,7 +1892,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
         budget--;
         return <String, Object?>{
           'key': ?key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary':
               'Token[${val.start}..${val.stop}] '
               '${convert.jsonEncode(_truncate(val.input, 60))}',
@@ -1882,7 +1911,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
         }
         return <String, Object?>{
           'key': ?key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary':
               '(${val.elements.length} elements, '
               '${val.separators.length} separators)',
@@ -1908,7 +1937,7 @@ Map<String, Object?> buildRunValueTree(Object? value) {
         }
         return <String, Object?>{
           'key': ?key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': val is List
               ? '[${val.length} items]'
               : '(${truncated ? '40+' : '${items.length}'} items)',
@@ -1939,14 +1968,14 @@ Map<String, Object?> buildRunValueTree(Object? value) {
         }
         return <String, Object?>{
           'key': ?key,
-          'type': val.runtimeType.toString(),
+          'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': '{${val.length} entries}',
           'children': children,
         };
       }
       return <String, Object?>{
         'key': ?key,
-        'type': val.runtimeType.toString(),
+        'type': _cleanTypeName(val.runtimeType.toString()),
         'summary': _truncate(_safeToString(val), 160),
       };
     } finally {

@@ -962,8 +962,9 @@ class SwitchTokenGrammar extends GrammarDefinition {
           .cast<Map<String, Object?>>();
       check(children.length).equals(2);
       check(children[0]['key']).equals(r'$1');
-      check(children[0]['type'] as String).contains('Token');
+      check(children[0]['type']).equals('Token<String>');
       check(children[1]['key']).equals(r'$2');
+      check(children[1]['type']).equals('List<String>');
       check(children[1]['summary']).equals('[3 items]');
     });
 
@@ -972,13 +973,18 @@ class SwitchTokenGrammar extends GrammarDefinition {
       final sepResult = StaticRunner.compileParser(sepParser).run('1,2,3');
       check(sepResult.isSuccess).isTrue;
       final tree = sepResult.valueTree!;
-      check(tree['type'] as String).contains('SeparatedList');
+      check(tree['type']).equals('SeparatedList<String, String>');
       check(tree['summary']).equals('(3 elements, 2 separators)');
       final sepChildren = (tree['children'] as List)
           .cast<Map<String, Object?>>();
       check(sepChildren.length).equals(2);
       check(sepChildren[0]['key']).equals('elements');
       check(sepChildren[1]['key']).equals('separators');
+
+      final dynList = buildRunValueTree(<dynamic>[1, 'a']);
+      check(dynList['type']).equals('List');
+      final dynMap = buildRunValueTree(<dynamic, dynamic>{'k': 1});
+      check(dynMap['type']).equals('Map');
 
       final truncatedIterable = buildRunValueTree(
         Iterable<int>.generate(45, (i) => i),

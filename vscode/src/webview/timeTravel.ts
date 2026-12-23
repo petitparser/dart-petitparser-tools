@@ -1,7 +1,9 @@
 import type {
   RunBacktrackHotspotPayload,
   RunDebugStepPayload,
+  RunDiagnoseEntryPayload,
   RunHeatmapSegmentPayload,
+  RunProfileEntryPayload,
 } from '../types';
 import { computeHeatmapLevel } from './canvasController';
 
@@ -190,6 +192,175 @@ export function findWorstBacktrackCliff(
   }
 
   return null;
+}
+
+/**
+ * Finds the previous or next `'exit'` step matching `outcome` strictly before
+ * or after `currentIndex`. Treats `'aborted'` steps as failures.
+ */
+export function findAdjacentOutcomeStepIndex(
+  steps: readonly RunDebugStepPayload[],
+  currentIndex: number | null,
+  outcome: 'success' | 'failure',
+  direction: 'prev' | 'next',
+): number | null {
+  if (steps.length === 0) return null;
+  const matches = (step: RunDebugStepPayload): boolean => {
+    if (step.phase !== 'exit') return false;
+    return outcome === 'success'
+      ? step.outcome === 'success'
+      : step.outcome === 'failure' || step.outcome === 'aborted';
+  };
+  if (direction === 'next') {
+    const start = currentIndex === null ? 0 : currentIndex + 1;
+    for (let i = Math.max(0, start); i < steps.length; i++) {
+      if (matches(steps[i])) return i;
+    }
+    return null;
+  }
+  const start = currentIndex === null ? steps.length - 1 : currentIndex - 1;
+  for (let i = Math.min(steps.length - 1, start); i >= 0; i--) {
+    if (matches(steps[i])) return i;
+  }
+  return null;
+}
+
+/**
+ * Finds the best debug step corresponding to a Diagnose failure entry.
+ */
+export function findStepIndexForDiagnose(
+  steps: readonly RunDebugStepPayload[],
+  entry: Pick<RunDiagnoseEntryPayload, 'position' | 'parserLabel' | 'ruleStack'>,
+): number | null {
+  if (steps.length === 0) return null;
+  const topRule =
+    entry.ruleStack.length > 0
+      ? entry.ruleStack[entry.ruleStack.length - 1]
+      : undefined;
+  const isFailure = (s: RunDebugStepPayload): boolean =>
+    s.outcome === 'failure' || s.outcome === 'aborted';
+
+  // (a) Exit failure/aborted step at exact position matching parserLabel or top rule.
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (
+      s.phase === 'exit' &&
+      isFailure(s) &&
+      s.position === entry.position &&
+      (s.label === entry.parserLabel || (topRule !== undefined && s.label === topRule))
+    ) {
+      return i;
+    }
+  }
+  // (b) Any failure/aborted step at exact position whose ruleStack ends with topRule.
+  if (topRule !== undefined) {
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (
+        isFailure(s) &&
+        s.position === entry.position &&
+        s.ruleStack.length > 0 &&
+        s.ruleStack[s.ruleStack.length - 1] === topRule
+      ) {
+        return i;
+      }
+    }
+  }
+  // (c) Any failure/aborted step at exact position.
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (isFailure(s) && s.position === entry.position) {
+      return i;
+    }
+  }
+  // (d) Nearest step to entry.position.
+  let bestIdx = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < steps.length; i++) {
+    const dist = Math.abs(steps[i].position - entry.position);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Finds the best debug step for a Profile production entry.
+ */
+export function findStepIndexForProduction(
+  steps: readonly RunDebugStepPayload[],
+  entry: Pick<RunProfileEntryPayload, 'label' | 'ruleName' | 'failures'>,
+): number | null {
+  if (steps.length === 0) return null;
+  const matches = (s: RunDebugStepPayload): boolean =>
+    Boolean(entry.ruleName && s.ruleName === entry.ruleName) ||
+    s.label === entry.label;
+
+  let firstMatch: number | null = null;
+  let firstExit: number | null = null;
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!matches(s)) continue;
+    if (firstMatch === null) firstMatch = i;
+    if (s.phase === 'exit') {
+      if (firstExit === null) firstExit = i;
+      if (
+        entry.failures > 0 &&
+        (s.outcome === 'failure' || s.outcome === 'aborted')
+      ) {
+        return i;
+      }
+    }
+  }
+  return firstExit ?? firstMatch;
+}
+
+/**
+ * Finds the best debug step for a Backtrack hotspot entry.
+ */
+export function findStepIndexForBacktrack(
+  steps: readonly RunDebugStepPayload[],
+  entry: Pick<RunBacktrackHotspotPayload, 'label' | 'ruleName' | 'worstOffset'>,
+): number | null {
+  if (steps.length === 0) return null;
+  const matches = (s: RunDebugStepPayload): boolean =>
+    Boolean(entry.ruleName && s.ruleName === entry.ruleName) ||
+    s.label === entry.label;
+
+  let bestAtWorst: number | null = null;
+  let bestAtWorstVisits = -1;
+  let bestAtWorstIsExit = false;
+
+  let bestAny: number | null = null;
+  let bestAnyVisits = -1;
+  let bestAnyIsExit = false;
+
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!matches(s)) continue;
+    const isExit = s.phase === 'exit';
+    if (s.startPosition === entry.worstOffset) {
+      if (
+        s.visitCount > bestAtWorstVisits ||
+        (s.visitCount === bestAtWorstVisits && isExit && !bestAtWorstIsExit)
+      ) {
+        bestAtWorst = i;
+        bestAtWorstVisits = s.visitCount;
+        bestAtWorstIsExit = isExit;
+      }
+    }
+    if (
+      s.visitCount > bestAnyVisits ||
+      (s.visitCount === bestAnyVisits && isExit && !bestAnyIsExit)
+    ) {
+      bestAny = i;
+      bestAnyVisits = s.visitCount;
+      bestAnyIsExit = isExit;
+    }
+  }
+  return bestAtWorst ?? bestAny;
 }
 
 /**
