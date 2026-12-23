@@ -20,4 +20,25 @@ linter:
     - unnecessary_statements
 
 plugins:
-  petitparser_tools: ^0.1.0
+  petitparser_tools:
+    path: .
+    diagnostics:
+      # Recommended
+      character_repeater: true
+      prefer_typed_ref: true
+      prefer_typed_sequence: true
+      prefer_typed_map: true
+      prefer_to_choice_parser: true
+      avoid_single_char_string: true
+      avoid_dynamic_parser_type: true
+      merge_string_sequence: true
+      # Other
+      unoptimized_flatten: false
+      missing_end_on_start: false
+      unnecessary_flatten: false
+      nested_choice: false
+      unmerged_character_choice: false
+      unused_result: false
+      redundant_skip_or_trim: false
+      duplicate_parser: false
+      overlapping_choice: false

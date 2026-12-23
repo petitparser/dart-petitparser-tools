@@ -19,8 +19,10 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
   Parser<Object?> _lex(Parser<Object?> p) => p.skip(before: ref0(hidden));
 
   @override
-  Parser<Object?> start() =>
-      [ref0(statement).star(), ref0(hidden)].toSequenceParser().end();
+  Parser<Object?> start() => seq2(
+    ref0(statement).star(),
+    ref0(hidden),
+  ).map2((stmts, _) => stmts).end();
 
   Parser<Object?> hidden() => [
     whitespace(),
@@ -29,13 +31,10 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser().star();
 
   Parser<Object?> lineComment() =>
-      [string('//'), pattern('^\n').starString()].toSequenceParser();
+      seq2(string('//'), pattern('^\n').starString());
 
-  Parser<Object?> blockComment() => [
-    string('/*'),
-    string('*/').neg().starString(),
-    string('*/'),
-  ].toSequenceParser();
+  Parser<Object?> blockComment() =>
+      seq3(string('/*'), string('*/').neg().starString(), string('*/'));
 
   // -------------------------------------------------------------------------
   // Statements
@@ -47,70 +46,61 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ref0(moduleExportsStmt),
     ref0(returnStmt),
     ref0(exprStmt),
-    _lex(char(';')).map((_) => const _JsNoop()),
+    ref1(_lex, char(';')).map((_) => const _JsNoop()),
   ].toChoiceParser();
 
-  Parser<Object?> varDecl() =>
-      [
-        [ref0(kwConst), ref0(kwLet), ref0(kwVar)].toChoiceParser(),
-        ref0(ident),
-        _lex(char('=')),
-        ref0(expression),
-        _lex(char(';')).optional(),
-      ].toSequenceParser().map(
-        (parts) => _JsVarDecl(parts[1]! as String, parts[3]! as _JsExpr),
-      );
+  Parser<Object?> varDecl() => seq5(
+    [ref0(kwConst), ref0(kwLet), ref0(kwVar)].toChoiceParser(),
+    ref0(ident),
+    ref1(_lex, char('=')),
+    ref0(expression),
+    ref1(_lex, char(';')).optional(),
+  ).map5((_, name, _, init, _) => _JsVarDecl(name as String, init as _JsExpr));
 
   Parser<Object?> functionDecl() =>
-      [
-        ref0(kwFunction),
-        ref0(ident),
-        ref0(paramList),
-        ref0(block),
-      ].toSequenceParser().map(
-        (parts) => _JsFuncDecl(
-          parts[1]! as String,
-          parts[2]! as List<String>,
-          parts[3]! as List<_JsStmt>,
+      seq4(ref0(kwFunction), ref0(ident), ref0(paramList), ref0(block)).map4(
+        (_, name, params, body) => _JsFuncDecl(
+          name as String,
+          params as List<String>,
+          body as List<_JsStmt>,
         ),
       );
 
-  Parser<Object?> moduleExportsStmt() => [
+  Parser<Object?> moduleExportsStmt() => seq6(
     ref0(kwModule),
-    _lex(char('.')),
+    ref1(_lex, char('.')),
     ref0(kwExports),
-    _lex(char('=')),
+    ref1(_lex, char('=')),
     ref0(expression),
-    _lex(char(';')).optional(),
-  ].toSequenceParser().map((parts) => _JsExportsStmt(parts[4]! as _JsExpr));
+    ref1(_lex, char(';')).optional(),
+  ).map6((_, _, _, _, expr, _) => _JsExportsStmt(expr as _JsExpr));
 
-  Parser<Object?> returnStmt() => [
+  Parser<Object?> returnStmt() => seq3(
     ref0(kwReturn),
     ref0(expression).optional(),
-    _lex(char(';')).optional(),
-  ].toSequenceParser().map((parts) => _JsReturnStmt(parts[1] as _JsExpr?));
+    ref1(_lex, char(';')).optional(),
+  ).map3((_, expr, _) => _JsReturnStmt(expr as _JsExpr?));
 
-  Parser<Object?> exprStmt() => [
+  Parser<Object?> exprStmt() => seq2(
     ref0(expression),
-    _lex(char(';')).optional(),
-  ].toSequenceParser().map((parts) => _JsExprStmt(parts[0]! as _JsExpr));
+    ref1(_lex, char(';')).optional(),
+  ).map2((expr, _) => _JsExprStmt(expr as _JsExpr));
 
-  Parser<Object?> block() => [
-    _lex(char('{')),
-    ref0(statement).star(),
-    _lex(char('}')),
-  ].toSequenceParser().pick(1).map((list) => (list! as List).cast<_JsStmt>());
+  Parser<Object?> block() =>
+      ref0(statement)
+          .star()
+          .skip(before: ref1(_lex, char('{')), after: ref1(_lex, char('}')))
+          .map((list) => list.cast<_JsStmt>());
 
   Parser<Object?> paramList() =>
-      [
-        _lex(char('(')),
-        ref0(ident).starSeparated(_lex(char(','))),
-        _lex(char(',')).optional(),
-        _lex(char(')')),
-      ].toSequenceParser().map(
-        (parts) => (parts[1]! as SeparatedList<Object?, Object?>).elements
-            .cast<String>()
-            .toList(growable: false),
+      seq4(
+        ref1(_lex, char('(')),
+        ref0(ident).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(',')).optional(),
+        ref1(_lex, char(')')),
+      ).map4(
+        (_, params, _, _) =>
+            params.elements.cast<String>().toList(growable: false),
       );
 
   // -------------------------------------------------------------------------
@@ -121,16 +111,15 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
       [ref0(arrowFunction), ref0(additive)].toChoiceParser();
 
   Parser<Object?> arrowFunction() =>
-      [
+      seq3(
         [
           ref0(paramList),
           ref0(ident).map((s) => <String>[s as String]),
         ].toChoiceParser(),
-        _lex(string('=>')),
+        ref1(_lex, string('=>')),
         [ref0(block), ref0(expression)].toChoiceParser(),
-      ].toSequenceParser().map((parts) {
-        final params = (parts[0]! as List).cast<String>();
-        final body = parts[2];
+      ).map3((rawParams, _, body) {
+        final params = (rawParams as List).cast<String>();
         if (body is List<_JsStmt>) {
           return _JsArrowExpr(params, body);
         }
@@ -138,46 +127,44 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
       });
 
   Parser<Object?> additive() =>
-      [
+      seq2(
         ref0(multiplicative),
-        [_lex(anyOf('+-')), ref0(multiplicative)].toSequenceParser().star(),
-      ].toSequenceParser().map((parts) {
-        var acc = parts[0]! as _JsExpr;
-        for (final tail in parts[1]! as List) {
-          final pair = tail as List<Object?>;
-          acc = _JsBinaryExpr(pair[0]! as String, acc, pair[1]! as _JsExpr);
+        seq2(ref1(_lex, anyOf('+-')), ref0(multiplicative)).star(),
+      ).map2((first, tails) {
+        var acc = first as _JsExpr;
+        for (final (op, rhs) in tails) {
+          acc = _JsBinaryExpr(op as String, acc, rhs as _JsExpr);
         }
         return acc;
       });
 
   Parser<Object?> multiplicative() =>
-      [
-        ref0(unary),
-        [_lex(anyOf('*/')), ref0(unary)].toSequenceParser().star(),
-      ].toSequenceParser().map((parts) {
-        var acc = parts[0]! as _JsExpr;
-        for (final tail in parts[1]! as List) {
-          final pair = tail as List<Object?>;
-          acc = _JsBinaryExpr(pair[0]! as String, acc, pair[1]! as _JsExpr);
-        }
-        return acc;
-      });
+      seq2(ref0(unary), seq2(ref1(_lex, anyOf('*/')), ref0(unary)).star()).map2(
+        (first, tails) {
+          var acc = first as _JsExpr;
+          for (final (op, rhs) in tails) {
+            acc = _JsBinaryExpr(op as String, acc, rhs as _JsExpr);
+          }
+          return acc;
+        },
+      );
 
   Parser<Object?> unary() => [
-    (
-      _lex(char('-')),
+    seq2(
+      ref1(_lex, char('-')),
       ref0(unary),
-    ).toSequenceParser().map((p) => _JsNegExpr(p.$2 as _JsExpr)),
-    (ref0(kwNew), ref0(ident), ref0(argList).optional()).toSequenceParser().map(
-      (p) => _JsNewExpr(p.$2 as String, (p.$3 as List<_JsArg>?) ?? const []),
+    ).map2((_, expr) => _JsNegExpr(expr as _JsExpr)),
+    seq3(ref0(kwNew), ref0(ident), ref0(argList).optional()).map3(
+      (_, name, args) =>
+          _JsNewExpr(name as String, (args as List<_JsArg>?) ?? const []),
     ),
     ref0(postfix),
   ].toChoiceParser();
 
   Parser<Object?> postfix() =>
-      [ref0(primary), ref0(postfixOp).star()].toSequenceParser().map((parts) {
-        var acc = parts[0]! as _JsExpr;
-        for (final op in parts[1]! as List) {
+      seq2(ref0(primary), ref0(postfixOp).star()).map2((first, ops) {
+        var acc = first as _JsExpr;
+        for (final op in ops) {
           acc = switch (op) {
             _MemberOp(:final name) => _JsMemberExpr(acc, name),
             _IndexOp(:final key) => _JsIndexExpr(acc, key),
@@ -189,34 +176,31 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
       });
 
   Parser<Object?> postfixOp() => [
-    (
-      _lex(char('.')),
+    seq2(
+      ref1(_lex, char('.')),
       ref0(ident),
-    ).toSequenceParser().map((p) => _MemberOp(p.$2 as String)),
-    [
-      _lex(char('[')),
-      ref0(expression),
-      _lex(char(']')),
-    ].toSequenceParser().pick(1).map((k) => _IndexOp(k as _JsExpr)),
+    ).map2((_, name) => _MemberOp(name as String)),
+    ref0(expression)
+        .skip(before: ref1(_lex, char('[')), after: ref1(_lex, char(']')))
+        .map((k) => _IndexOp(k as _JsExpr)),
     ref0(argList).map((args) => _CallOp(args as List<_JsArg>)),
   ].toChoiceParser();
 
   Parser<Object?> argList() =>
-      [
-        _lex(char('(')),
-        ref0(argItem).starSeparated(_lex(char(','))),
-        _lex(char(',')).optional(),
-        _lex(char(')')),
-      ].toSequenceParser().map(
-        (parts) => (parts[1]! as SeparatedList<Object?, Object?>).elements
-            .cast<_JsArg>()
-            .toList(growable: false),
+      seq4(
+        ref1(_lex, char('(')),
+        ref0(argItem).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(',')).optional(),
+        ref1(_lex, char(')')),
+      ).map4(
+        (_, items, _, _) =>
+            items.elements.cast<_JsArg>().toList(growable: false),
       );
 
-  Parser<Object?> argItem() =>
-      [_lex(string('...')).optional(), ref0(expression)].toSequenceParser().map(
-        (parts) => _JsArg(parts[1]! as _JsExpr, spread: parts[0] != null),
-      );
+  Parser<Object?> argItem() => seq2(
+    ref1(_lex, string('...')).optional(),
+    ref0(expression),
+  ).map2((spread, expr) => _JsArg(expr as _JsExpr, spread: spread != null));
 
   Parser<Object?> primary() => [
     ref0(regexLiteral),
@@ -230,91 +214,80 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ref0(ident).map((s) => _JsIdentExpr(s as String)),
   ].toChoiceParser();
 
-  Parser<Object?> parenExpr() => [
-    _lex(char('(')),
-    ref0(expression),
-    _lex(char(')')),
-  ].toSequenceParser().pick(1);
+  Parser<Object?> parenExpr() =>
+      ref0(expression)
+          .skip(before: ref1(_lex, char('(')), after: ref1(_lex, char(')')));
 
   Parser<Object?> arrayLiteral() =>
-      [
-        _lex(char('[')),
-        ref0(argItem).starSeparated(_lex(char(','))),
-        _lex(char(',')).optional(),
-        _lex(char(']')),
-      ].toSequenceParser().map(
-        (parts) => _JsArrayExpr(
-          (parts[1]! as SeparatedList<Object?, Object?>).elements
-              .cast<_JsArg>()
-              .toList(growable: false),
-        ),
+      seq4(
+        ref1(_lex, char('[')),
+        ref0(argItem).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(',')).optional(),
+        ref1(_lex, char(']')),
+      ).map4(
+        (_, items, _, _) =>
+            _JsArrayExpr(items.elements.cast<_JsArg>().toList(growable: false)),
       );
 
   Parser<Object?> objectLiteral() =>
-      [
-        _lex(char('{')),
-        ref0(objectProp).starSeparated(_lex(char(','))),
-        _lex(char(',')).optional(),
-        _lex(char('}')),
-      ].toSequenceParser().map(
-        (parts) => _JsObjectExpr(
-          (parts[1]! as SeparatedList<Object?, Object?>).elements
-              .cast<({String key, _JsExpr? value})>()
-              .toList(growable: false),
+      seq4(
+        ref1(_lex, char('{')),
+        ref0(objectProp).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(',')).optional(),
+        ref1(_lex, char('}')),
+      ).map4(
+        (_, props, _, _) => _JsObjectExpr(
+          props.elements.cast<({String key, _JsExpr? value})>().toList(
+            growable: false,
+          ),
         ),
       );
 
-  Parser<Object?> objectProp() =>
-      [
-        [ref0(stringLiteralText), ref0(ident)].toChoiceParser(),
-        (
-          _lex(char(':')),
-          ref0(expression),
-        ).toSequenceParser().map((p) => p.$2).optional(),
-      ].toSequenceParser().map(
-        (parts) => (key: parts[0]! as String, value: parts[1] as _JsExpr?),
-      );
+  Parser<Object?> objectProp() => seq2(
+    [ref0(stringLiteralText), ref0(ident)].toChoiceParser(),
+    ref0(expression).skip(before: ref1(_lex, char(':'))).optional(),
+  ).map2((key, value) => (key: key as String, value: value as _JsExpr?));
 
   // -------------------------------------------------------------------------
   // Lexical atoms
   // -------------------------------------------------------------------------
 
-  Parser<Object?> _kw(String word) => _lex(
-    (string(word), ref0(identPart).not()).toSequenceParser().map((p) => p.$1),
-  );
+  Parser<Object?> _kw(String word) =>
+      ref1(_lex, seq2(string(word), ref0(identPart).not()).map2((w, _) => w));
 
-  Parser<Object?> kwConst() => _kw('const');
-  Parser<Object?> kwLet() => _kw('let');
-  Parser<Object?> kwVar() => _kw('var');
-  Parser<Object?> kwFunction() => _kw('function');
-  Parser<Object?> kwReturn() => _kw('return');
-  Parser<Object?> kwNew() => _kw('new');
-  Parser<Object?> kwModule() => _kw('module');
-  Parser<Object?> kwExports() => _kw('exports');
+  Parser<Object?> kwConst() => ref1(_kw, 'const');
+  Parser<Object?> kwLet() => ref1(_kw, 'let');
+  Parser<Object?> kwVar() => ref1(_kw, 'var');
+  Parser<Object?> kwFunction() => ref1(_kw, 'function');
+  Parser<Object?> kwReturn() => ref1(_kw, 'return');
+  Parser<Object?> kwNew() => ref1(_kw, 'new');
+  Parser<Object?> kwModule() => ref1(_kw, 'module');
+  Parser<Object?> kwExports() => ref1(_kw, 'exports');
 
   Parser<Object?> identPart() => pattern(r'A-Za-z0-9_$');
 
-  Parser<Object?> ident() => _lex(
-    (
+  Parser<Object?> ident() => ref1(
+    _lex,
+    seq2(
       pattern(r'A-Za-z_$'),
       pattern(r'A-Za-z0-9_$').starString(),
-    ).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
+    ).map2((head, tail) => '$head$tail'),
   );
 
   Parser<Object?> boolOrNull() => [
-    _kw('true').map((_) => const _JsLiteralExpr(true)),
-    _kw('false').map((_) => const _JsLiteralExpr(false)),
-    _kw('null').map((_) => const _JsLiteralExpr(null)),
-    _kw('undefined').map((_) => const _JsLiteralExpr(null)),
+    ref1(_kw, 'true').map((_) => const _JsLiteralExpr(true)),
+    ref1(_kw, 'false').map((_) => const _JsLiteralExpr(false)),
+    ref1(_kw, 'null').map((_) => const _JsLiteralExpr(null)),
+    ref1(_kw, 'undefined').map((_) => const _JsLiteralExpr(null)),
   ].toChoiceParser();
 
-  Parser<Object?> numberLiteral() => _lex(
-    [
+  Parser<Object?> numberLiteral() => ref1(
+    _lex,
+    seq2(
       digit().plusString(),
-      (char('.'), digit().plusString()).toSequenceParser().optional(),
-    ].toSequenceParser().map((parts) {
-      final frac = parts[1] as (String, String)?;
-      final raw = frac == null ? parts[0]! as String : '${parts[0]}.${frac.$2}';
+      seq2(char('.'), digit().plusString()).optional(),
+    ).map2((intPart, frac) {
+      final raw = frac == null ? intPart : '$intPart.${frac.$2}';
       return _JsLiteralExpr(num.parse(raw));
     }),
   );
@@ -322,39 +295,38 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
   Parser<Object?> stringLiteral() =>
       ref0(stringLiteralText).map(_JsLiteralExpr.new);
 
-  Parser<Object?> stringLiteralText() => _lex(
+  Parser<Object?> stringLiteralText() => ref1(
+    _lex,
     [ref0(singleQuotedString), ref0(doubleQuotedString)].toChoiceParser(),
   );
 
-  Parser<Object?> singleQuotedString() => [
-    char("'"),
-    [
-      (char(r'\'), ref0(jsEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r"^'\"),
-    ].toChoiceParser().star(),
-    char("'"),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> singleQuotedString() =>
+      [ref0(jsEscape).skip(before: char(r'\')), pattern(r"^'\")]
+          .toChoiceParser()
+          .star()
+          .skip(before: char("'"), after: char("'"))
+          .map((chars) => chars.join());
 
-  Parser<Object?> doubleQuotedString() => [
-    char('"'),
-    [
-      (char(r'\'), ref0(jsEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r'^"\'),
-    ].toChoiceParser().star(),
-    char('"'),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> doubleQuotedString() =>
+      [ref0(jsEscape).skip(before: char(r'\')), pattern(r'^"\')]
+          .toChoiceParser()
+          .star()
+          .skip(before: char('"'), after: char('"'))
+          .map((chars) => chars.join());
 
   Parser<Object?> jsEscape() => [
-    [string('u{'), pattern('0-9A-Fa-f').plusString(), char('}')]
-        .toSequenceParser()
-        .pick(1)
+    pattern('0-9A-Fa-f')
+        .plusString()
+        .skip(before: string('u{'), after: char('}'))
         .map((hex) => String.fromCharCode(int.parse(hex, radix: 16))),
-    (char('u'), pattern('0-9A-Fa-f').timesString(4)).toSequenceParser().map(
-      (p) => String.fromCharCode(int.parse(p.$2, radix: 16)),
-    ),
-    (char('x'), pattern('0-9A-Fa-f').timesString(2)).toSequenceParser().map(
-      (p) => String.fromCharCode(int.parse(p.$2, radix: 16)),
-    ),
+    pattern('0-9A-Fa-f')
+        .timesString(4)
+        .skip(before: char('u'))
+        .map((hex) => String.fromCharCode(int.parse(hex, radix: 16))),
+    pattern('0-9A-Fa-f')
+        .timesString(2)
+        .skip(before: char('x'))
+        .map((hex) => String.fromCharCode(int.parse(hex, radix: 16))),
     any().map(
       (s) => switch (s) {
         'n' => '\n',
@@ -367,44 +339,41 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ),
   ].toChoiceParser();
 
-  Parser<Object?> templateLiteral() => _lex(
+  Parser<Object?> templateLiteral() => ref1(
+    _lex,
     [
-          char('`'),
-          [
-            (char(r'\'), any()).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
-            pattern('`').neg(),
-          ].toChoiceParser().star(),
-          char('`'),
+          seq2(char(r'\'), any()).map2((slash, ch) => '$slash$ch'),
+          pattern('`').neg(),
         ]
-        .toSequenceParser()
-        .pick(1)
-        .map((chars) => _JsTemplateExpr((chars as List).join())),
+        .toChoiceParser()
+        .star()
+        .skip(before: char('`'), after: char('`'))
+        .map((chars) => _JsTemplateExpr(chars.join())),
   );
 
-  Parser<Object?> regexLiteral() => _lex(
-    [
+  Parser<Object?> regexLiteral() => ref1(
+    _lex,
+    seq5(
       char('/'),
       anyOf('/*').not(),
       [
         ref0(regexCharClassRaw),
-        (char(r'\'), any()).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
+        seq2(char(r'\'), any()).map2((slash, ch) => '$slash$ch'),
         pattern(r'^/\['),
       ].toChoiceParser().star(),
       char('/'),
       letter().starString(),
-    ].toSequenceParser().map(
-      (parts) => _JsRegexExpr((parts[2] as List).join(), parts[4] as String),
-    ),
+    ).map5((_, _, body, _, flags) => _JsRegexExpr(body.join(), flags)),
   );
 
-  Parser<Object?> regexCharClassRaw() => [
+  Parser<Object?> regexCharClassRaw() => seq3(
     char('['),
     [
-      (char(r'\'), any()).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
+      seq2(char(r'\'), any()).map2((slash, ch) => '$slash$ch'),
       pattern(r'^]\'),
     ].toChoiceParser().star(),
     char(']'),
-  ].toSequenceParser().map((parts) => '[${(parts[1] as List).join()}]');
+  ).map3((_, body, _) => '[${body.join()}]');
 }
 
 // ---------------------------------------------------------------------------
@@ -577,7 +546,7 @@ GrammarModel importTreeSitterGrammar(
     );
   }
 
-  final stmts = ((parsed.value as List<Object?>)[0]! as List).cast<_JsStmt>();
+  final stmts = (parsed.value as List).cast<_JsStmt>();
   final spec = _JsAstEvaluator(diagnostics).evaluate(stmts);
   if (spec == null) {
     diagnostics.add(

@@ -20,8 +20,7 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
   Parser<Object?> sequence() => ref0(quantified).star().map(_RxSeq.new);
 
   Parser<Object?> quantified() =>
-      (ref0(atom), ref0(quantifier).optional()).toSequenceParser().map((pair) {
-        final (node, quant) = pair;
+      seq2(ref0(atom), ref0(quantifier).optional()).map2((node, quant) {
         if (quant == null) return node;
         final q = quant as _RxQuant;
         return _RxRepeat(node as _RxNode, min: q.min, max: q.max, lazy: q.lazy);
@@ -29,8 +28,7 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
 
   Parser<Object?> quantifier() => [
     ref0(braceQuantifier),
-    (anyOf('*+?'), char('?').optional()).toSequenceParser().map((pair) {
-      final (op, lazyTok) = pair;
+    seq2(anyOf('*+?'), char('?').optional()).map2((op, lazyTok) {
       final lazy = lazyTok != null;
       return switch (op) {
         '*' => _RxQuant(0, null, lazy),
@@ -41,19 +39,18 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> braceQuantifier() =>
-      [
+      seq5(
         char('{'),
         digit().plusString(),
-        (char(','), digit().starString()).toSequenceParser().optional(),
+        seq2(char(','), digit().starString()).optional(),
         char('}'),
         char('?').optional(),
-      ].toSequenceParser().map((parts) {
-        final min = int.parse(parts[1]! as String);
-        final tail = parts[2] as (String, String)?;
+      ).map5((_, minStr, tail, _, lazyTok) {
+        final min = int.parse(minStr);
         final max = tail == null
             ? min
             : (tail.$2.isEmpty ? null : int.parse(tail.$2));
-        return _RxQuant(min, max, parts[4] != null);
+        return _RxQuant(min, max, lazyTok != null);
       });
 
   Parser<Object?> atom() => [
@@ -79,54 +76,47 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
     ref0(capturingGroup),
   ].toChoiceParser();
 
-  Parser<Object?> lookbehindPositive() => [
-    string('(?<='),
-    ref0(alternation),
-    char(')'),
-  ].toSequenceParser().pick(1).map((_) => const _RxLookbehind());
+  Parser<Object?> lookbehindPositive() =>
+      ref0(alternation)
+          .skip(before: string('(?<='), after: char(')'))
+          .map((_) => const _RxLookbehind());
 
-  Parser<Object?> lookbehindNegative() => [
-    string('(?<!'),
-    ref0(alternation),
-    char(')'),
-  ].toSequenceParser().pick(1).map((_) => const _RxLookbehind());
+  Parser<Object?> lookbehindNegative() =>
+      ref0(alternation)
+          .skip(before: string('(?<!'), after: char(')'))
+          .map((_) => const _RxLookbehind());
 
-  Parser<Object?> lookaheadPositive() => [
-    string('(?='),
-    ref0(alternation),
-    char(')'),
-  ].toSequenceParser().pick(1).map((e) => _RxLookahead(e as _RxNode, true));
+  Parser<Object?> lookaheadPositive() =>
+      ref0(alternation)
+          .skip(before: string('(?='), after: char(')'))
+          .map((e) => _RxLookahead(e as _RxNode, true));
 
-  Parser<Object?> lookaheadNegative() => [
-    string('(?!'),
-    ref0(alternation),
-    char(')'),
-  ].toSequenceParser().pick(1).map((e) => _RxLookahead(e as _RxNode, false));
+  Parser<Object?> lookaheadNegative() =>
+      ref0(alternation)
+          .skip(before: string('(?!'), after: char(')'))
+          .map((e) => _RxLookahead(e as _RxNode, false));
 
   Parser<Object?> nonCapturingGroup() =>
-      [string('(?:'), ref0(alternation), char(')')].toSequenceParser().pick(1);
+      ref0(alternation).skip(before: string('(?:'), after: char(')'));
 
-  Parser<Object?> namedGroup() => [
-    string('(?<'),
-    pattern('^>').plusString(),
-    char('>'),
-    ref0(alternation),
-    char(')'),
-  ].toSequenceParser().pick(3);
+  Parser<Object?> namedGroup() => ref0(alternation).skip(
+    before: seq3(string('(?<'), pattern('^>').plusString(), char('>')),
+    after: char(')'),
+  );
 
   Parser<Object?> capturingGroup() =>
-      [char('('), ref0(alternation), char(')')].toSequenceParser().pick(1);
+      ref0(alternation).skip(before: char('('), after: char(')'));
 
   Parser<Object?> charClass() =>
-      [
+      seq4(
         char('['),
         char('^').optional(),
         ref0(charClassItem).star(),
         char(']'),
-      ].toSequenceParser().map(
-        (parts) => _RxCharClass(
-          negated: parts[1] != null,
-          items: (parts[2]! as List).cast<_RxClassItem>(),
+      ).map4(
+        (_, caret, items, _) => _RxCharClass(
+          negated: caret != null,
+          items: items.cast<_RxClassItem>(),
         ),
       );
 
@@ -136,13 +126,14 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
     ref0(classLiteral),
   ].toChoiceParser();
 
-  Parser<Object?> classRange() =>
-      [ref0(classAtomCode), char('-'), ref0(classAtomCode)]
-          .toSequenceParser()
-          .map((parts) => _RxClassRange(parts[0]! as int, parts[2]! as int));
+  Parser<Object?> classRange() => seq3(
+    ref0(classAtomCode),
+    char('-'),
+    ref0(classAtomCode),
+  ).map3((start, _, end) => _RxClassRange(start as int, end as int));
 
   Parser<Object?> classEscape() =>
-      (char(r'\'), ref0(classEscapeBody)).toSequenceParser().map((p) => p.$2);
+      ref0(classEscapeBody).skip(before: char(r'\'));
 
   Parser<Object?> classEscapeBody() => [
     ref0(propertyEscape),
@@ -152,7 +143,7 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> classAtomCode() => [
-    (char(r'\'), ref0(classCodeEscape)).toSequenceParser().map((p) => p.$2),
+    ref0(classCodeEscape).skip(before: char(r'\')),
     pattern('^]\\').map((s) => s.runes.first),
   ].toChoiceParser();
 
@@ -165,8 +156,7 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
   Parser<Object?> classLiteral() =>
       pattern('^]').map((s) => _RxClassCode(s.runes.first));
 
-  Parser<Object?> escapeAtom() =>
-      (char(r'\'), ref0(escapeAtomBody)).toSequenceParser().map((p) => p.$2);
+  Parser<Object?> escapeAtom() => ref0(escapeAtomBody).skip(before: char(r'\'));
 
   Parser<Object?> escapeAtomBody() => [
     ref0(atomPropertyEscape),
@@ -176,23 +166,19 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> propertyEscape() =>
-      [
-        anyOf('pP'),
-        char('{'),
-        pattern('^}').starString(),
-        char('}'),
-      ].toSequenceParser().map(
-        (parts) =>
-            _RxClassProperty(negated: parts[0] == 'P', property: parts[2]),
+      seq4(anyOf('pP'), char('{'), pattern('^}').starString(), char('}')).map4(
+        (kind, _, property, _) =>
+            _RxClassProperty(negated: kind == 'P', property: property),
       );
 
   Parser<Object?> atomPropertyEscape() =>
       ref0(propertyEscape).map((e) => _RxPropertyAtom(e as _RxClassProperty));
 
-  Parser<Object?> hexEscapeCode() => (
-    char('x'),
-    pattern('0-9A-Fa-f').timesString(2),
-  ).toSequenceParser().map((p) => int.parse(p.$2, radix: 16));
+  Parser<Object?> hexEscapeCode() =>
+      pattern('0-9A-Fa-f')
+          .timesString(2)
+          .skip(before: char('x'))
+          .map((hex) => int.parse(hex, radix: 16));
 
   Parser<Object?> hexEscape() =>
       ref0(hexEscapeCode).map((c) => _RxClassCode(c as int));
@@ -201,15 +187,10 @@ final class JsRegexGrammarDefinition extends GrammarDefinition {
       ref0(hexEscapeCode).map((c) => _RxCode(c as int));
 
   Parser<Object?> unicodeEscapeCode() => [
-    [
-      string('u{'),
-      pattern('0-9A-Fa-f').plusString(),
-      char('}'),
-    ].toSequenceParser().pick(1),
-    (
-      char('u'),
-      pattern('0-9A-Fa-f').timesString(4),
-    ).toSequenceParser().map((p) => p.$2),
+    pattern('0-9A-Fa-f')
+        .plusString()
+        .skip(before: string('u{'), after: char('}')),
+    pattern('0-9A-Fa-f').timesString(4).skip(before: char('u')),
   ].toChoiceParser().map((hex) => int.parse(hex, radix: 16));
 
   Parser<Object?> unicodeEscape() =>

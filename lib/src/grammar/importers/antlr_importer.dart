@@ -15,7 +15,7 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
 
   @override
   Parser<Object?> start() =>
-      [ref0(topItem).star(), ref0(hidden)].toSequenceParser().end();
+      seq2(ref0(topItem).star(), ref0(hidden)).map2((items, _) => items).end();
 
   Parser<Object?> hidden() => [
     whitespace(),
@@ -24,13 +24,10 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser().star();
 
   Parser<Object?> lineComment() =>
-      [string('//'), pattern('^\n').starString()].toSequenceParser();
+      seq2(string('//'), pattern('^\n').starString());
 
-  Parser<Object?> blockComment() => [
-    string('/*'),
-    string('*/').neg().starString(),
-    string('*/'),
-  ].toSequenceParser();
+  Parser<Object?> blockComment() =>
+      seq3(string('/*'), string('*/').neg().starString(), string('*/'));
 
   Parser<Object?> topItem() => [
     ref0(grammarHeader),
@@ -44,122 +41,110 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> grammarHeader() =>
-      [
+      seq4(
         [ref0(kwLexer), ref0(kwParser)].toChoiceParser().optional(),
         ref0(kwGrammar),
         ref0(ident),
-        _lex(char(';')),
-      ].toSequenceParser().map((parts) {
-        final prefix = parts[0];
+        ref1(_lex, char(';')),
+      ).map4((prefix, _, name, _) {
         final kind = switch (prefix) {
           'lexer' => _AntlrGrammarKind.lexer,
           'parser' => _AntlrGrammarKind.parser,
           _ => _AntlrGrammarKind.combined,
         };
-        return _TopHeader(kind, parts[2]! as String);
+        return _TopHeader(kind, name as String);
       });
 
   Parser<Object?> optionsBlock() =>
-      [
+      seq4(
         ref0(kwOptions),
-        _lex(char('{')),
+        ref1(_lex, char('{')),
         ref0(optionEntry).star(),
-        _lex(char('}')),
-      ].toSequenceParser().map((parts) {
-        final entries = (parts[2]! as List).cast<(String, String)>();
-        return <String, String>{for (final (k, v) in entries) k: v};
+        ref1(_lex, char('}')),
+      ).map4((_, _, entries, _) {
+        final typed = entries.cast<(String, String)>();
+        return <String, String>{for (final (k, v) in typed) k: v};
       });
 
-  Parser<Object?> optionEntry() =>
-      [
-        ref0(ident),
-        _lex(char('=')),
-        [ref0(quotedString), ref0(optionValueRaw)].toChoiceParser(),
-        _lex(char(';')).optional(),
-      ].toSequenceParser().map(
-        (parts) => (parts[0]! as String, parts[2]! as String),
-      );
+  Parser<Object?> optionEntry() => seq4(
+    ref0(ident),
+    ref1(_lex, char('=')),
+    [ref0(quotedString), ref0(optionValueRaw)].toChoiceParser(),
+    ref1(_lex, char(';')).optional(),
+  ).map4((key, _, value, _) => (key as String, value as String));
 
   Parser<Object?> optionValueRaw() =>
-      _lex(pattern('^;}').plusString()).map((s) => (s as String).trim());
+      ref1(_lex, pattern('^;}').plusString()).map((s) => (s as String).trim());
 
   /// Strict ANTLR4 `import ident ('=' ident)? (',' ...)* ';'` so parser rules
   /// named `import : 'import' ID ;` continue to parse as rules.
   Parser<Object?> importDirective() =>
-      [
+      seq3(
         ref0(kwImport),
-        ref0(importItem).plusSeparated(_lex(char(','))),
-        _lex(char(';')),
-      ].toSequenceParser().map(
-        (parts) => _TopImport(
-          (parts[1]! as SeparatedList<Object?, Object?>).elements
-              .cast<_AntlrImportDecl>()
-              .toList(growable: false),
+        ref0(importItem).plusSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(';')),
+      ).map3(
+        (_, imports, _) => _TopImport(
+          imports.elements.cast<_AntlrImportDecl>().toList(growable: false),
         ),
       );
 
   Parser<Object?> importItem() =>
-      [
+      seq2(
         ref0(ident),
-        (_lex(char('=')), ref0(ident)).toSequenceParser().optional(),
-      ].toSequenceParser().map((parts) {
-        final first = parts[0]! as String;
-        final rhs = parts[1] as (Object?, Object?)?;
+        ref0(ident).skip(before: ref1(_lex, char('='))).optional(),
+      ).map2((first, rhs) {
+        final name = first as String;
         return rhs == null
-            ? _AntlrImportDecl(first)
-            : _AntlrImportDecl(rhs.$2! as String, alias: first);
+            ? _AntlrImportDecl(name)
+            : _AntlrImportDecl(rhs as String, alias: name);
       });
 
   Parser<Object?> tokensBlock() =>
-      [
+      seq5(
         ref0(kwTokens),
-        _lex(char('{')),
-        ref0(ident).starSeparated(_lex(char(','))),
-        _lex(char(',')).optional(),
-        _lex(char('}')),
-      ].toSequenceParser().map(
-        (parts) => _TopTokens(
-          (parts[2]! as SeparatedList<Object?, Object?>).elements
-              .cast<String>()
-              .toList(growable: false),
-        ),
+        ref1(_lex, char('{')),
+        ref0(ident).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char(',')).optional(),
+        ref1(_lex, char('}')),
+      ).map5(
+        (_, _, tokens, _, _) =>
+            _TopTokens(tokens.elements.cast<String>().toList(growable: false)),
       );
 
-  Parser<Object?> channelsBlock() => [
+  Parser<Object?> channelsBlock() => seq2(
     ref0(kwChannels),
     ref0(balancedBraces),
-  ].toSequenceParser().map((_) => const _TopIgnored());
+  ).map2((_, _) => const _TopIgnored());
 
-  Parser<Object?> modeDirective() => [
+  Parser<Object?> modeDirective() => seq3(
     ref0(kwMode),
     ref0(ident),
-    _lex(char(';')),
-  ].toSequenceParser().map((parts) => _TopMode(parts[1]! as String));
+    ref1(_lex, char(';')),
+  ).map3((_, name, _) => _TopMode(name as String));
 
-  Parser<Object?> atAction() => [
-    _lex(char('@')),
+  Parser<Object?> atAction() => seq4(
+    ref1(_lex, char('@')),
     ref0(ident),
-    (_lex(string('::')), ref0(ident)).toSequenceParser().optional(),
+    seq2(ref1(_lex, string('::')), ref0(ident)).optional(),
     ref0(balancedBraces),
-  ].toSequenceParser();
+  );
 
   // -------------------------------------------------------------------------
   // Rules & alternatives
   // -------------------------------------------------------------------------
 
   Parser<Object?> ruleDef() =>
-      [
+      seq7(
         ref0(ruleModifier).star(),
         ref0(ident).token().skip(before: ref0(hidden)),
         ref0(ruleHeaderClause).star(),
-        _lex(char(':')),
+        ref1(_lex, char(':')),
         ref0(altList),
         ref0(exceptionHandler).star(),
-        _lex(char(';')),
-      ].toSequenceParser().map((parts) {
-        final mods = (parts[0]! as List).cast<String>();
-        final tok = parts[1]! as Token<Object?>;
-        final clauses = parts[2]! as List;
+        ref1(_lex, char(';')),
+      ).map7((rawMods, tok, clauses, _, alts, _, _) {
+        final mods = rawMods.cast<String>();
         var ruleCi = false;
         bool? hasRuleCi;
         for (final c in clauses) {
@@ -174,7 +159,7 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
           length: tok.length,
           isFragment: mods.contains('fragment'),
           caseInsensitive: hasRuleCi == null ? null : ruleCi,
-          alternatives: (parts[4]! as List).cast<_ParsedAlt>(),
+          alternatives: (alts as List).cast<_ParsedAlt>(),
         );
       });
 
@@ -187,29 +172,22 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
 
   Parser<Object?> ruleHeaderClause() => [
     ref0(balancedBrackets),
-    [ref0(kwReturns), ref0(balancedBrackets)].toSequenceParser(),
-    [ref0(kwLocals), ref0(balancedBrackets)].toSequenceParser(),
-    [
-      ref0(kwThrows),
-      ref0(ident).plusSeparated(_lex(char(','))),
-    ].toSequenceParser(),
+    seq2(ref0(kwReturns), ref0(balancedBrackets)),
+    seq2(ref0(kwLocals), ref0(balancedBrackets)),
+    seq2(ref0(kwThrows), ref0(ident).plusSeparated(ref1(_lex, char(',')))),
     ref0(optionsBlock),
     ref0(atAction),
     ref0(balancedBraces),
   ].toChoiceParser();
 
   Parser<Object?> exceptionHandler() => [
-    [
-      ref0(kwCatch),
-      ref0(balancedBrackets),
-      ref0(balancedBraces),
-    ].toSequenceParser(),
-    [ref0(kwFinally), ref0(balancedBraces)].toSequenceParser(),
+    seq3(ref0(kwCatch), ref0(balancedBrackets), ref0(balancedBraces)),
+    seq2(ref0(kwFinally), ref0(balancedBraces)),
   ].toChoiceParser();
 
   Parser<Object?> altList() =>
       ref0(alternative)
-          .plusSeparated(_lex(char('|')))
+          .plusSeparated(ref1(_lex, char('|')))
           .map((sep) => sep.elements);
 
   Parser<Object?> alternative() => ref0(altItem).star().map(_ParsedAlt.new);
@@ -222,92 +200,80 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
     ref0(element),
   ].toChoiceParser();
 
-  Parser<Object?> altLabel() => [
-    _lex(char('#')),
-    ref0(ident),
-  ].toSequenceParser().map((_) => const _AltSkip());
+  Parser<Object?> altLabel() =>
+      seq2(ref1(_lex, char('#')), ref0(ident)).map2((_, _) => const _AltSkip());
 
   Parser<Object?> lexerCommandClause() =>
-      [
-        _lex(string('->')),
-        ref0(lexerCommand).plusSeparated(_lex(char(','))),
-      ].toSequenceParser().map(
-        (parts) => _AltCommands(
-          (parts[1]! as SeparatedList<Object?, Object?>).elements
-              .cast<_AntlrLexerCommand>()
-              .toList(growable: false),
+      seq2(
+        ref1(_lex, string('->')),
+        ref0(lexerCommand).plusSeparated(ref1(_lex, char(','))),
+      ).map2(
+        (_, commands) => _AltCommands(
+          commands.elements.cast<_AntlrLexerCommand>().toList(growable: false),
         ),
       );
 
   Parser<Object?> lexerCommand() =>
-      [
+      seq2(
         ref0(ident),
-        [
-          _lex(char('(')),
-          pattern('^)').starString().skip(before: ref0(hidden)),
-          _lex(char(')')),
-        ].toSequenceParser().pick(1).optional(),
-      ].toSequenceParser().map(
-        (parts) => _AntlrLexerCommand(
-          parts[0]! as String,
-          argument: (parts[1] as String?)?.trim(),
-        ),
+        pattern('^)')
+            .starString()
+            .skip(before: ref0(hidden))
+            .skip(before: ref1(_lex, char('(')), after: ref1(_lex, char(')')))
+            .optional(),
+      ).map2(
+        (name, arg) =>
+            _AntlrLexerCommand(name as String, argument: arg?.trim()),
       );
 
   Parser<Object?> elementOptions() =>
-      [
-        _lex(char('<')),
-        ref0(elementOptionEntry).starSeparated(_lex(char(','))),
-        _lex(char('>')),
-      ].toSequenceParser().map((parts) {
-        final entries = (parts[1]! as SeparatedList<Object?, Object?>).elements
-            .cast<(String, String)>();
-        return <String, String>{for (final (k, v) in entries) k: v};
+      seq3(
+        ref1(_lex, char('<')),
+        ref0(elementOptionEntry).starSeparated(ref1(_lex, char(','))),
+        ref1(_lex, char('>')),
+      ).map3((_, entries, _) {
+        final typed = entries.elements.cast<(String, String)>();
+        return <String, String>{for (final (k, v) in typed) k: v};
       });
 
-  Parser<Object?> elementOptionEntry() =>
-      [
-        ref0(ident),
-        [
-          _lex(char('=')),
-          [
-            ref0(quotedString),
-            _lex(pattern('^,>').plusString()),
-          ].toChoiceParser(),
-        ].toSequenceParser().pick(1).optional(),
-      ].toSequenceParser().map(
-        (parts) => (parts[0]! as String, ((parts[1] as String?) ?? '').trim()),
-      );
+  Parser<Object?> elementOptionEntry() => seq2(
+    ref0(ident),
+    [
+      ref0(quotedString),
+      ref1(_lex, pattern('^,>').plusString()),
+    ].toChoiceParser().skip(before: ref1(_lex, char('='))).optional(),
+  ).map2((key, value) => (key as String, ((value as String?) ?? '').trim()));
 
-  Parser<Object?> actionOrPredicate() => [
+  Parser<Object?> actionOrPredicate() => seq2(
     ref0(balancedBraces),
-    _lex(char('?')).optional(),
-  ].toSequenceParser().map((_) => const _AltSkip());
+    ref1(_lex, char('?')).optional(),
+  ).map2((_, _) => const _AltSkip());
 
   Parser<Object?> element() =>
-      [
+      seq5(
         ref0(elemLabel).optional(),
-        _lex(char('~')).optional(),
+        ref1(_lex, char('~')).optional(),
         ref0(atom),
         ref0(elementOptions).optional(),
         ref0(quantifier).optional(),
-      ].toSequenceParser().map(
-        (parts) => _AltElement(
-          negated: parts[1] != null,
-          atom: parts[2]! as _AtomNode,
-          assocRight: (parts[3] as Map<String, String>?)?['assoc'] == 'right',
-          quantifier: parts[4] as _Quant?,
+      ).map5(
+        (_, tilde, atom, options, quant) => _AltElement(
+          negated: tilde != null,
+          atom: atom as _AtomNode,
+          assocRight: (options as Map<String, String>?)?['assoc'] == 'right',
+          quantifier: quant as _Quant?,
         ),
       );
 
-  Parser<Object?> elemLabel() => [
+  Parser<Object?> elemLabel() => seq2(
     ref0(ident),
-    [_lex(string('+=')), _lex(char('='))].toChoiceParser(),
-  ].toSequenceParser();
+    [ref1(_lex, string('+=')), ref1(_lex, char('='))].toChoiceParser(),
+  );
 
-  Parser<Object?> quantifier() => [_lex(anyOf('?*+')), char('?').optional()]
-      .toSequenceParser()
-      .map((parts) => _Quant(parts[0]! as String, parts[1] != null));
+  Parser<Object?> quantifier() => seq2(
+    ref1(_lex, anyOf('?*+')),
+    char('?').optional(),
+  ).map2((op, lazy) => _Quant(op as String, lazy != null));
 
   Parser<Object?> atom() => [
     ref0(groupAtom),
@@ -317,18 +283,16 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
     ref0(ruleRefAtom),
   ].toChoiceParser();
 
-  Parser<Object?> groupAtom() =>
-      [
-        _lex(char('(')),
-        [ref0(optionsBlock), _lex(char(':'))].toSequenceParser().optional(),
-        ref0(altList),
-        _lex(char(')')),
-      ].toSequenceParser().map(
-        (parts) => _GroupAtom((parts[2]! as List).cast<_ParsedAlt>()),
-      );
+  Parser<Object?> groupAtom() => seq4(
+    ref1(_lex, char('(')),
+    seq2(ref0(optionsBlock), ref1(_lex, char(':'))).optional(),
+    ref0(altList),
+    ref1(_lex, char(')')),
+  ).map4((_, _, alts, _) => _GroupAtom((alts as List).cast<_ParsedAlt>()));
 
-  Parser<Object?> charSetAtom() => _lex(
-    [char('['), ref0(charSetItem).star(), char(']')].toSequenceParser().pick(1),
+  Parser<Object?> charSetAtom() => ref1(
+    _lex,
+    ref0(charSetItem).star().skip(before: char('['), after: char(']')),
   ).map((items) => _CharSetAtom((items! as List).cast<_CsItem>()));
 
   Parser<Object?> charSetItem() => [
@@ -336,13 +300,14 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
     ref0(charSetUnit).map((u) => _CsSingle(u as _CsUnit)),
   ].toChoiceParser();
 
-  Parser<Object?> charSetRange() =>
-      [ref0(charSetUnit), char('-'), ref0(charSetUnit)].toSequenceParser().map(
-        (parts) => _CsRange(parts[0]! as _CsUnit, parts[2]! as _CsUnit),
-      );
+  Parser<Object?> charSetRange() => seq3(
+    ref0(charSetUnit),
+    char('-'),
+    ref0(charSetUnit),
+  ).map3((start, _, end) => _CsRange(start as _CsUnit, end as _CsUnit));
 
   Parser<Object?> charSetUnit() => [
-    (char(r'\'), ref0(charSetEscape)).toSequenceParser().map((p) => p.$2),
+    ref0(charSetEscape).skip(before: char(r'\')),
     pattern('^]').map((s) => _CsCode(s.runes.first)),
   ].toChoiceParser();
 
@@ -352,89 +317,83 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
     any().map((s) => _CsCode(_antlrEscapeCode(s.codeUnitAt(0)))),
   ].toChoiceParser();
 
-  Parser<Object?> unicodePropertyEscape() => [
+  Parser<Object?> unicodePropertyEscape() => seq4(
     anyOf('pP'),
     char('{'),
     pattern('^}').starString(),
     char('}'),
-  ].toSequenceParser().map((parts) => _CsProperty(parts[0] == 'P', parts[2]));
+  ).map4((kind, _, property, _) => _CsProperty(kind == 'P', property));
 
   Parser<Object?> rangeOrStringAtom() =>
-      [
+      seq2(
         ref0(quotedString),
-        (
-          _lex(string('..')),
-          ref0(quotedString),
-        ).toSequenceParser().map((p) => p.$2).optional(),
-      ].toSequenceParser().map((parts) {
-        final first = parts[0]! as String;
-        final second = parts[1] as String?;
-        return second == null ? _StringAtom(first) : _RangeAtom(first, second);
+        ref0(quotedString).skip(before: ref1(_lex, string('..'))).optional(),
+      ).map2((first, second) {
+        final f = first as String;
+        final s = second as String?;
+        return s == null ? _StringAtom(f) : _RangeAtom(f, s);
       });
 
   Parser<Object?> wildcardAtom() =>
-      _lex(char('.')).map((_) => const _WildcardAtom());
+      ref1(_lex, char('.')).map((_) => const _WildcardAtom());
 
-  Parser<Object?> ruleRefAtom() => [
-    [ref0(kwCatch), ref0(kwFinally)].toChoiceParser().not(),
-    ref0(ident),
-    ref0(balancedBrackets).optional(),
-  ].toSequenceParser().map((parts) => _RefAtom(parts[1]! as String));
+  Parser<Object?> ruleRefAtom() => ref0(ident)
+      .skip(
+        before: [ref0(kwCatch), ref0(kwFinally)].toChoiceParser().not(),
+        after: ref0(balancedBrackets).optional(),
+      )
+      .map((name) => _RefAtom(name as String));
 
   // -------------------------------------------------------------------------
   // Lexical helpers
   // -------------------------------------------------------------------------
 
-  Parser<Object?> _kw(String word) => _lex(
-    (string(word), ref0(identPart).not()).toSequenceParser().map((p) => p.$1),
-  );
+  Parser<Object?> _kw(String word) =>
+      ref1(_lex, seq2(string(word), ref0(identPart).not()).map2((w, _) => w));
 
-  Parser<Object?> kwLexer() => _kw('lexer');
-  Parser<Object?> kwParser() => _kw('parser');
-  Parser<Object?> kwGrammar() => _kw('grammar');
-  Parser<Object?> kwOptions() => _kw('options');
-  Parser<Object?> kwImport() => _kw('import');
-  Parser<Object?> kwTokens() => _kw('tokens');
-  Parser<Object?> kwChannels() => _kw('channels');
-  Parser<Object?> kwMode() => _kw('mode');
-  Parser<Object?> kwFragment() => _kw('fragment');
-  Parser<Object?> kwPublic() => _kw('public');
-  Parser<Object?> kwPrivate() => _kw('private');
-  Parser<Object?> kwProtected() => _kw('protected');
-  Parser<Object?> kwReturns() => _kw('returns');
-  Parser<Object?> kwLocals() => _kw('locals');
-  Parser<Object?> kwThrows() => _kw('throws');
-  Parser<Object?> kwCatch() => _kw('catch');
-  Parser<Object?> kwFinally() => _kw('finally');
+  Parser<Object?> kwLexer() => ref1(_kw, 'lexer');
+  Parser<Object?> kwParser() => ref1(_kw, 'parser');
+  Parser<Object?> kwGrammar() => ref1(_kw, 'grammar');
+  Parser<Object?> kwOptions() => ref1(_kw, 'options');
+  Parser<Object?> kwImport() => ref1(_kw, 'import');
+  Parser<Object?> kwTokens() => ref1(_kw, 'tokens');
+  Parser<Object?> kwChannels() => ref1(_kw, 'channels');
+  Parser<Object?> kwMode() => ref1(_kw, 'mode');
+  Parser<Object?> kwFragment() => ref1(_kw, 'fragment');
+  Parser<Object?> kwPublic() => ref1(_kw, 'public');
+  Parser<Object?> kwPrivate() => ref1(_kw, 'private');
+  Parser<Object?> kwProtected() => ref1(_kw, 'protected');
+  Parser<Object?> kwReturns() => ref1(_kw, 'returns');
+  Parser<Object?> kwLocals() => ref1(_kw, 'locals');
+  Parser<Object?> kwThrows() => ref1(_kw, 'throws');
+  Parser<Object?> kwCatch() => ref1(_kw, 'catch');
+  Parser<Object?> kwFinally() => ref1(_kw, 'finally');
 
   Parser<Object?> identPart() => pattern('A-Za-z0-9_');
 
-  Parser<Object?> ident() => _lex(
-    (
+  Parser<Object?> ident() => ref1(
+    _lex,
+    seq2(
       pattern('A-Za-z_'),
       pattern('A-Za-z0-9_').starString(),
-    ).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
+    ).map2((head, tail) => '$head$tail'),
   );
 
-  Parser<Object?> quotedString() => _lex(ref0(quotedStringRaw));
+  Parser<Object?> quotedString() => ref1(_lex, ref0(quotedStringRaw));
 
-  Parser<Object?> quotedStringRaw() => [
-    char("'"),
-    [
-      (char(r'\'), ref0(stringEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r"^'\"),
-    ].toChoiceParser().star(),
-    char("'"),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> quotedStringRaw() =>
+      [ref0(stringEscape).skip(before: char(r'\')), pattern(r"^'\")]
+          .toChoiceParser()
+          .star()
+          .skip(before: char("'"), after: char("'"))
+          .map((chars) => chars.join());
 
-  Parser<Object?> doubleQuotedRaw() => [
-    char('"'),
-    [
-      (char(r'\'), ref0(stringEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r'^"\'),
-    ].toChoiceParser().star(),
-    char('"'),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> doubleQuotedRaw() =>
+      [ref0(stringEscape).skip(before: char(r'\')), pattern(r'^"\')]
+          .toChoiceParser()
+          .star()
+          .skip(before: char('"'), after: char('"'))
+          .map((chars) => chars.join());
 
   Parser<Object?> stringEscape() => [
     ref0(unicodeEscape).map((cp) => String.fromCharCode(cp as int)),
@@ -442,20 +401,15 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> unicodeEscape() => [
-    [
-      string('u{'),
-      pattern('0-9A-Fa-f').plusString(),
-      char('}'),
-    ].toSequenceParser().pick(1),
-    (
-      char('u'),
-      pattern('0-9A-Fa-f').timesString(4),
-    ).toSequenceParser().map((p) => p.$2),
+    pattern('0-9A-Fa-f')
+        .plusString()
+        .skip(before: string('u{'), after: char('}')),
+    pattern('0-9A-Fa-f').timesString(4).skip(before: char('u')),
   ].toChoiceParser().map((hex) => int.parse(hex, radix: 16));
 
-  Parser<Object?> balancedBraces() => _lex(ref0(balancedBracesRaw));
+  Parser<Object?> balancedBraces() => ref1(_lex, ref0(balancedBracesRaw));
 
-  Parser<Object?> balancedBracesRaw() => [
+  Parser<Object?> balancedBracesRaw() => seq3(
     char('{'),
     [
       ref0(quotedStringRaw),
@@ -466,11 +420,11 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
       pattern('^{}'),
     ].toChoiceParser().star(),
     char('}'),
-  ].toSequenceParser();
+  );
 
-  Parser<Object?> balancedBrackets() => _lex(ref0(balancedBracketsRaw));
+  Parser<Object?> balancedBrackets() => ref1(_lex, ref0(balancedBracketsRaw));
 
-  Parser<Object?> balancedBracketsRaw() => [
+  Parser<Object?> balancedBracketsRaw() => seq3(
     char('['),
     [
       ref0(quotedStringRaw),
@@ -479,7 +433,7 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
       pattern('^[]'),
     ].toChoiceParser().star(),
     char(']'),
-  ].toSequenceParser();
+  );
 }
 
 int _antlrEscapeCode(int esc) => switch (esc) {
@@ -1081,7 +1035,7 @@ _ParsedAntlrFile _parseAntlrFile(GrammarImportSource source) {
     );
   }
 
-  final items = (result.value as List<Object?>)[0] as List<Object?>;
+  final items = result.value as List<Object?>;
   var kind = _AntlrGrammarKind.combined;
   String? grammarName;
   String? tokenVocab;

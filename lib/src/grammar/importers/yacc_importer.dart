@@ -12,13 +12,13 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> _lex(Parser<Object?> p) => p.skip(before: ref0(hidden));
 
   @override
-  Parser<Object?> start() => [
+  Parser<Object?> start() => seq5(
     ref0(declSection),
     ref0(sectionSep).optional(),
     ref0(rulesSection).optional(),
     ref0(epilogueSection).optional(),
     ref0(hidden),
-  ].toSequenceParser().end();
+  ).end();
 
   Parser<Object?> hidden() => [
     whitespace(),
@@ -27,15 +27,12 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser().star();
 
   Parser<Object?> lineComment() =>
-      [string('//'), pattern('^\n').starString()].toSequenceParser();
+      seq2(string('//'), pattern('^\n').starString());
 
-  Parser<Object?> blockComment() => [
-    string('/*'),
-    string('*/').neg().starString(),
-    string('*/'),
-  ].toSequenceParser();
+  Parser<Object?> blockComment() =>
+      seq3(string('/*'), string('*/').neg().starString(), string('*/'));
 
-  Parser<Object?> sectionSep() => _lex(string('%%'));
+  Parser<Object?> sectionSep() => ref1(_lex, string('%%'));
 
   // -------------------------------------------------------------------------
   // Declarations section
@@ -48,11 +45,12 @@ final class YaccGrammarDefinition extends GrammarDefinition {
     ref0(startDecl),
     ref0(symbolDecl),
     ref0(otherDirective),
-    (ref0(sectionSep).not(), _lex(any())).toSequenceParser(),
+    seq2(ref0(sectionSep).not(), ref1(_lex, any())),
   ].toChoiceParser();
 
-  Parser<Object?> prologue() => _lex(
-    [
+  Parser<Object?> prologue() => ref1(
+    _lex,
+    seq3(
       string('%{'),
       [
         ref0(stringLiteralRaw),
@@ -62,17 +60,18 @@ final class YaccGrammarDefinition extends GrammarDefinition {
         string('%}').neg(),
       ].toChoiceParser().star(),
       string('%}'),
-    ].toSequenceParser(),
+    ),
   ).map((_) => const _YaccPrologue());
 
-  Parser<Object?> startDecl() => [
-    _lex(string('%start')),
-    ref0(ident),
-  ].toSequenceParser().pick(1).map((name) => _YaccStartDecl(name as String));
+  Parser<Object?> startDecl() =>
+      ref0(ident)
+          .skip(before: ref1(_lex, string('%start')))
+          .map((name) => _YaccStartDecl(name as String));
 
   Parser<Object?> symbolDecl() =>
-      [
-        _lex(
+      seq2(
+        ref1(
+          _lex,
           [
             string('%precedence'),
             string('%nonassoc'),
@@ -86,10 +85,10 @@ final class YaccGrammarDefinition extends GrammarDefinition {
           ].toChoiceParser(),
         ),
         ref0(symbolDeclArg).star(),
-      ].toSequenceParser().map(
-        (parts) => _YaccSymbolDecl(
-          directive: parts[0]! as String,
-          args: (parts[1]! as List).cast<_YaccDeclArg>(),
+      ).map2(
+        (directive, args) => _YaccSymbolDecl(
+          directive: directive as String,
+          args: args.cast<_YaccDeclArg>(),
         ),
       );
 
@@ -102,23 +101,20 @@ final class YaccGrammarDefinition extends GrammarDefinition {
     ref0(ident).map((s) => _YaccArgIdent(s as String)),
   ].toChoiceParser();
 
-  Parser<Object?> otherDirective() => [
-    _lex((char('%'), ref0(directiveName)).toSequenceParser()),
+  Parser<Object?> otherDirective() => seq2(
+    ref1(_lex, seq2(char('%'), ref0(directiveName))),
     ref0(otherDirectiveChunk).star(),
-  ].toSequenceParser().map((_) => null);
+  ).map2((_, _) => null);
 
   Parser<Object?> directiveName() =>
-      (letter(), pattern('A-Za-z0-9_-').starString()).toSequenceParser();
+      seq2(letter(), pattern('A-Za-z0-9_-').starString());
 
   Parser<Object?> otherDirectiveChunk() => [
     ref0(balancedBraces),
     ref0(angleTag),
     ref0(stringLiteralRaw),
     ref0(charLiteralRaw),
-    (
-      [char('%'), ref0(sectionSep)].toChoiceParser().not(),
-      any(),
-    ).toSequenceParser(),
+    seq2([char('%'), ref0(sectionSep)].toChoiceParser().not(), any()),
   ].toChoiceParser();
 
   // -------------------------------------------------------------------------
@@ -128,26 +124,25 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> rulesSection() => ref0(yaccRule).plus();
 
   Parser<Object?> yaccRule() =>
-      [
+      seq5(
         ref0(ident).token().skip(before: ref0(hidden)),
         ref0(balancedBrackets).optional(),
-        _lex(char(':')),
+        ref1(_lex, char(':')),
         ref0(altList),
-        _lex(char(';')).optional(),
-      ].toSequenceParser().map((parts) {
-        final tok = parts[0]! as Token<Object?>;
+        ref1(_lex, char(';')).optional(),
+      ).map5((tok, _, _, alts, _) {
         final name = (tok.value as String).trim();
         return _YaccRuleNode(
           name: name,
           offset: tok.start,
           length: tok.length,
-          alternatives: (parts[3]! as List).cast<_YaccAltNode>(),
+          alternatives: (alts as List).cast<_YaccAltNode>(),
         );
       });
 
   Parser<Object?> altList() =>
       ref0(alternative)
-          .plusSeparated(_lex(char('|')))
+          .plusSeparated(ref1(_lex, char('|')))
           .map((sep) => sep.elements);
 
   Parser<Object?> alternative() => ref0(altItem).star().map(_YaccAltNode.new);
@@ -162,28 +157,29 @@ final class YaccGrammarDefinition extends GrammarDefinition {
     ref0(symbolRef),
   ].toChoiceParser();
 
-  Parser<Object?> ruleHeaderLookahead() => [
+  Parser<Object?> ruleHeaderLookahead() => seq3(
     ref0(ident),
     ref0(balancedBrackets).optional(),
-    _lex(char(':')),
-  ].toSequenceParser();
+    ref1(_lex, char(':')),
+  );
 
-  Parser<Object?> symbolRef() => [
-    ref0(ruleHeaderLookahead).not(),
-    ref0(ident),
-    ref0(balancedBrackets).optional(),
-  ].toSequenceParser().pick(1).map((s) => _YaccSymbolItem(s as String));
+  Parser<Object?> symbolRef() => ref0(ident)
+      .skip(
+        before: ref0(ruleHeaderLookahead).not(),
+        after: ref0(balancedBrackets).optional(),
+      )
+      .map((s) => _YaccSymbolItem(s as String));
 
-  Parser<Object?> midRuleTypedAction() => [
-    _lex(char(r'$')),
+  Parser<Object?> midRuleTypedAction() => seq3(
+    ref1(_lex, char(r'$')),
     ref0(angleTag),
     ref0(balancedBraces).optional(),
-  ].toSequenceParser().map((_) => const _YaccSkipItem());
+  ).map3((_, _, _) => const _YaccSkipItem());
 
-  Parser<Object?> glrPredicate() => [
-    _lex(string('%?')),
+  Parser<Object?> glrPredicate() => seq2(
+    ref1(_lex, string('%?')),
     ref0(balancedBraces),
-  ].toSequenceParser().map((_) => const _YaccSkipItem());
+  ).map2((_, _) => const _YaccSkipItem());
 
   Parser<Object?> ruleDirective() => [
     ref0(emptyDirective),
@@ -193,93 +189,90 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   ].toChoiceParser();
 
   Parser<Object?> emptyDirective() =>
-      _lex(string('%empty')).map((_) => const _YaccEmptyItem());
+      ref1(_lex, string('%empty')).map((_) => const _YaccEmptyItem());
 
-  Parser<Object?> precDirective() => [
-    _lex(string('%prec')),
-    [ref0(charLiteral), ref0(stringLiteral), ref0(ident)].toChoiceParser(),
-  ].toSequenceParser().pick(1).map((s) => _YaccPrecItem(s as String));
+  Parser<Object?> precDirective() =>
+      [ref0(charLiteral), ref0(stringLiteral), ref0(ident)]
+          .toChoiceParser()
+          .skip(before: ref1(_lex, string('%prec')))
+          .map((s) => _YaccPrecItem(s as String));
 
-  Parser<Object?> dprecDirective() => [
-    _lex(string('%dprec')),
+  Parser<Object?> dprecDirective() => seq2(
+    ref1(_lex, string('%dprec')),
     ref0(digits),
-  ].toSequenceParser().map((_) => const _YaccSkipItem());
+  ).map2((_, _) => const _YaccSkipItem());
 
-  Parser<Object?> mergeDirective() => [
-    _lex(string('%merge')),
+  Parser<Object?> mergeDirective() => seq2(
+    ref1(_lex, string('%merge')),
     ref0(angleTag),
-  ].toSequenceParser().map((_) => const _YaccSkipItem());
+  ).map2((_, _) => const _YaccSkipItem());
 
   // -------------------------------------------------------------------------
   // Epilogue section
   // -------------------------------------------------------------------------
 
-  Parser<Object?> epilogueSection() => [
+  Parser<Object?> epilogueSection() => seq2(
     ref0(sectionSep),
     any().starString(),
-  ].toSequenceParser().map((_) => const _YaccEpilogue());
+  ).map2((_, _) => const _YaccEpilogue());
 
   // -------------------------------------------------------------------------
   // Lexical helpers
   // -------------------------------------------------------------------------
 
-  Parser<Object?> ident() => _lex(
-    (
+  Parser<Object?> ident() => ref1(
+    _lex,
+    seq2(
       pattern('A-Za-z_.'),
       pattern('A-Za-z0-9_.-').starString(),
-    ).toSequenceParser().map((p) => '${p.$1}${p.$2}'),
+    ).map2((head, tail) => '$head$tail'),
   );
 
-  Parser<Object?> digits() => _lex(digit().plusString());
+  Parser<Object?> digits() => ref1(_lex, digit().plusString());
 
-  Parser<Object?> i18nAlias() => [
-    _lex(string('_(')),
-    ref0(stringLiteral),
-    _lex(char(')')),
-  ].toSequenceParser().pick(1);
+  Parser<Object?> i18nAlias() =>
+      ref0(stringLiteral)
+          .skip(before: ref1(_lex, string('_(')), after: ref1(_lex, char(')')));
 
-  Parser<Object?> stringLiteral() => _lex(ref0(stringLiteralRaw));
-  Parser<Object?> charLiteral() => _lex(ref0(charLiteralRaw));
+  Parser<Object?> stringLiteral() => ref1(_lex, ref0(stringLiteralRaw));
+  Parser<Object?> charLiteral() => ref1(_lex, ref0(charLiteralRaw));
 
-  Parser<Object?> stringLiteralRaw() => [
-    char('"'),
-    [
-      (char(r'\'), ref0(cEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r'^"\'),
-    ].toChoiceParser().star(),
-    char('"'),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> stringLiteralRaw() =>
+      [ref0(cEscape).skip(before: char(r'\')), pattern(r'^"\')]
+          .toChoiceParser()
+          .star()
+          .skip(before: char('"'), after: char('"'))
+          .map((chars) => chars.join());
 
-  Parser<Object?> charLiteralRaw() => [
-    char("'"),
-    [
-      (char(r'\'), ref0(cEscape)).toSequenceParser().map((p) => p.$2),
-      pattern(r"^'\"),
-    ].toChoiceParser().star(),
-    char("'"),
-  ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+  Parser<Object?> charLiteralRaw() =>
+      [ref0(cEscape).skip(before: char(r'\')), pattern(r"^'\")]
+          .toChoiceParser()
+          .star()
+          .skip(before: char("'"), after: char("'"))
+          .map((chars) => chars.join());
 
   Parser<String> cEscape() => [
-    (char('x'), pattern('0-9A-Fa-f').repeatString(1, 2)).toSequenceParser().map(
-      (p) => String.fromCharCode(int.parse(p.$2, radix: 16)),
-    ),
+    pattern('0-9A-Fa-f')
+        .repeatString(1, 2)
+        .skip(before: char('x'))
+        .map((hex) => String.fromCharCode(int.parse(hex, radix: 16))),
     pattern('0-7')
         .repeatString(1, 3)
         .map((oct) => String.fromCharCode(int.parse(oct, radix: 8))),
     any().map(_decodeCescape),
   ].toChoiceParser();
 
-  Parser<Object?> angleTag() => _lex(ref0(angleTagRaw));
+  Parser<Object?> angleTag() => ref1(_lex, ref0(angleTagRaw));
 
-  Parser<Object?> angleTagRaw() => [
+  Parser<Object?> angleTagRaw() => seq3(
     char('<'),
     [ref0(angleTagRaw), pattern('^<>')].toChoiceParser().star(),
     char('>'),
-  ].toSequenceParser();
+  );
 
-  Parser<Object?> balancedBraces() => _lex(ref0(balancedBracesRaw));
+  Parser<Object?> balancedBraces() => ref1(_lex, ref0(balancedBracesRaw));
 
-  Parser<Object?> balancedBracesRaw() => [
+  Parser<Object?> balancedBracesRaw() => seq3(
     char('{'),
     [
       ref0(stringLiteralRaw),
@@ -290,11 +283,11 @@ final class YaccGrammarDefinition extends GrammarDefinition {
       pattern('^{}'),
     ].toChoiceParser().star(),
     char('}'),
-  ].toSequenceParser();
+  );
 
-  Parser<Object?> balancedBrackets() => _lex(ref0(balancedBracketsRaw));
+  Parser<Object?> balancedBrackets() => ref1(_lex, ref0(balancedBracketsRaw));
 
-  Parser<Object?> balancedBracketsRaw() => [
+  Parser<Object?> balancedBracketsRaw() => seq3(
     char('['),
     [
       ref0(stringLiteralRaw),
@@ -303,7 +296,7 @@ final class YaccGrammarDefinition extends GrammarDefinition {
       pattern('^[]'),
     ].toChoiceParser().star(),
     char(']'),
-  ].toSequenceParser();
+  );
 }
 
 String _decodeCescape(String ch) => switch (ch) {
@@ -463,10 +456,11 @@ GrammarModel importYaccGrammars(
     );
   }
 
-  final parts = result.value as List<Object?>;
-  final declItems = parts[0] as List<Object?>;
-  final ruleNodes = (parts[2] as List?)?.cast<_YaccRuleNode>() ?? const [];
-  final hasEpilogue = parts[3] != null;
+  final (rawDecls, _, rawRules, rawEpilogue, _) =
+      result.value as (Object?, Object?, Object?, Object?, Object?);
+  final declItems = rawDecls! as List<Object?>;
+  final ruleNodes = (rawRules as List?)?.cast<_YaccRuleNode>() ?? const [];
+  final hasEpilogue = rawEpilogue != null;
 
   final diagnostics = <GrammarDiagnostic>[];
   String? startSymbol;

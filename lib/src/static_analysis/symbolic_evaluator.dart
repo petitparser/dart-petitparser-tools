@@ -1924,6 +1924,7 @@ final class _EvaluatorSession {
         enclosingName: decl.name.lexeme,
         filePath: filePath,
         output: output,
+        skipUnnecessaryResolvableForLocals: returnsParser,
       );
     } else if (body is BlockFunctionBody) {
       _evaluateImperativeBlock(
@@ -1931,6 +1932,7 @@ final class _EvaluatorSession {
         name: decl.name.lexeme,
         filePath: filePath,
         output: output,
+        skipUnnecessaryResolvableForLocals: returnsParser,
       );
     }
   }
@@ -1984,6 +1986,7 @@ final class _EvaluatorSession {
         enclosingName: fullName,
         filePath: filePath,
         output: output,
+        skipUnnecessaryResolvableForLocals: returnsParser,
       );
     } else if (body is BlockFunctionBody) {
       final fullName = enclosingName == null
@@ -1994,6 +1997,7 @@ final class _EvaluatorSession {
         name: fullName,
         filePath: filePath,
         output: output,
+        skipUnnecessaryResolvableForLocals: returnsParser,
       );
     }
   }
@@ -2006,6 +2010,7 @@ final class _EvaluatorSession {
     required String name,
     required String filePath,
     required List<EvaluatedStandaloneParser> output,
+    bool skipUnnecessaryResolvableForLocals = false,
   }) {
     _resetRootState();
     final scope = <Element, _EvalValue>{};
@@ -2153,7 +2158,8 @@ final class _EvaluatorSession {
           filePath: filePath,
           origin: span,
           parser: parser,
-          skipUnnecessaryResolvable: false,
+          skipUnnecessaryResolvable:
+              skipUnnecessaryResolvableForLocals && element != null,
           ignoredUnnecessaryResolvables: Set.identity()
             ..addAll(_failedResolveResolvables),
           unresolvedUserSettables: rootUnresolved,
@@ -2177,6 +2183,7 @@ final class _EvaluatorSession {
     required String enclosingName,
     required String filePath,
     required List<EvaluatedStandaloneParser> output,
+    bool skipUnnecessaryResolvableForLocals = false,
   }) {
     _resetRootState();
     final blockResolved = <Element>{};
@@ -2700,7 +2707,8 @@ final class _EvaluatorSession {
           filePath: filePath,
           origin: entry.span,
           parser: parser,
-          skipUnnecessaryResolvable: false,
+          skipUnnecessaryResolvable:
+              skipUnnecessaryResolvableForLocals && element != null,
           ignoredUnnecessaryResolvables: Set.identity()
             ..addAll(_failedResolveResolvables),
           unresolvedUserSettables: rootUnresolved,

@@ -48,11 +48,11 @@ void main() {
 
       // Never triggers false positives across all 10 correctness checks.
       final p = undefined<Object?>();
-      p.set(seq2(a, p) | b);
+      p.set(<Parser<Object?>>[seq2(a, p), b].toChoiceParser());
 
       final root = seq6(
         a.star(),
-        (a | b | char('x')),
+        <Parser<Object?>>[a, b, char('x')].toChoiceParser(),
         a.optional(),
         a.and(),
         any().starLazy(a),

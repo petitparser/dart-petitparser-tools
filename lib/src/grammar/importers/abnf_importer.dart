@@ -15,6 +15,23 @@ final class _ProseNode {
   final String text;
 }
 
+final class _AbnfRuleNode {
+  const _AbnfRuleNode(this.name, this.op, this.body);
+  final String name;
+  final String op;
+  final Object? body;
+}
+
+final class _AbnfNumRange {
+  const _AbnfNumRange(this.endDigits);
+  final String endDigits;
+}
+
+final class _AbnfNumConcat {
+  const _AbnfNumConcat(this.parts);
+  final List<String> parts;
+}
+
 /// PetitParser `GrammarDefinition` for RFC 5234 and RFC 7405 ABNF.
 ///
 /// Exposed publicly so tooling and tests can verify `linter(AbnfGrammarDefinition().build())`.
@@ -22,57 +39,55 @@ final class AbnfGrammarDefinition extends GrammarDefinition {
   @override
   Parser<Object?> start() => ref0(rulelist).end();
 
-  Parser<Object?> rulelist() => [
-    ref0(rule),
-    [ref0(cWsp).star(), ref0(cNl)].toSequenceParser(),
-  ].toChoiceParser().plus();
+  Parser<Object?> rulelist() =>
+      [ref0(rule), seq2(ref0(cWsp).star(), ref0(cNl))].toChoiceParser().plus();
 
-  Parser<Object?> rule() => [
+  Parser<Object?> rule() => seq4(
     ref0(rulename),
     ref0(definedAs),
     ref0(elements),
     ref0(cNl),
-  ].toSequenceParser();
+  ).map4((name, op, body, _) => _AbnfRuleNode(name, op, body));
 
-  Parser<Object?> rulename() => [
+  Parser<String> rulename() => seq2(
     ref0(alpha),
     [ref0(alpha), ref0(digitChar), char('-')].toChoiceParser().star(),
-  ].toSequenceParser().flatten();
+  ).flatten();
 
-  Parser<Object?> definedAs() => <Parser<Object?>>[
-    ref0(cWsp).star(),
-    [string('=/'), char('=')].toChoiceParser(),
-    ref0(cWsp).star(),
-  ].toSequenceParser().pick(1);
+  Parser<String> definedAs() => [
+    string('=/'),
+    char('='),
+  ].toChoiceParser().skip(before: ref0(cWsp).star(), after: ref0(cWsp).star());
 
   Parser<Object?> elements() =>
-      [ref0(alternation), ref0(cWsp).star()].toSequenceParser().pick(0);
+      ref0(alternation).skip(after: ref0(cWsp).star());
 
-  Parser<Object?> cWsp() => [
-    [ref0(cNl), ref0(wsp)].toSequenceParser(),
-    ref0(wsp),
-  ].toChoiceParser();
+  Parser<Object?> cWsp() =>
+      [seq2(ref0(cNl), ref0(wsp)), ref0(wsp)].toChoiceParser();
 
   Parser<Object?> cNl() => [ref0(comment), ref0(crlf)].toChoiceParser();
 
-  Parser<Object?> comment() => [
+  Parser<Object?> comment() => seq3(
     char(';'),
     [ref0(wsp), ref0(vchar)].toChoiceParser().star(),
     ref0(crlf),
-  ].toSequenceParser();
+  );
 
   Parser<Object?> alternation() => ref0(concatenation).plusSeparated(
-    [ref0(cWsp).star(), char('/'), ref0(cWsp).star()].toSequenceParser(),
+    char('/').skip(before: ref0(cWsp).star(), after: ref0(cWsp).star()),
   );
 
   Parser<Object?> concatenation() =>
       ref0(repetition).plusSeparated(ref0(cWsp).plus());
 
-  Parser<Object?> repetition() =>
-      [ref0(repeat).optional(), ref0(element)].toSequenceParser();
+  Parser<Object?> repetition() => seq2(ref0(repeat).optional(), ref0(element));
 
   Parser<Object?> repeat() => [
-    [digit().starString(), char('*'), digit().starString()].toSequenceParser(),
+    seq3(
+      digit().starString(),
+      char('*'),
+      digit().starString(),
+    ).map3((min, _, max) => (min, max)),
     digit().plusString(),
   ].toChoiceParser();
 
@@ -85,80 +100,60 @@ final class AbnfGrammarDefinition extends GrammarDefinition {
     ref0(proseVal),
   ].toChoiceParser();
 
-  Parser<Object?> group() => [
-    char('('),
-    ref0(cWsp).star(),
-    ref0(alternation),
-    ref0(cWsp).star(),
-    char(')'),
-  ].toSequenceParser().pick(2);
+  Parser<Object?> group() => ref0(alternation).skip(
+    before: seq2(char('('), ref0(cWsp).star()),
+    after: seq2(ref0(cWsp).star(), char(')')),
+  );
 
-  Parser<Object?> option() => [
-    char('['),
-    ref0(cWsp).star(),
-    ref0(alternation),
-    ref0(cWsp).star(),
-    char(']'),
-  ].toSequenceParser().pick(2).map(_OptionNode.new);
+  Parser<Object?> option() => ref0(alternation)
+      .skip(
+        before: seq2(char('['), ref0(cWsp).star()),
+        after: seq2(ref0(cWsp).star(), char(']')),
+      )
+      .map(_OptionNode.new);
 
   Parser<Object?> charVal() =>
       [ref0(caseSensitiveString), ref0(caseInsensitiveString)].toChoiceParser();
 
-  Parser<Object?> caseInsensitiveString() => [
-    string('%i', ignoreCase: true).optional(),
-    ref0(quotedString),
-  ].toSequenceParser();
+  Parser<Object?> caseInsensitiveString() =>
+      seq2(string('%i', ignoreCase: true).optional(), ref0(quotedString));
 
   Parser<Object?> caseSensitiveString() =>
-      [string('%s', ignoreCase: true), ref0(quotedString)].toSequenceParser();
+      seq2(string('%s', ignoreCase: true), ref0(quotedString));
 
-  Parser<Object?> quotedString() => [
-    char('"'),
-    pattern('^\r\n"').starString(),
-    char('"'),
-  ].toSequenceParser().pick(1);
+  Parser<String> quotedString() =>
+      pattern('^\r\n"').starString().skip(before: char('"'), after: char('"'));
 
-  Parser<Object?> numVal() => <Parser<Object?>>[
-    char('%'),
-    [ref0(binVal), ref0(decVal), ref0(hexVal)].toChoiceParser(),
-  ].toSequenceParser().pick(1);
+  Parser<Object?> numVal() => [
+    ref0(binVal),
+    ref0(decVal),
+    ref0(hexVal),
+  ].toChoiceParser().skip(before: char('%'));
 
-  Parser<Object?> binVal() => <Parser<Object?>>[
-    char('b', ignoreCase: true),
-    ref0(binDigits),
+  Parser<Object?> _radixVal(String prefix, Parser<String> digits) => seq3(
+    char(prefix, ignoreCase: true),
+    digits,
     [
-      [char('.'), ref0(binDigits)].toSequenceParser().plus(),
-      [char('-'), ref0(binDigits)].toSequenceParser(),
+      seq2(char('.'), digits).map2((_, d) => d).plus().map(_AbnfNumConcat.new),
+      seq2(char('-'), digits).map2((_, d) => _AbnfNumRange(d)),
     ].toChoiceParser().optional(),
-  ].toSequenceParser();
+  );
 
-  Parser<Object?> decVal() => <Parser<Object?>>[
-    char('d', ignoreCase: true),
-    ref0(decDigits),
-    [
-      [char('.'), ref0(decDigits)].toSequenceParser().plus(),
-      [char('-'), ref0(decDigits)].toSequenceParser(),
-    ].toChoiceParser().optional(),
-  ].toSequenceParser();
+  Parser<Object?> binVal() => ref2(_radixVal, 'b', ref0(binDigits));
 
-  Parser<Object?> hexVal() => <Parser<Object?>>[
-    char('x', ignoreCase: true),
-    ref0(hexDigits),
-    [
-      [char('.'), ref0(hexDigits)].toSequenceParser().plus(),
-      [char('-'), ref0(hexDigits)].toSequenceParser(),
-    ].toChoiceParser().optional(),
-  ].toSequenceParser();
+  Parser<Object?> decVal() => ref2(_radixVal, 'd', ref0(decDigits));
+
+  Parser<Object?> hexVal() => ref2(_radixVal, 'x', ref0(hexDigits));
 
   Parser<String> binDigits() => pattern('01').plusString();
   Parser<String> decDigits() => pattern('0-9').plusString();
   Parser<String> hexDigits() => pattern('0-9A-Fa-f').plusString();
 
-  Parser<Object?> proseVal() => [
-    char('<'),
-    pattern('^\r\n>').starString(),
-    char('>'),
-  ].toSequenceParser().pick(1).map(_ProseNode.new);
+  Parser<Object?> proseVal() =>
+      pattern('^\r\n>')
+          .starString()
+          .skip(before: char('<'), after: char('>'))
+          .map(_ProseNode.new);
 
   Parser<String> alpha() => pattern('A-Za-z');
   Parser<String> digitChar() => pattern('0-9');
@@ -213,9 +208,8 @@ GrammarModel importAbnfGrammars(
   final ruleOrder = <String>[];
 
   for (final entry in rawList) {
-    if (entry is List && entry.length == 4 && entry[0] is String) {
-      final rawName = entry[0]! as String;
-      canonicalNames.putIfAbsent(rawName.toLowerCase(), () => rawName);
+    if (entry is _AbnfRuleNode) {
+      canonicalNames.putIfAbsent(entry.name.toLowerCase(), () => entry.name);
     }
   }
 
@@ -243,37 +237,36 @@ GrammarModel importAbnfGrammars(
     if (node is SeparatedList) {
       return buildAlternation(node, ruleName);
     }
-    if (node is List && node.length == 2 && node[1] is String) {
-      final caseSensitive =
-          node[0] is String && (node[0]! as String).toLowerCase() == '%s';
-      final value = node[1]! as String;
+    if (node case (final String? prefix, final String value)) {
+      final caseSensitive = prefix?.toLowerCase() == '%s';
       if (value.isEmpty) return const BuiltinCharExpr(BuiltinChar.epsilon);
       return StringLiteralExpr(value, caseInsensitive: !caseSensitive);
     }
-    if (node is List && node.length == 3 && node[0] is String) {
-      final radix = switch ((node[0]! as String).toLowerCase()) {
+    if (node case (
+      final String base,
+      final String firstDigits,
+      final Object? tail,
+    )) {
+      final radix = switch (base.toLowerCase()) {
         'b' => 2,
         'd' => 10,
         _ => 16,
       };
-      final firstCode = int.parse(node[1]! as String, radix: radix);
-      final tail = node[2];
+      final firstCode = int.parse(firstDigits, radix: radix);
       if (tail == null) {
         return firstCode <= maxBmpCodeUnit
             ? StringLiteralExpr(String.fromCharCode(firstCode))
             : buildUnicodeRangeExpr(firstCode, firstCode);
       }
-      if (tail is List && tail.length == 2 && tail[0] == '-') {
-        final endCode = int.parse(tail[1]! as String, radix: radix);
+      if (tail is _AbnfNumRange) {
+        final endCode = int.parse(tail.endDigits, radix: radix);
         return buildUnicodeRangeExpr(firstCode, endCode);
       }
-      if (tail is List) {
-        final codes = <int>[firstCode];
-        for (final part in tail) {
-          if (part is List && part.length == 2 && part[1] is String) {
-            codes.add(int.parse(part[1]! as String, radix: radix));
-          }
-        }
+      if (tail is _AbnfNumConcat) {
+        final codes = <int>[
+          firstCode,
+          for (final part in tail.parts) int.parse(part, radix: radix),
+        ];
         return StringLiteralExpr(String.fromCharCodes(codes));
       }
     }
@@ -281,11 +274,11 @@ GrammarModel importAbnfGrammars(
   }
 
   GrammarExpr buildRepetition(Object? node, String ruleName) {
-    if (node is! List || node.length != 2) {
+    if (node is! (Object?, Object?)) {
       return const BuiltinCharExpr(BuiltinChar.epsilon);
     }
-    final rep = node[0];
-    final elem = buildElement(node[1], ruleName);
+    final (rep, rawElem) = node;
+    final elem = buildElement(rawElem, ruleName);
     if (rep == null) return elem;
     if (rep is String) {
       final count = int.parse(rep);
@@ -293,9 +286,7 @@ GrammarModel importAbnfGrammars(
       if (count == 1) return elem;
       return RepeatExpr(elem, min: count, max: count);
     }
-    if (rep is List && rep.length == 3) {
-      final minStr = rep[0] as String;
-      final maxStr = rep[2] as String;
+    if (rep case (final String minStr, final String maxStr)) {
       final min = minStr.isEmpty ? 0 : int.parse(minStr);
       final max = maxStr.isEmpty ? null : int.parse(maxStr);
       if (min == 0 && max == 0) {
@@ -321,12 +312,10 @@ GrammarModel importAbnfGrammars(
   };
 
   for (final entry in rawList) {
-    if (entry is! List || entry.length != 4 || entry[0] is! String) continue;
-    final rawName = entry[0]! as String;
-    final op = entry[1]! as String;
-    final canonical = canonicalNames[rawName.toLowerCase()]!;
-    final expr = buildAlternation(entry[2], canonical);
-    if (op == '=/' && ruleAlts.containsKey(canonical)) {
+    if (entry is! _AbnfRuleNode) continue;
+    final canonical = canonicalNames[entry.name.toLowerCase()]!;
+    final expr = buildAlternation(entry.body, canonical);
+    if (entry.op == '=/' && ruleAlts.containsKey(canonical)) {
       final existing = ruleAlts[canonical]!;
       if (expr is ChoiceExpr) {
         existing.addAll(expr.children);
@@ -335,7 +324,7 @@ GrammarModel importAbnfGrammars(
       }
     } else {
       if (!ruleOrder.contains(canonical)) ruleOrder.add(canonical);
-      if (op == '=') {
+      if (entry.op == '=') {
         ruleAlts[canonical] = expr is ChoiceExpr ? [...expr.children] : [expr];
       } else {
         ruleAlts.putIfAbsent(canonical, () => []).add(expr);

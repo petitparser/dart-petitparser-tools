@@ -546,6 +546,22 @@ void main() {
       ),
     ]);
   }
+
+  Future<void>
+  test_parameterizedParserHelperLocalPlaceholder_noWarning() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<Object?> makeCached(Map<String, Parser<Object?>> cache) {
+  final existing = cache['a'];
+  if (existing != null) return existing;
+  final placeholder = undefined<Object?>();
+  cache['a'] = placeholder;
+  placeholder.set(char('a'));
+  return placeholder;
+}
+''');
+  }
 }
 
 @reflectiveTest
