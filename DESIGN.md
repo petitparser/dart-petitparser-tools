@@ -84,8 +84,9 @@ plugins:
     diagnostics:
       # Opt-in performance & idiomatic lints:
       character_repeater: true
-      unoptimized_flatten: true
       prefer_typed_sequence: true
+      prefer_typed_map: true
+      prefer_to_choice_parser: true
       # Promote critical warnings to errors for strict CI gating:
       left_recursion: error
       # Disable a default-on warning if desired:
@@ -241,18 +242,18 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | Rule Code | Tier | Recommended Preset | What It Detects |
 | :--- | :---: | :---: | :--- |
 | `character_repeater` | 1 & 2 | Yes | Character repeater followed by `.flatten()` instead of `.starString()` / `.plusString()` / `.timesString()` / `.repeatString()`. |
-| `unoptimized_flatten` | 1 | Yes | `.flatten()` without a `message:` argument (disables fast parsing mode). |
+| `unoptimized_flatten` | 1 | — | `.flatten()` without a `message:` argument (disables fast parsing mode). |
 | `prefer_typed_ref` | 1 | Yes | Untyped `ref(fn, ...)` instead of strongly typed `ref0`..`ref9`. |
 | `prefer_typed_sequence` | 1 | Yes | `[a, b].toSequenceParser()` or `a & b & ...` chains instead of typed `seq2`..`seq9`. |
-| `prefer_typed_map` | 1 | — | `.map((x) => ...)` on positional record parsers `Parser<(T1, ..., TN)>` instead of `.map2()`..`.map9()`. |
-| `prefer_to_choice_parser` | 1 | — | Chained `a \| b \| ...` operators instead of `[a, b, ...].toChoiceParser()`. |
+| `prefer_typed_map` | 1 | Yes | `.map((x) => ...)` on positional record parsers `Parser<(T1, ..., TN)>` instead of `.map2()`..`.map9()`. |
+| `prefer_to_choice_parser` | 1 | Yes | Chained `a \| b \| ...` operators instead of `[a, b, ...].toChoiceParser()`. |
 | `avoid_single_char_string` | 1 | Yes | Single-character `string('x')` instead of `char('x')`. |
-| `missing_end_on_start` | 1 | Yes | Concrete `GrammarDefinition.start()` missing `.end()`. |
-| `avoid_dynamic_parser_type` | 1 | — | Raw `Parser` or `Parser<dynamic>` return types on parser methods. |
+| `missing_end_on_start` | 1 | — | Concrete `GrammarDefinition.start()` missing `.end()`. |
+| `avoid_dynamic_parser_type` | 1 | Yes | Raw `Parser` or `Parser<dynamic>` return types on parser methods. |
 | `unnecessary_flatten` | 2 | — | `.flatten()` (without `message:`) wrapping a parser that already returns `String`. |
 | `nested_choice` | 2 | — | Nested `ChoiceParser` with compatible `failureJoiner`. |
 | `unmerged_character_choice` | 2 | — | Adjacent `SingleCharacterParser` alternatives mergeable into `anyOf()` / `pattern()`. |
-| `merge_string_sequence` | 2 | — | Flattened sequence of `char`/`string` literals collapsible into a single `string(...)`. |
+| `merge_string_sequence` | 2 | Yes | Flattened sequence of `char`/`string` literals collapsible into a single `string(...)`. |
 | `unused_result` | 2 | — | Inner `.map`/`.where`/`.pick`/`.permute`/`.token`/`.cast`/`.flatten` result discarded by outer parser (`!hasSideEffects`). |
 | `redundant_skip_or_trim` | 2 | — | No-op `.skip()` or redundant nested `.trim()`. |
 | `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical parser built multiple times (bucketed `O(N)` index, with `contextMessages`). |

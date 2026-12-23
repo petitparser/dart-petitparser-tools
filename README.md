@@ -54,6 +54,8 @@ plugins:
   petitparser_tools: ^0.1.0
 ```
 
+See [Analyzer Rules & Quick Fixes](#analyzer-rules--quick-fixes) below to enable opt-in lints, disable default-on warnings, or customize severities.
+
 ### MCP Server (`petitparser_mcp_server`)
 
 VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hosts, run `dart pub global activate petitparser_tools` and configure `petitparser_mcp_server` over stdio.
@@ -64,6 +66,79 @@ VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hos
 - **Visualizers & Parser Inspector:** Dedicated **Railroad** and **Dependencies** Webview panels (pan/zoom, follow-selection with Pin, SVG/DOT/Mermaid export), plus **Parsers** and **Parser Inspector** Activity Bar views (`FIRST`/`FOLLOW` consumers, incoming/outgoing references, cycles, and Problems-panel recommendations).
 - **Interactive Run & Parser Debugger:** Safe **Static Mode** (result Text/Tree view, trace, profile, progress chart, backtrack heatmap), opt-in **Live Mode** in trusted workspaces, a time-travel step scrubber synced with editor highlights, and one-click **`Debug in Dart`**.
 - **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, parser Run execution, and external grammar import (`petitparser_import_grammar`) over standard MCP stdio.
+
+## Analyzer Rules & Quick Fixes
+
+Configure rules under `plugins.petitparser_tools.diagnostics` in your root `analysis_options.yaml` (`true` / `false`, or explicit severity `error`, `warning`, `info`, `ignore`):
+
+```yaml
+plugins:
+  petitparser_tools:
+    version: ^0.1.0
+    diagnostics:
+      # Enable recommended opt-in lint rules
+      character_repeater: true
+      prefer_typed_ref: true
+      prefer_typed_sequence: true
+      prefer_typed_map: true
+      prefer_to_choice_parser: true
+      avoid_single_char_string: true
+      avoid_dynamic_parser_type: true
+      merge_string_sequence: true
+
+      # Promote a critical warning to error, or disable a warning
+      left_recursion: error
+      unused_parser: false
+```
+
+You can also suppress individual diagnostics inline with `// ignore: petitparser_tools/<rule>` or per file with `// ignore_for_file: petitparser_tools/<rule>`, or manage configuration interactively via `petitparser_tools init --recommended`, `petitparser_tools configure`, or **`PetitParser: Configure Analyzer Lints`** in VS Code.
+
+### Default-On Warning Rules (16)
+
+Enabled automatically whenever the plugin is active (`DiagnosticSeverity.WARNING`). Set a rule to `false` (or `ignore`) to disable it.
+
+| Rule | Description | Quick Fix |
+| :--- | :--- | :--- |
+| `invalid_pattern` | Invalid or reversed character `pattern()` range. | — |
+| `invalid_repeat_bounds` | Invalid `repeat()`/`times()` min/max bounds. | — |
+| `invalid_pick_or_permute_index` | Out-of-bounds `pick()`/`permute()` index. | — |
+| `direct_call_in_grammar` | Direct parser call instead of `ref0`..`ref9` inside a `GrammarDefinition`. | Wrap with `refN` *(fix all in file)* |
+| `expression_builder_misuse` | Incomplete or unbuilt `ExpressionBuilder`. | — |
+| `left_recursion` | Direct or indirect left-recursion cycle. | — |
+| `nullable_repeater` | Repeater or `.trim()` over a nullable parser (infinite loop). | — |
+| `unresolved_settable` | `undefined()` parser whose `.set()` is never called. | — |
+| `unnecessary_resolvable` | Unresolved `ResolvableParser` outside `build()`. | — |
+| `unreachable_choice` | Dead branch following a nullable choice alternative. | Remove unreachable branches |
+| `shadowed_choice` | Earlier choice branch subsumes a later branch. | Swap shadowed branches |
+| `repeated_choice` | Duplicate identical branches in a choice. | Remove duplicate branch *(fix all in file)* |
+| `nullable_limit` | `lazy()`/`greedy()` limit parser can match empty input. | — |
+| `nullable_lookahead` | `and()`/`not()` over a nullable parser. | Remove redundant `.and()` |
+| `unreachable_optional` | `optional()` wrapping an already-nullable parser. | Remove redundant `.optional()` *(fix all in file)* |
+| `unused_parser` | Parser unreachable from `start()`. | Delete unused parser |
+
+### Opt-In Lint Rules (17)
+
+Disabled by default (`DiagnosticSeverity.INFO`). Enable under `diagnostics:` in `analysis_options.yaml` (`true` or a severity).
+
+| Rule | Preset | Description | Quick Fix |
+| :--- | :---: | :--- | :--- |
+| `character_repeater` | `recommended` | Use `.starString()`/`.plusString()`/`.timesString()`/`.repeatString()` instead of `.flatten()`. | Replace with string repeater *(fix all in file)* |
+| `unoptimized_flatten` | — | Pass `message:` to `.flatten()` for fast parsing mode. | Add `message:` argument |
+| `prefer_typed_ref` | `recommended` | Use typed `ref0`..`ref9` instead of untyped `ref()`. | Replace with `refN` *(fix all in file)* |
+| `prefer_typed_sequence` | `recommended` | Use `seq2`..`seq9` instead of `[...].toSequenceParser()` or `p1 & p2 & ...` chains. | Replace with `seqN(...)` (and upgrade `.map()` to `.mapN()`) |
+| `avoid_single_char_string` | `recommended` | Use `char()` instead of single-character `string()`. | Replace with `char(...)` *(fix all in file)* |
+| `missing_end_on_start` | — | Append `.end()` to concrete `GrammarDefinition.start()`. | Append `.end()` |
+| `prefer_typed_map` | `recommended` | Use `.map2()`..`.map9()` instead of `.map()` on positional record parsers. | Replace with `.mapN(...)` |
+| `prefer_to_choice_parser` | `recommended` | Use `[...].toChoiceParser()` instead of chained `\|` operators. | Replace with `[...].toChoiceParser()` |
+| `avoid_dynamic_parser_type` | `recommended` | Avoid raw `Parser` / `Parser<dynamic>` parser return types. | — |
+| `unnecessary_flatten` | — | Remove redundant `.flatten()` on a `String`-producing parser. | Remove `.flatten()` *(fix all in file)* |
+| `nested_choice` | — | Flatten nested `ChoiceParser` with compatible `failureJoiner`. | Flatten nested choice *(fix all in file)* |
+| `unmerged_character_choice` | — | Merge adjacent `char()` alternatives into `anyOf()`/`pattern()`. | Merge into `anyOf(...)` |
+| `merge_string_sequence` | `recommended` | Collapse flattened string/char sequence into `string()`. | Collapse into `string(...)` |
+| `unused_result` | — | Inner `map`/`where`/`pick` result discarded by outer parser. | — |
+| `redundant_skip_or_trim` | — | No-op `.skip()` or duplicate nested `.trim()`. | Remove redundant `.skip()` / `.trim()` *(fix all in file)* |
+| `duplicate_parser` | — | Structurally identical parser built multiple times *(expensive)*. | — |
+| `overlapping_choice` | — | Choice branches sharing `firstSet` prefix *(expensive)*. | — |
 
 ## Screenshots
 

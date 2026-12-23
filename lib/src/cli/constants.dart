@@ -136,7 +136,6 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'unoptimized_flatten',
       kind: AnalyzerRuleKind.lint,
-      recommended: true,
       summary: 'Pass message: to .flatten() for fast parsing mode',
     ),
     AnalyzerRuleDescriptor(
@@ -154,11 +153,13 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'prefer_typed_map',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Use .map2()..map9() instead of .map() on record parsers',
     ),
     AnalyzerRuleDescriptor(
       code: 'prefer_to_choice_parser',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Use [...].toChoiceParser() instead of chained | operators',
     ),
     AnalyzerRuleDescriptor(
@@ -170,12 +171,12 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'missing_end_on_start',
       kind: AnalyzerRuleKind.lint,
-      recommended: true,
       summary: 'Append .end() to concrete GrammarDefinition.start()',
     ),
     AnalyzerRuleDescriptor(
       code: 'avoid_dynamic_parser_type',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Avoid raw Parser / Parser<dynamic> parser return types',
     ),
     AnalyzerRuleDescriptor(
@@ -196,6 +197,7 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'merge_string_sequence',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Collapse flattened string/char sequence into string()',
     ),
     AnalyzerRuleDescriptor(
@@ -232,11 +234,13 @@ abstract final class ToolConstants {
   /// `petitparser_tools init --recommended` and `configure --preset recommended`.
   static const List<String> recommendedLintRules = [
     'character_repeater',
-    'unoptimized_flatten',
     'prefer_typed_ref',
     'prefer_typed_sequence',
+    'prefer_typed_map',
+    'prefer_to_choice_parser',
     'avoid_single_char_string',
-    'missing_end_on_start',
+    'avoid_dynamic_parser_type',
+    'merge_string_sequence',
   ];
 
   /// Critical crash/infinite-loop warnings promoted to `error` by

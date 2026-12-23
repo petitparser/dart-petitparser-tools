@@ -222,6 +222,21 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     for (const rule of RECOMMENDED_LINT_RULES) {
       assert.equal(inspected.diagnostics[rule], true);
     }
+    for (const added of [
+      'prefer_typed_map',
+      'prefer_to_choice_parser',
+      'merge_string_sequence',
+      'avoid_dynamic_parser_type',
+    ]) {
+      assert.equal(inspected.diagnostics[added], true);
+    }
+    for (const removed of [
+      'unoptimized_flatten',
+      'missing_end_on_start',
+      'unused_result',
+    ]) {
+      assert.equal(inspected.diagnostics[removed], undefined);
+    }
   });
 
   it('adds relative root include to nested analysis_options.yaml (missing, scalar, list, idempotent)', () => {

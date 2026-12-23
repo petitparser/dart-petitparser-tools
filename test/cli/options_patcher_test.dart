@@ -142,8 +142,29 @@ plugins:
           (doc['plugins'] as YamlMap)['petitparser_tools'] as YamlMap;
       check(pluginMap['version']).equals('^0.1.0');
       final diagnostics = pluginMap['diagnostics'] as YamlMap;
+      check(ToolConstants.recommendedLintRules).deepEquals(
+        ToolConstants.lintRules
+            .where((r) => r.recommended)
+            .map((r) => r.code)
+            .toList(),
+      );
       for (final rule in ToolConstants.recommendedLintRules) {
         check(diagnostics[rule]).equals(true);
+      }
+      for (final added in const [
+        'prefer_typed_map',
+        'prefer_to_choice_parser',
+        'merge_string_sequence',
+        'avoid_dynamic_parser_type',
+      ]) {
+        check(diagnostics[added]).equals(true);
+      }
+      for (final removed in const [
+        'unoptimized_flatten',
+        'missing_end_on_start',
+        'unused_result',
+      ]) {
+        check(diagnostics.containsKey(removed)).isFalse;
       }
     });
 
