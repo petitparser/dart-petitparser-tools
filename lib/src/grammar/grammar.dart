@@ -5,5 +5,7 @@ export 'grammar_model.dart';
 export 'importers/abnf_importer.dart';
 export 'importers/antlr_importer.dart';
 export 'importers/grammar_importer.dart';
+export 'importers/tree_sitter_importer.dart';
 export 'importers/yacc_importer.dart';
 export 'left_recursion.dart';
+export 'regex_parser.dart';

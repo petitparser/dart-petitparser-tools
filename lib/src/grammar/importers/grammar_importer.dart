@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 import '../grammar_model.dart';
 import 'abnf_importer.dart';
 import 'antlr_importer.dart';
+import 'tree_sitter_importer.dart';
 import 'yacc_importer.dart';
 
 /// Supported external grammar formats.
@@ -152,11 +153,15 @@ GrammarModel importGrammar(
     ),
     GrammarFormat.abnf => importAbnfGrammars(sources, options: options),
     GrammarFormat.yacc => importYaccGrammars(sources, options: options),
-    GrammarFormat.treeSitter => throw UnsupportedError(
-      'Tree-sitter grammar.js importer is not enabled yet.',
+    GrammarFormat.treeSitter => importTreeSitterGrammar(
+      sources.first.content,
+      name: sources.first.name,
+      options: options,
     ),
-    GrammarFormat.treeSitterJson => throw UnsupportedError(
-      'Tree-sitter grammar.json importer is not enabled yet.',
+    GrammarFormat.treeSitterJson => importTreeSitterJsonGrammar(
+      sources.first.content,
+      name: sources.first.name,
+      options: options,
     ),
   };
 }

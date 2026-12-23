@@ -58,6 +58,43 @@ void main() {
   });
 
   group('IDE service & MCP importGrammar', () {
+    test('dispatches all four grammar formats via importGrammar', () {
+      check(
+        importGrammar(const [
+          GrammarImportSource(
+            content: 'grammar A;\nr : \'a\';\n',
+            path: 'A.g4',
+          ),
+        ]).name,
+      ).equals('A');
+      check(
+        importGrammar(const [
+          GrammarImportSource(content: 'r = "a"\n', path: 'b.abnf'),
+        ]).rules,
+      ).isNotEmpty;
+      check(
+        importGrammar(const [
+          GrammarImportSource(content: '%%\nr : \'a\' ;\n', path: 'c.y'),
+        ]).rules,
+      ).isNotEmpty;
+      check(
+        importGrammar(const [
+          GrammarImportSource(
+            content: "module.exports = grammar({ name: 'd', rules: { r: \$ => 'a' } });",
+            path: 'grammar.js',
+          ),
+        ]).name,
+      ).equals('d');
+      check(
+        importGrammar(const [
+          GrammarImportSource(
+            content: '{"name":"e","rules":{"r":{"type":"STRING","value":"a"}}}',
+            path: 'grammar.json',
+          ),
+        ]).name,
+      ).equals('e');
+    });
+
     test('imports inline ANTLR4 source via worker isolate', () async {
       final service = PetitParserIdeService();
       try {

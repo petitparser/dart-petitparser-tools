@@ -99,12 +99,25 @@ String exportDartGrammar(
     buffer.writeln();
   }
 
+  // Collect referenced rule names so unreferenced private rules (e.g.,
+  // Tree-sitter hidden `_external` stubs) get a targeted ignore comment.
+  final referencedRules = <String>{effectiveStartRule};
+  for (final rule in model.rules) {
+    transformExpr(rule.body, (node) {
+      if (node is RefExpr) referencedRules.add(node.name);
+      return node;
+    });
+  }
+
   for (final rule in model.rules) {
     final methodName = nameMap[rule.name]!;
     if (rule.comment != null && rule.comment!.trim().isNotEmpty) {
       for (final line in rule.comment!.trim().split('\n')) {
         buffer.writeln('  /// ${line.trim()}');
       }
+    }
+    if (methodName.startsWith('_') && !referencedRules.contains(rule.name)) {
+      buffer.writeln('  // ignore: unused_element');
     }
     final isStart = rule.name == 'start';
     if (isStart) {
