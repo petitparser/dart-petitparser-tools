@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 
 import '../grammar_model.dart';
+import 'abnf_importer.dart';
 import 'antlr_importer.dart';
 
 /// Supported external grammar formats.
@@ -148,9 +149,7 @@ GrammarModel importGrammar(
       resolver: resolver,
       options: options,
     ),
-    GrammarFormat.abnf => throw UnsupportedError(
-      'ABNF importer is not enabled yet.',
-    ),
+    GrammarFormat.abnf => importAbnfGrammars(sources, options: options),
     GrammarFormat.yacc => throw UnsupportedError(
       'Yacc/Bison importer is not enabled yet.',
     ),
