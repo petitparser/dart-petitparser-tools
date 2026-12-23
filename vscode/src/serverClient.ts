@@ -19,6 +19,8 @@ import {
   DependencyGraphResult,
   DiscoverParsersResult,
   EXPECTED_IDE_PROTOCOL_VERSION,
+  ImportGrammarParams,
+  ImportGrammarResult,
   InspectGrammarResult,
   LiveEligibilityResult,
   looksLikePetitParserDart,
@@ -249,6 +251,14 @@ export class PetitParserServerClient implements vscode.Disposable {
       'petitparser/dependencyGraph',
       params,
     );
+  }
+
+  async importGrammar(
+    params: ImportGrammarParams,
+  ): Promise<ImportGrammarResult> {
+    return this.request<ImportGrammarResult>('petitparser/importGrammar', {
+      ...params,
+    });
   }
 
   async checkLiveEligibility(params: {

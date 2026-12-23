@@ -1092,9 +1092,10 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
         final ping = await client.sendRequest(
           'petitparser/ping',
         ) as Map<String, Object?>;
-        check(ping['protocolVersion']).equals(4);
+        check(ping['protocolVersion']).equals(5);
         check((ping['capabilities'] as List)).contains('checkLiveEligibility');
         check((ping['capabilities'] as List)).contains('liveMode');
+        check((ping['capabilities'] as List)).contains('importGrammar');
 
         final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
         final elig = await client.sendRequest(

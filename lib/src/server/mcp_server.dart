@@ -318,6 +318,111 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         );
       }),
     );
+
+    registerTool(
+      Tool(
+        name: 'petitparser_import_grammar',
+        description:
+            'Import external grammar definitions (ANTLR4 .g4 single or split '
+            'lexer/parser, ABNF, Yacc/Bison, Tree-sitter grammar.js or '
+            'grammar.json) into Dart 3 GrammarDefinition code and optional '
+            'GrammarModel JSON IR.',
+        inputSchema: Schema.object(
+          properties: {
+            'format': Schema.string(
+              description:
+                  'Optional format override: "auto", "antlr", "abnf", "yacc", '
+                  '"tree-sitter", or "tree-sitter-json".',
+            ),
+            'filePaths': Schema.list(
+              items: Schema.string(),
+              description:
+                  'Absolute paths to grammar files (pass multiple for split '
+                  'ANTLR4 lexer/parser grammars).',
+            ),
+            'sources': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'content': Schema.string(description: 'Raw grammar text.'),
+                  'name': Schema.string(description: 'Optional grammar name.'),
+                  'path': Schema.string(description: 'Optional logical path.'),
+                },
+                required: ['content'],
+              ),
+              description: 'Inline grammar source objects.',
+            ),
+            'searchPaths': Schema.list(
+              items: Schema.string(),
+              description:
+                  'Extra directories for resolving split ANTLR4 dependencies.',
+            ),
+            'className': Schema.string(
+              description: 'Override generated GrammarDefinition class name.',
+            ),
+            'startRule': Schema.string(
+              description: 'Override start production name.',
+            ),
+            'triviaStrategy': Schema.string(
+              description: '"trim" (default) or "preserve".',
+            ),
+            'namingConvention': Schema.string(
+              description: '"camel" (default) or "preserve".',
+            ),
+            'eliminateLeftRecursion': Schema.bool(
+              description: 'Eliminate direct left recursion (default true).',
+            ),
+            'includeDartCode': Schema.bool(
+              description: 'Include exported Dart code (default true).',
+            ),
+            'includeModelJson': Schema.bool(
+              description: 'Include GrammarModel JSON IR (default false).',
+            ),
+            'emitEndOnStart': Schema.bool(
+              description: 'Append .end() to effective start() (default true).',
+            ),
+            'runStaticAnalysis': Schema.bool(
+              description:
+                  'Run static graph lints on the model (default false).',
+            ),
+          },
+        ),
+      ),
+      (request) => _runTool(() {
+        final args = request.arguments ?? const <String, Object?>{};
+        final filePaths =
+            (args['filePaths'] as List?)?.cast<String>() ?? const [];
+        final rawSources = args['sources'] as List?;
+        final sources = rawSources == null
+            ? const <Map<String, String>>[]
+            : rawSources
+                  .cast<Map<String, Object?>>()
+                  .map(
+                    (m) => <String, String>{
+                      for (final e in m.entries)
+                        if (e.value is String) e.key: e.value! as String,
+                    },
+                  )
+                  .toList(growable: false);
+        final searchPaths =
+            (args['searchPaths'] as List?)?.cast<String>() ?? const [];
+        return service.importGrammar(
+          format: args['format'] as String?,
+          filePaths: filePaths,
+          sources: sources,
+          searchPaths: searchPaths,
+          className: args['className'] as String?,
+          startRule: args['startRule'] as String?,
+          triviaStrategy: args['triviaStrategy'] as String? ?? 'trim',
+          namingConvention: args['namingConvention'] as String? ?? 'camel',
+          eliminateLeftRecursion:
+              args['eliminateLeftRecursion'] as bool? ?? true,
+          includeDartCode: args['includeDartCode'] as bool? ?? true,
+          includeModelJson: args['includeModelJson'] as bool? ?? false,
+          emitEndOnStart: args['emitEndOnStart'] as bool? ?? true,
+          runStaticAnalysis: args['runStaticAnalysis'] as bool? ?? false,
+        );
+      }),
+    );
   }
 
   Future<CallToolResult> _runTool(

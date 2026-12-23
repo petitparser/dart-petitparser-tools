@@ -185,7 +185,36 @@ class Holder {
       assert.ok(ping.capabilities?.includes('liveMode'));
       assert.ok(ping.capabilities?.includes('timeTravelDebugger'));
       assert.ok(ping.capabilities?.includes('prepareDebugHarness'));
+      assert.ok(ping.capabilities?.includes('importGrammar'));
       assertPayloadContract('ping', ping, ['ok', 'protocolVersion', 'capabilities']);
+
+      const importRes = await client.sendRequest<Record<string, unknown>>(
+        'petitparser/importGrammar',
+        {
+          sources: [
+            {
+              content: 'grammar Contract;\nroot : \'ok\' EOF ;\n',
+              name: 'Contract',
+            },
+          ],
+          includeModelJson: true,
+        },
+      );
+      assert.equal(importRes.ok, true);
+      assert.equal(importRes.format, 'antlr');
+      assert.equal(importRes.grammarName, 'Contract');
+      assertPayloadContract('importGrammar', importRes, [
+        'ok',
+        'format',
+        'grammarName',
+        'className',
+        'startRule',
+        'ruleCount',
+        'resolvedFiles',
+        'diagnostics',
+        'dartCode',
+        'modelJson',
+      ]);
 
       const stateRes = await client.sendRequest<{
         ok: boolean;

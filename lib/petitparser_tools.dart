@@ -9,6 +9,7 @@ export 'src/cli/options_patcher.dart';
 export 'src/cli/pub_dev_client.dart';
 export 'src/cli/root_resolver.dart';
 export 'src/cli/vscode_helper.dart';
+export 'src/grammar/grammar.dart';
 export 'src/plugin/plugin.dart' show PetitParserPlugin;
 export 'src/server/ide_service.dart';
 export 'src/server/idle_monitor.dart';

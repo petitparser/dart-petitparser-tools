@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
+import '../grammar/grammar.dart';
+import '../server/grammar_file_loader.dart';
+import '../static_analysis/static_analysis.dart';
 import 'constants.dart';
 import 'doctor.dart';
 import 'options_patcher.dart';
@@ -49,7 +53,8 @@ Future<int> runPetitParserTools(
           _DoctorCommand(io, dartVersionOverride: dartVersionOverride),
         )
         ..addCommand(_UpgradeCommand(io, latestReleaseFetcher: fetcher))
-        ..addCommand(_RemoveCommand(io));
+        ..addCommand(_RemoveCommand(io))
+        ..addCommand(_ImportCommand(io));
 
   try {
     return await runner.run(args) ?? 0;
@@ -913,5 +918,201 @@ class _RemoveCommand extends Command<int> {
     }
 
     return 0;
+  }
+}
+
+class _ImportCommand extends Command<int> {
+  _ImportCommand(this.io) {
+    argParser
+      ..addOption(
+        'format',
+        defaultsTo: 'auto',
+        allowed: const [
+          'auto',
+          'antlr',
+          'abnf',
+          'yacc',
+          'tree-sitter',
+          'tree-sitter-json',
+        ],
+        help: 'Input grammar format.',
+      )
+      ..addOption(
+        'output',
+        abbr: 'o',
+        help: 'Write output to this file instead of stdout.',
+      )
+      ..addOption(
+        'class-name',
+        help: 'Override the generated GrammarDefinition class name.',
+      )
+      ..addOption('start-rule', help: 'Override the entry-point rule name.')
+      ..addMultiOption(
+        'include-dir',
+        abbr: 'I',
+        help: 'Additional search directory for split ANTLR4 dependencies.',
+      )
+      ..addOption(
+        'trivia',
+        defaultsTo: 'trim',
+        allowed: const ['trim', 'preserve'],
+        help: 'How to handle skipped/hidden trivia rules.',
+      )
+      ..addOption(
+        'naming',
+        defaultsTo: 'camel',
+        allowed: const ['camel', 'preserve'],
+        help: 'Dart method naming convention.',
+      )
+      ..addFlag(
+        'eliminate-left-recursion',
+        defaultsTo: true,
+        help: 'Eliminate direct left recursion during import.',
+      )
+      ..addFlag(
+        'end-on-start',
+        defaultsTo: true,
+        help: 'Append .end() to the effective start() rule.',
+      )
+      ..addFlag('json', help: 'Emit GrammarModel JSON IR instead of Dart code.')
+      ..addFlag(
+        'analyze',
+        help: 'Run static graph analysis and report issues to stderr.',
+      )
+      ..addFlag(
+        'dry-run',
+        help: 'Validate and print diagnostics without writing --output.',
+      );
+  }
+
+  final CliOutput io;
+
+  @override
+  String get name => 'import';
+
+  @override
+  String get description =>
+      'Import an external grammar (ANTLR4, ABNF, Yacc/Bison, Tree-sitter) '
+      'into a Dart 3 GrammarDefinition or GrammarModel JSON IR.';
+
+  @override
+  String get invocation =>
+      '${runner?.executableName ?? 'petitparser_tools'} import <files...> [options]';
+
+  @override
+  Future<int> run() async {
+    final args = argResults!;
+    final rest = args.rest;
+    if (rest.isEmpty) {
+      throw UsageException(
+        'Provide at least one grammar file path (or "-" for stdin).',
+        usage,
+      );
+    }
+
+    final formatRaw = args.option('format') ?? 'auto';
+    final format = switch (formatRaw) {
+      'auto' => null,
+      'antlr' => GrammarFormat.antlr,
+      'abnf' => GrammarFormat.abnf,
+      'yacc' => GrammarFormat.yacc,
+      'tree-sitter' => GrammarFormat.treeSitter,
+      'tree-sitter-json' => GrammarFormat.treeSitterJson,
+      _ => null,
+    };
+
+    final sources = <GrammarImportSource>[];
+    if (rest.length == 1 && rest.first == '-') {
+      if (format == null) {
+        throw UsageException(
+          'Specify --format when reading grammar source from stdin ("-").',
+          usage,
+        );
+      }
+      final content = await stdin.transform(utf8.decoder).join();
+      sources.add(GrammarImportSource(content: content, name: 'Imported'));
+    } else {
+      final loaded = loadGrammarSourcesFromPaths(rest);
+      for (final err in loaded.errors) {
+        io.err.writeln(err);
+      }
+      if (loaded.errors.isNotEmpty) return 1;
+      sources.addAll(loaded.sources);
+    }
+
+    final includeDirs = args.multiOption('include-dir');
+    final trivia = args.option('trivia') == 'preserve'
+        ? TriviaStrategy.preserve
+        : TriviaStrategy.trim;
+    final naming = args.option('naming') == 'preserve'
+        ? DartNamingConvention.preserve
+        : DartNamingConvention.lowerCamelCase;
+
+    final model = importGrammar(
+      sources,
+      format: format,
+      resolver: createFileSystemGrammarSourceResolver(searchDirs: includeDirs),
+      options: GrammarImportOptions(
+        startRule: args.option('start-rule'),
+        triviaStrategy: trivia,
+        eliminateLeftRecursion: args.flag('eliminate-left-recursion'),
+      ),
+    );
+
+    for (final diag in model.diagnostics) {
+      io.err.writeln(diag);
+    }
+
+    if (args.flag('analyze')) {
+      final compiled = compileGrammar(model);
+      final evaluated = compileGrammarToEvaluatedGrammar(compiled);
+      final issues = GraphCorrectnessLinter.lint(evaluated);
+      io.err.writeln(
+        'Static analysis: ${issues.length} issue(s) across '
+        '${model.rules.length} rule(s).',
+      );
+      for (final issue in issues) {
+        io.err.writeln('  [${issue.kind.ruleName}] ${issue.message}');
+      }
+    }
+
+    final outputText = args.flag('json')
+        ? encodeGrammarJson(model)
+        : exportDartGrammar(
+            model,
+            options: DartExportOptions(
+              className: args.option('class-name'),
+              naming: naming,
+              emitEndOnStart: args.flag('end-on-start'),
+            ),
+          );
+
+    final outPath = args.option('output');
+    if (args.flag('dry-run')) {
+      io.err.writeln(
+        'Dry run complete: ${model.rules.length} rule(s)'
+        '${outPath != null ? ' (would write $outPath)' : ''}.',
+      );
+      return model.diagnostics.any(
+            (d) => d.severity == GrammarDiagnosticSeverity.error,
+          )
+          ? 1
+          : 0;
+    }
+
+    if (outPath != null && outPath.isNotEmpty) {
+      final outFile = File(outPath);
+      outFile.parent.createSync(recursive: true);
+      outFile.writeAsStringSync(outputText);
+      io.err.writeln('Wrote ${outFile.path} (${model.rules.length} rules).');
+    } else {
+      io.out.write(outputText);
+    }
+
+    return model.diagnostics.any(
+          (d) => d.severity == GrammarDiagnosticSeverity.error,
+        )
+        ? 1
+        : 0;
   }
 }

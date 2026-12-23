@@ -109,7 +109,10 @@ final class PetitParserRpcServer {
     return StreamChannel<String>(controller.stream, channel.sink);
   }
 
-  static const Set<String> _cancelableMethods = {'petitparser/run'};
+  static const Set<String> _cancelableMethods = {
+    'petitparser/run',
+    'petitparser/importGrammar',
+  };
 
   String _injectRequestIdIfNeeded(String raw) {
     try {
@@ -311,6 +314,27 @@ final class PetitParserRpcServer {
         includeExpensiveLints: _optBool(map, 'includeExpensiveLints') ?? false,
       );
     });
+
+    _registerTracked('petitparser/importGrammar', (map, cancelToken) {
+      final timeoutMs = _optInt(map, 'timeoutMs');
+      return service.importGrammar(
+        format: _optString(map, 'format'),
+        filePaths: _optStringList(map, 'filePaths') ?? const [],
+        sources: _optSourceList(map, 'sources') ?? const [],
+        searchPaths: _optStringList(map, 'searchPaths') ?? const [],
+        className: _optString(map, 'className'),
+        startRule: _optString(map, 'startRule'),
+        triviaStrategy: _optString(map, 'triviaStrategy') ?? 'trim',
+        namingConvention: _optString(map, 'namingConvention') ?? 'camel',
+        eliminateLeftRecursion: _optBool(map, 'eliminateLeftRecursion') ?? true,
+        includeDartCode: _optBool(map, 'includeDartCode') ?? true,
+        includeModelJson: _optBool(map, 'includeModelJson') ?? false,
+        emitEndOnStart: _optBool(map, 'emitEndOnStart') ?? true,
+        runStaticAnalysis: _optBool(map, 'runStaticAnalysis') ?? false,
+        timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
+        cancelToken: cancelToken,
+      );
+    });
   }
 
   void _registerTracked(
@@ -400,6 +424,58 @@ final class PetitParserRpcServer {
         );
       }
       result[k] = val;
+    }
+    return result;
+  }
+
+  static List<String>? _optStringList(Map<String, Object?> map, String key) {
+    final v = map[key];
+    if (v == null) return null;
+    if (v is! List) {
+      throw rpc.RpcException.invalidParams('Expected array for "$key".');
+    }
+    final result = <String>[];
+    for (final item in v) {
+      if (item is! String) {
+        throw rpc.RpcException.invalidParams(
+          'Expected array of strings for "$key".',
+        );
+      }
+      result.add(item);
+    }
+    return result;
+  }
+
+  static List<Map<String, String>>? _optSourceList(
+    Map<String, Object?> map,
+    String key,
+  ) {
+    final v = map[key];
+    if (v == null) return null;
+    if (v is! List) {
+      throw rpc.RpcException.invalidParams('Expected array for "$key".');
+    }
+    final result = <Map<String, String>>[];
+    for (final item in v) {
+      if (item is! Map) {
+        throw rpc.RpcException.invalidParams(
+          'Expected array of objects for "$key".',
+        );
+      }
+      final entry = <String, String>{};
+      for (final e in item.entries) {
+        final ek = e.key;
+        final ev = e.value;
+        if (ek is String && ev is String) {
+          entry[ek] = ev;
+        }
+      }
+      if (!entry.containsKey('content')) {
+        throw rpc.RpcException.invalidParams(
+          'Each source in "$key" must include a string "content".',
+        );
+      }
+      result.add(entry);
     }
     return result;
   }

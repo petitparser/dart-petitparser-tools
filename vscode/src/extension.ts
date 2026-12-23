@@ -262,6 +262,96 @@ export function activate(context: vscode.ExtensionContext): void {
         'PetitParser IDE server restarted.',
       );
     }),
+    vscode.commands.registerCommand(
+      'petitparser.importGrammar',
+      async (clickedUri?: vscode.Uri, selectedUris?: vscode.Uri[]) => {
+        let uris: vscode.Uri[] = [];
+        if (selectedUris && selectedUris.length > 0) {
+          uris = selectedUris.filter((u) => u.scheme === 'file');
+        } else if (clickedUri && clickedUri.scheme === 'file') {
+          uris = [clickedUri];
+        } else {
+          const picked = await vscode.window.showOpenDialog({
+            canSelectMany: true,
+            openLabel: 'Import Grammar',
+            filters: {
+              Grammars: ['g4', 'abnf', 'y', 'yacc', 'js', 'json'],
+              'All Files': ['*'],
+            },
+          });
+          if (!picked || picked.length === 0) return;
+          uris = picked;
+        }
+
+        const filePaths = uris.map((u) => u.fsPath);
+        const result = await serverClient.importGrammar({ filePaths });
+
+        if (result.diagnostics.length > 0) {
+          output.appendLine(
+            `[import] ${result.grammarName || filePaths[0]} (${result.diagnostics.length} diagnostic(s)):`,
+          );
+          for (const d of result.diagnostics) {
+            output.appendLine(
+              `  [${d.severity}]${d.ruleName ? ` (${d.ruleName})` : ''} ${d.message}`,
+            );
+          }
+        }
+
+        if (!result.ok || !result.dartCode) {
+          output.show(true);
+          void vscode.window.showErrorMessage(
+            `Grammar import failed (${result.diagnostics.length} diagnostic(s)). See PetitParser Tools output.`,
+          );
+          return;
+        }
+
+        const baseName =
+          result.grammarName
+            .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+            .replace(/[^A-Za-z0-9_]+/g, '_')
+            .toLowerCase() || 'imported';
+        const folders = vscode.workspace.workspaceFolders;
+        const warnings = result.diagnostics.filter(
+          (d) => d.severity === 'warning',
+        ).length;
+
+        if (folders && folders.length > 0) {
+          const defaultUri = vscode.Uri.joinPath(
+            folders[0].uri,
+            'lib',
+            `${baseName}_grammar.dart`,
+          );
+          const saveUri = await vscode.window.showSaveDialog({
+            defaultUri,
+            filters: { 'Dart Files': ['dart'] },
+            saveLabel: 'Save Imported Grammar',
+          });
+          if (saveUri) {
+            await vscode.workspace.fs.writeFile(
+              saveUri,
+              Buffer.from(result.dartCode, 'utf8'),
+            );
+            const doc = await vscode.workspace.openTextDocument(saveUri);
+            await vscode.window.showTextDocument(doc);
+            void vscode.window.showInformationMessage(
+              `Imported ${result.grammarName} (${result.ruleCount} rules` +
+                `${warnings > 0 ? `, ${warnings} warning(s)` : ''}).`,
+            );
+            return;
+          }
+        }
+
+        const previewDoc = await vscode.workspace.openTextDocument({
+          language: 'dart',
+          content: result.dartCode,
+        });
+        await vscode.window.showTextDocument(previewDoc);
+        void vscode.window.showInformationMessage(
+          `Previewed ${result.grammarName} (${result.ruleCount} rules` +
+            `${warnings > 0 ? `, ${warnings} warning(s)` : ''}). Save inside a Dart package to enable analyzer tools.`,
+        );
+      },
+    ),
   );
 
   // ---------------------------------------------------------------------------

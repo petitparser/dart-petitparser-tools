@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:analyzer/source/line_info.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser/reflection.dart';
 
+import '../grammar/grammar.dart' as grammar;
 import '../static_analysis/static_analysis.dart';
+import 'grammar_file_loader.dart';
 import 'live_debug_harness.dart';
 import 'live_eligibility.dart';
 import 'live_runner.dart';
@@ -16,7 +20,7 @@ final class PetitParserIdeService {
   /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
   /// TypeScript clients can verify wire compatibility with cached or external
   /// IDE server snapshots.
-  static const int protocolVersion = 4;
+  static const int protocolVersion = 5;
 
   /// Capability tokens advertised in `petitparser/ping`.
   static const List<String> capabilities = [
@@ -32,6 +36,7 @@ final class PetitParserIdeService {
     'prepareDebugHarness',
     'codeLens',
     'diagnostics',
+    'importGrammar',
   ];
 
   PetitParserIdeService({
@@ -1349,6 +1354,299 @@ final class PetitParserIdeService {
       'Unsupported layout "$layout". Expected one of: layered, stress, tree, radial.',
     ),
   };
+
+  /// Imports one or more external grammar sources into a [GrammarModel] and
+  /// optionally exports Dart 3 code and static graph diagnostics.
+  ///
+  /// Runs inside [workerPool] so large grammars never block the IDE server
+  /// isolate. File/parse errors are returned as structured `{ok: false,
+  /// diagnostics: [...]}` responses rather than thrown exceptions.
+  Future<Map<String, Object?>> importGrammar({
+    String? format,
+    List<String> filePaths = const [],
+    List<Map<String, String>> sources = const [],
+    List<String> searchPaths = const [],
+    String? className,
+    String? startRule,
+    String triviaStrategy = 'trim',
+    String namingConvention = 'camel',
+    bool eliminateLeftRecursion = true,
+    bool includeDartCode = true,
+    bool includeModelJson = false,
+    bool emitEndOnStart = true,
+    bool runStaticAnalysis = false,
+    Duration? timeout,
+    CancellationToken? cancelToken,
+  }) {
+    if (filePaths.isEmpty && sources.isEmpty) {
+      throw ArgumentError(
+        'Provide at least one entry in "filePaths" or "sources".',
+      );
+    }
+    final parsedFormat = _parseGrammarFormat(format);
+    final parsedTrivia = _parseTriviaStrategy(triviaStrategy);
+    final parsedNaming = _parseDartNaming(namingConvention);
+    // Copy plain sendable data so the isolate closure never captures `this`.
+    final pathList = List<String>.of(filePaths);
+    final inlineSources = sources
+        .map(
+          (s) =>
+              (content: s['content'] ?? '', name: s['name'], path: s['path']),
+        )
+        .toList(growable: false);
+    final searchDirList = List<String>.of(searchPaths);
+
+    return workerPool.execute<Map<String, Object?>>(
+      () => _runImportGrammarJob(
+        format: parsedFormat,
+        filePaths: pathList,
+        inlineSources: inlineSources,
+        searchPaths: searchDirList,
+        className: className,
+        startRule: startRule,
+        triviaStrategy: parsedTrivia,
+        namingConvention: parsedNaming,
+        eliminateLeftRecursion: eliminateLeftRecursion,
+        includeDartCode: includeDartCode,
+        includeModelJson: includeModelJson,
+        emitEndOnStart: emitEndOnStart,
+        runStaticAnalysis: runStaticAnalysis,
+      ),
+      timeout: timeout,
+      cancelToken: cancelToken,
+    );
+  }
+
+  static grammar.GrammarFormat? _parseGrammarFormat(String? raw) {
+    if (raw == null || raw.isEmpty || raw.toLowerCase() == 'auto') return null;
+    return switch (raw.toLowerCase()) {
+      'antlr' || 'antlr4' || 'g4' => grammar.GrammarFormat.antlr,
+      'abnf' => grammar.GrammarFormat.abnf,
+      'yacc' || 'bison' => grammar.GrammarFormat.yacc,
+      'tree-sitter' || 'treesitter' => grammar.GrammarFormat.treeSitter,
+      'tree-sitter-json' ||
+      'treesitterjson' => grammar.GrammarFormat.treeSitterJson,
+      _ => throw ArgumentError.value(
+        raw,
+        'format',
+        'Unsupported grammar format "$raw".',
+      ),
+    };
+  }
+
+  static grammar.TriviaStrategy _parseTriviaStrategy(String raw) =>
+      switch (raw.toLowerCase()) {
+        'trim' => grammar.TriviaStrategy.trim,
+        'preserve' => grammar.TriviaStrategy.preserve,
+        _ => throw ArgumentError.value(
+          raw,
+          'triviaStrategy',
+          'Expected "trim" or "preserve".',
+        ),
+      };
+
+  static grammar.DartNamingConvention _parseDartNaming(String raw) =>
+      switch (raw.toLowerCase()) {
+        'camel' ||
+        'lowercamelcase' => grammar.DartNamingConvention.lowerCamelCase,
+        'preserve' => grammar.DartNamingConvention.preserve,
+        _ => throw ArgumentError.value(
+          raw,
+          'namingConvention',
+          'Expected "camel" or "preserve".',
+        ),
+      };
+
+  static Map<String, Object?> _runImportGrammarJob({
+    required grammar.GrammarFormat? format,
+    required List<String> filePaths,
+    required List<({String content, String? name, String? path})> inlineSources,
+    required List<String> searchPaths,
+    required String? className,
+    required String? startRule,
+    required grammar.TriviaStrategy triviaStrategy,
+    required grammar.DartNamingConvention namingConvention,
+    required bool eliminateLeftRecursion,
+    required bool includeDartCode,
+    required bool includeModelJson,
+    required bool emitEndOnStart,
+    required bool runStaticAnalysis,
+  }) {
+    final allSources = <grammar.GrammarImportSource>[];
+    final resolvedFiles = <String>[];
+    if (filePaths.isNotEmpty) {
+      final loaded = loadGrammarSourcesFromPaths(filePaths);
+      if (loaded.errors.isNotEmpty) {
+        return {
+          'ok': false,
+          'format': format?.name ?? 'unknown',
+          'grammarName': '',
+          'className': '',
+          'startRule': '',
+          'ruleCount': 0,
+          'resolvedFiles': resolvedFiles,
+          'diagnostics': loaded.errors.map((d) => d.toJson()).toList(),
+        };
+      }
+      allSources.addAll(loaded.sources);
+      for (final s in loaded.sources) {
+        if (s.path != null) resolvedFiles.add(s.path!);
+      }
+    }
+    for (final s in inlineSources) {
+      allSources.add(
+        grammar.GrammarImportSource(
+          content: s.content,
+          name: s.name,
+          path: s.path,
+        ),
+      );
+      if (s.path != null) resolvedFiles.add(s.path!);
+    }
+
+    final detectedFormat = format ?? grammar.detectGrammarFormat(allSources);
+    if (detectedFormat == null) {
+      return {
+        'ok': false,
+        'format': 'unknown',
+        'grammarName': '',
+        'className': '',
+        'startRule': '',
+        'ruleCount': 0,
+        'resolvedFiles': resolvedFiles,
+        'diagnostics': [
+          const grammar.GrammarDiagnostic(
+            severity: grammar.GrammarDiagnosticSeverity.error,
+            message:
+                'Unable to detect grammar format. Specify format explicitly.',
+          ).toJson(),
+        ],
+      };
+    }
+
+    try {
+      final baseResolver = createFileSystemGrammarSourceResolver(
+        searchDirs: searchPaths,
+      );
+      grammar.GrammarImportSource? trackedResolver(
+        String name, {
+        String? fromPath,
+      }) {
+        final found = baseResolver(name, fromPath: fromPath);
+        if (found?.path != null && !resolvedFiles.contains(found!.path)) {
+          resolvedFiles.add(found.path!);
+        }
+        return found;
+      }
+
+      final model = grammar.importGrammar(
+        allSources,
+        format: detectedFormat,
+        resolver: trackedResolver,
+        options: grammar.GrammarImportOptions(
+          startRule: startRule,
+          triviaStrategy: triviaStrategy,
+          eliminateLeftRecursion: eliminateLeftRecursion,
+        ),
+      );
+      final effectiveClassName = grammar.toUpperCamelClassName(
+        className ?? '${model.name}GrammarDefinition',
+      );
+      final dartCode = includeDartCode
+          ? grammar.exportDartGrammar(
+              model,
+              options: grammar.DartExportOptions(
+                className: effectiveClassName,
+                naming: namingConvention,
+                emitEndOnStart: emitEndOnStart,
+              ),
+            )
+          : null;
+
+      List<Map<String, Object?>>? staticAnalysis;
+      if (runStaticAnalysis) {
+        final compiled = grammar.compileGrammar(model);
+        final evaluated = compileGrammarToEvaluatedGrammar(compiled);
+        final issues = GraphCorrectnessLinter.lint(evaluated);
+        staticAnalysis = issues
+            .map(
+              (issue) => <String, Object?>{
+                'code': issue.kind.ruleName,
+                'severity': issue.kind.tier.name,
+                'message': issue.message,
+              },
+            )
+            .toList(growable: false);
+      }
+
+      final hasErrors = model.diagnostics.any(
+        (d) => d.severity == grammar.GrammarDiagnosticSeverity.error,
+      );
+      return {
+        'ok': !hasErrors,
+        'format': detectedFormat.name,
+        'grammarName': model.name,
+        'className': effectiveClassName,
+        'startRule': model.startRule,
+        'ruleCount': model.rules.length,
+        'resolvedFiles': resolvedFiles,
+        'diagnostics': model.diagnostics
+            .map((d) => d.toJson())
+            .toList(growable: false),
+        'dartCode': ?dartCode,
+        if (includeModelJson) 'modelJson': model.toJson(),
+        'staticAnalysis': ?staticAnalysis,
+      };
+    } on FormatException catch (e) {
+      return {
+        'ok': false,
+        'format': detectedFormat.name,
+        'grammarName': '',
+        'className': '',
+        'startRule': '',
+        'ruleCount': 0,
+        'resolvedFiles': resolvedFiles,
+        'diagnostics': [
+          grammar.GrammarDiagnostic(
+            severity: grammar.GrammarDiagnosticSeverity.error,
+            message: e.message,
+          ).toJson(),
+        ],
+      };
+    } on FileSystemException catch (e) {
+      return {
+        'ok': false,
+        'format': detectedFormat.name,
+        'grammarName': '',
+        'className': '',
+        'startRule': '',
+        'ruleCount': 0,
+        'resolvedFiles': resolvedFiles,
+        'diagnostics': [
+          grammar.GrammarDiagnostic(
+            severity: grammar.GrammarDiagnosticSeverity.error,
+            message: e.message,
+          ).toJson(),
+        ],
+      };
+    } on UnsupportedError catch (e) {
+      return {
+        'ok': false,
+        'format': detectedFormat.name,
+        'grammarName': '',
+        'className': '',
+        'startRule': '',
+        'ruleCount': 0,
+        'resolvedFiles': resolvedFiles,
+        'diagnostics': [
+          grammar.GrammarDiagnostic(
+            severity: grammar.GrammarDiagnosticSeverity.error,
+            message: e.message ?? 'Unsupported grammar format.',
+          ).toJson(),
+        ],
+      };
+    }
+  }
 
   static Map<String, Object?> _serializeSpanWithLineInfos(
     AstSpan span,

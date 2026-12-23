@@ -1,6 +1,7 @@
 export 'constant_eval.dart';
 export 'dependency_graph.dart';
 export 'fast_duplicate.dart';
+export 'grammar_model_bridge.dart';
 export 'graph_linter.dart';
 export 'opaque_parser.dart';
 export 'parser_discovery.dart';

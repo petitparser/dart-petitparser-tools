@@ -1,4 +1,4 @@
-export const EXPECTED_IDE_PROTOCOL_VERSION = 4;
+export const EXPECTED_IDE_PROTOCOL_VERSION = 5;
 
 export interface PingResult {
   ok: boolean;
@@ -441,6 +441,55 @@ export interface CodeLensItemPayload {
   incomingCount?: number;
   outgoingCount?: number;
   callSiteCount?: number;
+}
+
+export interface ImportGrammarSource {
+  content: string;
+  name?: string;
+  path?: string;
+}
+
+export interface ImportGrammarDiagnostic {
+  severity: 'info' | 'warning' | 'error' | string;
+  message: string;
+  ruleName?: string;
+  span?: {
+    filePath: string;
+    offset: number;
+    length: number;
+    line?: number;
+    column?: number;
+  };
+}
+
+export interface ImportGrammarParams {
+  format?: 'auto' | 'antlr' | 'abnf' | 'yacc' | 'tree-sitter' | 'tree-sitter-json';
+  filePaths?: string[];
+  sources?: ImportGrammarSource[];
+  searchPaths?: string[];
+  className?: string;
+  startRule?: string;
+  triviaStrategy?: 'trim' | 'preserve';
+  namingConvention?: 'camel' | 'preserve';
+  eliminateLeftRecursion?: boolean;
+  includeDartCode?: boolean;
+  includeModelJson?: boolean;
+  emitEndOnStart?: boolean;
+  runStaticAnalysis?: boolean;
+}
+
+export interface ImportGrammarResult {
+  ok: boolean;
+  format: string;
+  grammarName: string;
+  className: string;
+  startRule: string;
+  ruleCount: number;
+  resolvedFiles: string[];
+  diagnostics: ImportGrammarDiagnostic[];
+  dartCode?: string;
+  modelJson?: Record<string, unknown>;
+  staticAnalysis?: Array<{ code: string; severity: string; message: string }>;
 }
 
 export interface CodeLensResult {

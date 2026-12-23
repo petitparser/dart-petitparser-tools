@@ -57,7 +57,8 @@
     "onCommand:petitparser.debugInDart",
     "onCommand:petitparser.configureLiveFactory",
     "onCommand:petitparser.restartLiveRunner",
-    "onCommand:petitparser.scanWorkspaceParsers"
+    "onCommand:petitparser.scanWorkspaceParsers",
+    "onCommand:petitparser.importGrammar"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -85,7 +86,7 @@
     "viewsWelcome": [
       {
         "view": "petitparser.productions",
-        "contents": "Open a Dart file importing `package:petitparser` to inspect parsers, productions, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "contents": "Open a Dart file importing `package:petitparser` to inspect parsers, productions, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
         "view": "petitparser.productionInspector",
@@ -172,6 +173,12 @@
         "title": "Scan Workspace for Parsers",
         "category": "PetitParser",
         "icon": "$(search)"
+      },
+      {
+        "command": "petitparser.importGrammar",
+        "title": "Import Grammar...",
+        "category": "PetitParser",
+        "icon": "$(cloud-download)"
       },
       {
         "command": "petitparser.configureLiveFactory",
@@ -665,7 +672,19 @@
           "group": "1_visualize@3"
         }
       ],
+      "explorer/context": [
+        {
+          "command": "petitparser.importGrammar",
+          "when": "resourceFilename =~ /\\.(g4|abnf|y|yacc)$|^grammar\\.(js|json)$/i",
+          "group": "petitparser@1"
+        }
+      ],
       "editor/context": [
+        {
+          "command": "petitparser.importGrammar",
+          "when": "resourceFilename =~ /\\.(g4|abnf|y|yacc)$|^grammar\\.(js|json)$/i",
+          "group": "petitparser@0"
+        },
         {
           "command": "petitparser.openRun",
           "when": "resourceLangId == dart",
