@@ -82,7 +82,7 @@ final class LiveRunnerPool {
     String? grammarName,
     String? ruleName,
     bool optimized = false,
-    bool labeledOnly = true,
+    bool labeledOnly = false,
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
@@ -846,7 +846,7 @@ $buildTargetCode
           final input = req['input'] as String? ?? '';
           final ruleName = req['ruleName'] as String?;
           final optimized = req['optimized'] as bool? ?? false;
-          final labeledOnly = req['labeledOnly'] as bool? ?? true;
+          final labeledOnly = req['labeledOnly'] as bool? ?? false;
           final maxSteps = req['maxSteps'] as int? ?? 100000;
           final maxTraceNodes = req['maxTraceNodes'] as int? ?? 4000;
           final maxProgressPoints = req['maxProgressPoints'] as int? ?? 360;
@@ -1054,6 +1054,7 @@ final class _CompiledLiveTarget {
     required this.instrumentedTarget,
     required this.optimized,
     required this.labeledOnly,
+    required this.hasLabeledParsers,
     required this.fatalErrors,
     required this.liveReflection,
     required this.metaById,
@@ -1065,6 +1066,7 @@ final class _CompiledLiveTarget {
   final _pp.Parser<dynamic> instrumentedTarget;
   final bool optimized;
   final bool labeledOnly;
+  final bool hasLabeledParsers;
   final List<Map<String, Object?>> fatalErrors;
   final Map<String, Object?> liveReflection;
   final List<_NodeMeta> metaById;
@@ -1091,6 +1093,7 @@ final class _CompiledLiveTarget {
         'totalSteps': 0,
         'optimized': optimized,
         'labeledOnly': labeledOnly,
+        'hasLabeledParsers': hasLabeledParsers,
         'hasOpaque': false,
         'skippedActionKinds': const <String>[],
         'fatalErrors': fatalErrors,
@@ -1212,6 +1215,7 @@ final class _CompiledLiveTarget {
       'totalSteps': session.steps,
       'optimized': optimized,
       'labeledOnly': labeledOnly,
+      'hasLabeledParsers': hasLabeledParsers,
       'hasOpaque': false,
       'skippedActionKinds': const <String>[],
       if (cleanDurationMicros != null) 'durationMicros': cleanDurationMicros,
@@ -1303,6 +1307,7 @@ _CompiledLiveTarget _compileLiveTarget(
     instrumentedTarget: instrumented,
     optimized: optimized,
     labeledOnly: effectiveLabeledOnly,
+    hasLabeledParsers: hasAnyLabel,
     fatalErrors: fatalErrors,
     liveReflection: liveReflection,
     metaById: metaById,

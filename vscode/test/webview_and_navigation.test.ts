@@ -5,7 +5,11 @@ import * as vm from 'node:vm';
 import { describe, it } from 'node:test';
 
 import { buildCodeLensSpecs } from '../src/codeLensFormat';
-import { findRuleAtPosition, findTargetAtPosition } from '../src/cursorMatch';
+import {
+  findExplicitTargetAtPosition,
+  findRuleAtPosition,
+  findTargetAtPosition,
+} from '../src/cursorMatch';
 import {
   buildDartDebugLaunchConfiguration,
   clampMaxDebugSteps,
@@ -14,10 +18,28 @@ import {
 } from '../src/debugLaunchConfig';
 import { buildRecommendationDiagnosticSpecs } from '../src/diagnosticSpecs';
 import {
+  buildInspectorProperties,
+  INSPECTOR_GROUP_IDS,
+  InspectorExpansionState,
+} from '../src/inspectorExpansion';
+import {
+  collectVisibleStandaloneParsers,
+  formatWorkspaceFileLabel,
+  isEmptyInspectResult,
+  isExcludedWorkspaceDartPath,
+  looksLikePetitParserDefinitionFile,
+} from '../src/parsersTreeCore';
+import {
   canConfigureFactoryForReason,
   evaluateLiveAccess,
   sanitizeLiveFactories,
 } from '../src/livePolicy';
+import {
+  canShowAllRailroadParsers,
+  RailroadPanelState,
+  reconcileRailroadState,
+  resolveRailroadOpenState,
+} from '../src/railroadCore';
 import {
   buildDependenciesHtml,
   buildRailroadHtml,
@@ -344,6 +366,18 @@ describe('findRuleAtPosition and findTargetAtPosition cursor synchronization', (
     assert.equal(
       findRuleAtPosition(sampleInspect, '/repo/lib/calc.dart', 10),
       null,
+    );
+    assert.equal(
+      findExplicitTargetAtPosition(sampleInspect, '/repo/lib/calc.dart', 10),
+      null,
+    );
+    assert.deepEqual(
+      findTargetAtPosition(sampleInspect, '/repo/lib/calc.dart', 10),
+      {
+        filePath: '/repo/lib/calc.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'start',
+      },
     );
   });
 });
@@ -1354,6 +1388,13 @@ class MockElement {
 
 function matchesSimpleSelector(el: MockElement, selector: string): boolean {
   const s = selector.trim();
+  const tagClassMatch = /^([a-zA-Z0-9-]+)\.([a-zA-Z0-9_-]+)$/.exec(s);
+  if (tagClassMatch) {
+    return (
+      el.tagName === tagClassMatch[1].toUpperCase() &&
+      el.classList.contains(tagClassMatch[2])
+    );
+  }
   if (s.startsWith('.')) {
     return el.classList.contains(s.slice(1));
   }
@@ -1429,6 +1470,38 @@ function bootWebviewBundle(params: {
         while ((dataMatch = dataAttrRegex.exec(attrs)) !== null) {
           svg.setAttribute(dataMatch[1], dataMatch[2]);
         }
+      }
+      // Parse nested elements for simple SVG fixtures (e.g. `<g><text>...</text></g>`).
+      const stack: MockElement[] = [svg];
+      const tokenRegex = /<(\/)?([a-zA-Z0-9-]+)([^>]*?)(\/)?>|([^<]+)/g;
+      let tok: RegExpExecArray | null;
+      let insideSvg = false;
+      while ((tok = tokenRegex.exec(markup)) !== null) {
+        const [, isClose, tagName, rawAttrs = '', selfClose, text] = tok;
+        if (text !== undefined) {
+          if (insideSvg && stack.length > 0 && text.trim().length > 0) {
+            stack[stack.length - 1].textContent += text;
+          }
+          continue;
+        }
+        const lowerTag = tagName.toLowerCase();
+        if (lowerTag === 'svg') {
+          insideSvg = !isClose && !selfClose;
+          continue;
+        }
+        if (!insideSvg) continue;
+        if (isClose) {
+          if (stack.length > 1) stack.pop();
+          continue;
+        }
+        const el = new MockElement(lowerTag);
+        const attrRegex = /\b([a-zA-Z0-9:-]+)="([^"]*)"/g;
+        let attrMatch: RegExpExecArray | null;
+        while ((attrMatch = attrRegex.exec(rawAttrs)) !== null) {
+          el.setAttribute(attrMatch[1], attrMatch[2]);
+        }
+        stack[stack.length - 1].appendChild(el);
+        if (!selfClose) stack.push(el);
       }
       return {
         documentElement: markup.includes('<svg') ? svg : null,
@@ -1597,6 +1670,7 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     const pkgPath = path.resolve(__dirname, '..', 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
       contributes: {
+        viewsWelcome?: Array<{ view: string; contents: string }>;
         commands: Array<{
           command: string;
           icon?: string;
@@ -1607,6 +1681,19 @@ describe('Run location formatting, sortable table helpers, and package.json edit
         menus: Record<string, Array<{ command?: string; submenu?: string; when?: string; group?: string }>>;
       };
     };
+
+    for (const welcome of pkg.contributes.viewsWelcome ?? []) {
+      assert.equal(
+        welcome.contents.includes('**'),
+        false,
+        `Unexpected "**" in viewsWelcome for ${welcome.view}`,
+      );
+      assert.equal(
+        welcome.contents.includes('`'),
+        false,
+        `Unexpected backtick in viewsWelcome for ${welcome.view}`,
+      );
+    }
 
     const commands = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
     const editorTitle = pkg.contributes.menus['editor/title'] ?? [];
@@ -1632,10 +1719,12 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.pin' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.exportSvg' && !m.group?.startsWith('navigation')));
 
-    // Parser Inspector: Pin/Unpin in view/title, workspace scan removed
+    // Parser Inspector: Pin/Unpin in view/title, workspace scan and filter removed
     assert.equal(commands.get('petitparser.parserInspector.pin')?.title, 'Pin');
     assert.equal(commands.get('petitparser.parserInspector.unpin')?.title, 'Unpin');
     assert.equal(commands.has('petitparser.scanWorkspaceParsers'), false);
+    assert.equal(commands.has('petitparser.filterParsers'), false);
+    assert.equal(commands.has('petitparser.clearParsersFilter'), false);
     const viewTitle = pkg.contributes.menus['view/title'] ?? [];
     assert.ok(viewTitle.some((m) => m.command === 'petitparser.parserInspector.pin' && m.group?.startsWith('navigation')));
     assert.ok(viewTitle.some((m) => m.command === 'petitparser.parserInspector.unpin' && m.group?.startsWith('navigation')));
@@ -1674,6 +1763,17 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     ]);
     assert.equal(commands.has('petitparser.generateSample'), false);
     assert.equal(commands.has('petitparser.openPlay'), false);
+
+    // Parsers view/item/context enables Railroad on file items too
+    const treeItemMenu = pkg.contributes.menus['view/item/context'] ?? [];
+    const railroadTreeItem = treeItemMenu.find(
+      (m) => m.command === 'petitparser.openRailroad',
+    );
+    assert.ok(railroadTreeItem !== undefined);
+    assert.equal(
+      railroadTreeItem.when,
+      'view == petitparser.parsers && viewItem =~ /^(file|grammar|parser|standalone)$/',
+    );
   });
 });
 
@@ -1700,21 +1800,31 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(html.includes('@container (min-width: 540px)'));
     assert.ok(html.includes('container-type: inline-size;'));
     assert.ok(html.includes('height: 100%;'));
-    // Verify Debug controls appear directly before active step body (no progress chart or orange note)
+    // Verify Debug layout: controls -> progress (max-width: 600px) -> top-aligned step body
     assert.equal(html.includes('id="run-dbg-note"'), false);
-    assert.equal(html.includes('id="run-dbg-progress-section"'), false);
-    assert.ok(html.includes('id="run-progress-chart"'));
-    assert.ok(html.includes('id="run-progress-step"'));
+    assert.equal(html.includes('id="run-tab-progress"'), false);
+    assert.ok(html.includes('max-width: 600px;'));
     assert.ok(
       html.indexOf('id="run-dbg-controls"') <
+        html.indexOf('id="run-dbg-progress"'),
+    );
+    assert.ok(
+      html.indexOf('id="run-dbg-progress"') <
         html.indexOf('id="run-dbg-body"'),
     );
-    // Sticky header table uses border-collapse: separate and flush scrollports
+    // Sticky header table uses border-collapse: separate, flush scrollports, and horizontal overflow
     assert.ok(SHARED_WEBVIEW_CSS.includes('border-collapse: separate;'));
     assert.ok(SHARED_WEBVIEW_CSS.includes('z-index: 2;'));
+    assert.ok(SHARED_WEBVIEW_CSS.includes('min-width: 100%;'));
+    assert.ok(SHARED_WEBVIEW_CSS.includes('width: max-content;'));
+    assert.ok(SHARED_WEBVIEW_CSS.includes('white-space: nowrap;'));
     assert.ok(html.includes('pp-panel-scroll-flush'));
+    assert.equal(html.includes('pp-row-clickable'), false);
+    assert.ok(html.includes('id="run-content-diagnose" tabindex="0"'));
+    assert.ok(html.includes('id="run-content-profile" tabindex="0"'));
+    assert.ok(html.includes('id="run-content-backtrack" tabindex="0"'));
 
-    // Tab order: Result, Debug, Trace, Diagnose, Profile, Backtrack, Progress
+    // Tab order: Result, Debug, Trace, Diagnose, Profile, Backtrack
     const tabMatches = [...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(tabMatches, [
       'result',
@@ -1723,7 +1833,6 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       'diagnose',
       'profile',
       'backtrack',
-      'progress',
     ]);
     // Every tab button carries a minimal tooltip
     for (const tabId of tabMatches) {
@@ -1799,6 +1908,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         totalSteps: 5,
         optimized: false,
         labeledOnly: true,
+        hasLabeledParsers: true,
         hasOpaque: false,
         skippedActionKinds: ['.map'],
         fatalErrors: [],
@@ -1894,7 +2004,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         heatmap: [{ start: 0, end: 3, intensity: 2, redundantVisits: 3 }],
         progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
         progressSvg:
-          '<svg viewBox="0 0 560 180" data-vb-w="560" data-vb-h="180" data-pad-left="44" data-pad-right="16" data-pad-top="16" data-pad-bottom="28" data-max-step="2" data-max-pos="3"></svg>',
+          '<svg viewBox="0 0 560 160" data-vb-w="560" data-vb-h="160" data-pad-left="44" data-pad-right="16" data-pad-top="14" data-pad-bottom="14" data-max-step="2" data-max-pos="3"></svg>',
         debugSteps: [
           {
             index: 0,
@@ -1969,7 +2079,9 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(resultContainer.querySelector('[role="tree"]'), null);
     assert.equal(resultContainer.textContent.includes('Record(3)'), false);
 
-    // Labeled productions toggle in header posts setLabeledOnly
+    // Labeled toggle is visible when parser has labeled boundaries
+    assert.equal(env.byId.get('run-labeled-only')?.hidden, false);
+    // Labeled parsers toggle in header posts setLabeledOnly
     env.byId.get('run-labeled-only')!.dispatch('click');
     assert.equal(
       env.byId.get('run-labeled-only')?.getAttribute('aria-checked'),
@@ -2024,16 +2136,44 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(traceContainer.querySelectorAll('.pp-bp-gutter').length, 0);
     assert.ok(traceContainer.querySelectorAll('.pp-status-icon-ok').length >= 2);
     assert.ok(traceContainer.querySelectorAll('.pp-row-actions').length >= 2);
-    assert.equal(
-      traceContainer.querySelector('.pp-trace-row')?.title,
-      'Open in debugger',
-    );
+    const traceRows = traceContainer.querySelectorAll('.pp-trace-row');
+    assert.ok(traceRows.length >= 2);
+    for (const row of traceRows) {
+      assert.equal(row.title, '');
+    }
+    const parentTraceRow = traceRows[0];
+    const leafTraceRow = traceRows[1];
+    assert.equal(parentTraceRow.classList.contains('pp-trace-row-static'), false);
+    assert.equal(leafTraceRow.classList.contains('pp-trace-row-static'), true);
+    // Clicking a parent Trace row toggles expand/collapse without navigating to Debug
+    parentTraceRow.dispatch('click');
+    assert.equal(traceTwisties[0].getAttribute('aria-expanded'), 'false');
+    assert.equal(env.byId.get('run-tab-trace')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'false');
+    parentTraceRow.dispatch('click');
+    assert.equal(traceTwisties[0].getAttribute('aria-expanded'), 'true');
+    assert.equal(env.byId.get('run-tab-trace')?.getAttribute('aria-selected'), 'true');
+    // Clicking a leaf Trace row does not navigate to Debug
+    leafTraceRow.dispatch('click');
+    assert.equal(env.byId.get('run-tab-trace')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'false');
     assert.ok(traceContainer.textContent.includes('1:1–4 · 30 µs'));
     assert.ok(traceContainer.textContent.includes('1:1–2 · 12 µs → 1'));
     assert.equal(traceContainer.textContent.includes('line 1, col'), false);
     assert.equal(traceContainer.textContent.includes('truncated'), false);
+    // Clicking the hover-only Debug action button still opens the Debug tab
+    const traceDebugBtn = traceRows[0]
+      .querySelectorAll('.pp-row-action-btn')
+      .find((b) => b.title === 'Open in debugger');
+    assert.ok(traceDebugBtn !== undefined);
+    traceDebugBtn.dispatch('click');
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
+    // Switch back to Trace tab before continuing
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-trace'),
+    });
 
-    // Switch to Profile tab: responsive bar chart column, hover-only actions, clickable rows, default Time desc sort
+    // Switch to Profile tab: responsive bar chart column, hover-only actions, non-clickable rows, default Time desc sort
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-profile'),
     });
@@ -2045,14 +2185,23 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       profileTable.querySelectorAll('.pp-sort-btn')[1].title,
       'Sort by Calls',
     );
-    assert.ok(
-      profileTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    assert.equal(
+      profileTable.tBodies[0].rows[0].className.includes('pp-row-clickable'),
+      false,
     );
+    assert.equal(profileTable.tBodies[0].rows[0].title, '');
     assert.equal(
       profileTable.tHead?.rows[0]?.cells[5]?.getAttribute('aria-sort'),
       'descending',
     );
+    const beforeProfileRowClick = env.postedMessages.length;
     profileTable.tBodies[0].rows[0].dispatch('click');
+    assert.equal(env.postedMessages.length, beforeProfileRowClick);
+    const profileCodeBtn = profileTable.tBodies[0].rows[0]
+      .querySelectorAll('.pp-row-action-btn')
+      .find((b) => b.title.startsWith('Open in code editor'));
+    assert.ok(profileCodeBtn !== undefined);
+    profileCodeBtn.dispatch('click');
     assert.equal(
       (env.postedMessages[env.postedMessages.length - 1] as Record<string, unknown>).type,
       'jumpToSpan',
@@ -2065,7 +2214,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const profileRowsDesc = profileTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
     assert.deepEqual(profileRowsDesc, ['number', 'start']);
 
-    // Switch to Diagnose tab: middle-ellipsized production stack with full tooltip, clickable rows & hover icons
+    // Switch to Diagnose tab: middle-ellipsized production stack with full tooltip, non-clickable rows & hover icons
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-diagnose'),
     });
@@ -2074,9 +2223,22 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(diagContainer.textContent.includes('start → … → number'));
     const diagTable = diagContainer.querySelector('table')!;
     assert.equal(diagTable.querySelectorAll('.pp-row-actions').length, 2);
-    assert.ok(diagTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
-    assert.ok(
-      diagTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    assert.equal(
+      diagTable.tBodies[0].rows[0].className.includes('pp-row-clickable'),
+      false,
+    );
+    assert.equal(diagTable.tBodies[0].rows[0].title, '');
+    const beforeDiagRowClick = env.postedMessages.length;
+    diagTable.tBodies[0].rows[0].dispatch('click');
+    assert.equal(env.postedMessages.length, beforeDiagRowClick);
+    const diagCodeBtn = diagTable.tBodies[0].rows[0]
+      .querySelectorAll('.pp-row-action-btn')
+      .find((b) => b.title.startsWith('Open in code editor'));
+    assert.ok(diagCodeBtn !== undefined);
+    diagCodeBtn.dispatch('click');
+    assert.equal(
+      (env.postedMessages[env.postedMessages.length - 1] as Record<string, unknown>).type,
+      'jumpToSpan',
     );
     const firstStackCell = diagTable.tBodies[0].rows[0].cells[3];
     assert.equal(firstStackCell.textContent, 'start → … → number');
@@ -2091,7 +2253,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     diagDebugBtn.dispatch('click');
     assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
 
-    // Switch to Backtrack tab: heatmap renders in shared input box, hover icons & clickable rows
+    // Switch to Backtrack tab: heatmap renders in shared input box, hover icons & non-clickable rows
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-backtrack'),
     });
@@ -2102,9 +2264,22 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(btTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.ok(btTable.textContent.includes('Max at Position'));
     assert.equal(btTable.textContent.includes('Max @ Offset'), false);
-    assert.ok(btTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
-    assert.ok(
-      btTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    assert.equal(
+      btTable.tBodies[0].rows[0].className.includes('pp-row-clickable'),
+      false,
+    );
+    assert.equal(btTable.tBodies[0].rows[0].title, '');
+    const beforeBtRowClick = env.postedMessages.length;
+    btTable.tBodies[0].rows[0].dispatch('click');
+    assert.equal(env.postedMessages.length, beforeBtRowClick);
+    const btCodeBtn = btTable.tBodies[0].rows[0]
+      .querySelectorAll('.pp-row-action-btn')
+      .find((b) => b.title.startsWith('Open in code editor'));
+    assert.ok(btCodeBtn !== undefined);
+    btCodeBtn.dispatch('click');
+    assert.equal(
+      (env.postedMessages[env.postedMessages.length - 1] as Record<string, unknown>).type,
+      'jumpToSpan',
     );
     assert.equal(
       btTable.tHead?.rows[0]?.cells[1]?.getAttribute('aria-sort'),
@@ -2118,37 +2293,31 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const btRowsDesc = btTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
     assert.deepEqual(btRowsDesc, ['number', 'expr']);
 
-    // Switch to Progress tab: scrubbable SVG chart, synchronized cursor & step bar, and backdrop highlight
+    // Switch to Debug tab: verify embedded scrubbable Progress chart, cursor sync, and backdrop highlight
     env.byId.get('run-tablist')!.dispatch('click', {
-      target: env.byId.get('run-tab-progress'),
+      target: env.byId.get('run-tab-debug'),
     });
-    const progressChart = env.byId.get('run-progress-chart')!;
-    const progressStep = env.byId.get('run-progress-step')!;
-    assert.equal(progressChart.hidden, false);
-    assert.equal(progressChart.title, 'Click or drag to scrub steps');
-    assert.equal(env.byId.get('run-progress-empty')?.hidden, true);
-    assert.equal(progressStep.hidden, false);
-    const progressSvg = progressChart.querySelector('svg')!;
+    const dbgProgress = env.byId.get('run-dbg-progress')!;
+    const dbgProgressWrap = env.byId.get('run-dbg-progress-wrap')!;
+    assert.equal(dbgProgress.hidden, false);
+    assert.equal(dbgProgress.title, 'Click or drag to scrub steps');
+    assert.equal(env.byId.get('run-dbg-scroll')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-body')?.hidden, false);
+    const progressSvg = dbgProgressWrap.querySelector('svg')!;
     assert.ok(progressSvg.classList.contains('pp-progress-scrubbable'));
     assert.ok(progressSvg.querySelector('.pp-prog-cursor-line') !== null);
     assert.ok(progressSvg.querySelector('.pp-prog-cursor-dot') !== null);
-    assert.ok(progressStep.textContent.includes('1 / 2'));
-    assert.ok(progressStep.textContent.includes('start'));
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('1 / 2'));
+    assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('start'));
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
 
     // Scrub chart toward step 2 (right edge of plot area: padLeft=44, plotW=500)
     progressSvg.clientWidth = 560;
-    progressSvg.clientHeight = 180;
+    progressSvg.clientHeight = 160;
     progressSvg.dispatch('pointerdown', { clientX: 544, pointerId: 1 });
-    assert.ok(progressStep.textContent.includes('2 / 2'));
-    assert.ok(progressStep.textContent.includes('number'));
-    assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
-
-    // Clicking Open in Debugger icon on Progress step bar switches to Debug tab
-    const progDebugBtn = progressStep.querySelectorAll('.pp-row-action-btn')[0];
-    progDebugBtn.dispatch('click');
-    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
     assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
+    assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('number'));
+    assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
 
     // Re-running preserves user sort preference on Profile (Calls descending) and enables Clear/History
     env.byId.get('run-input')!.value = '99';
@@ -2193,6 +2362,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         totalSteps: 2,
         optimized: false,
         labeledOnly: true,
+        hasLabeledParsers: true,
         hasOpaque: false,
         skippedActionKinds: [],
         fatalErrors: [],
@@ -2251,34 +2421,31 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-result'),
     });
-    assert.ok(
-      env.byId.get('run-content-result')!.querySelector('.pp-inline-table-wrap') !==
-        null,
-    );
-    // Debug tab shows empty state when debugSteps is empty (no progress chart)
+    const inlineTableWrap = env.byId
+      .get('run-content-result')!
+      .querySelector('.pp-inline-table-wrap');
+    assert.ok(inlineTableWrap !== null);
+    assert.equal(inlineTableWrap.getAttribute('tabindex'), '0');
+    // Debug tab shows read-only Progress chart and empty message when debugSteps is empty
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
     assert.equal(env.byId.get('run-dbg-controls')?.hidden, true);
     assert.equal(env.byId.get('run-dbg-body')?.hidden, true);
     assert.equal(env.byId.get('run-dbg-empty')?.hidden, false);
-    // Progress tab shows read-only SVG when debugSteps is empty
-    env.byId.get('run-tablist')!.dispatch('click', {
-      target: env.byId.get('run-tab-progress'),
-    });
-    assert.equal(env.byId.get('run-progress-chart')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-scroll')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-progress')?.hidden, false);
     assert.equal(
-      env.byId.get('run-progress-chart')?.getAttribute('title'),
+      env.byId.get('run-dbg-progress')?.getAttribute('title'),
       null,
     );
     assert.equal(
       env.byId
-        .get('run-progress-chart')
+        .get('run-dbg-progress-wrap')
         ?.querySelector('svg')
         ?.classList.contains('pp-progress-scrubbable'),
       false,
     );
-    assert.equal(env.byId.get('run-progress-step')?.hidden, true);
 
     // Partial match highlights matched (green) + trailing (yellow) directly in backdrop
     env.byId.get('run-tablist')!.dispatch('click', {
@@ -2307,7 +2474,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         abortedByStepBudget: false,
         totalSteps: 2,
         optimized: false,
-        labeledOnly: true,
+        labeledOnly: false,
+        hasLabeledParsers: false,
         hasOpaque: true,
         skippedActionKinds: [],
         fatalErrors: [],
@@ -2326,6 +2494,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     });
     assert.equal(backdrop.querySelector('.pp-hl-matched')?.textContent, '99');
     assert.equal(backdrop.querySelector('.pp-hl-trailing')?.textContent, 'xyz');
+    assert.equal(env.byId.get('run-labeled-only')?.hidden, true);
     assert.ok(env.byId.get('run-mode-static')?.title.includes('opaque'));
 
     // Failure on empty input highlights EOF failure marker cleanly in backdrop
@@ -2356,6 +2525,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         totalSteps: 1,
         optimized: false,
         labeledOnly: true,
+        hasLabeledParsers: true,
         hasOpaque: false,
         skippedActionKinds: [],
         fatalErrors: [],
@@ -2402,6 +2572,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         totalSteps: 2,
         optimized: false,
         labeledOnly: true,
+        hasLabeledParsers: true,
         hasOpaque: false,
         skippedActionKinds: [],
         fatalErrors: [],
@@ -2449,6 +2620,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         totalSteps: 2,
         optimized: false,
         labeledOnly: true,
+        hasLabeledParsers: true,
         hasOpaque: false,
         skippedActionKinds: [],
         fatalErrors: [],
@@ -2485,13 +2657,13 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(backdrop.querySelector('.pp-hl-fail-eof') !== null);
     assert.equal(backdrop.textContent, '1+\n2');
 
-    // Progress tab shows empty state when progressSvg is empty
+    // Debug tab hides progress container when progressSvg is empty
     env.byId.get('run-tablist')!.dispatch('click', {
-      target: env.byId.get('run-tab-progress'),
+      target: env.byId.get('run-tab-debug'),
     });
-    assert.equal(env.byId.get('run-progress-empty')?.hidden, false);
-    assert.equal(env.byId.get('run-progress-chart')?.hidden, true);
-    assert.equal(env.byId.get('run-progress-step')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-progress')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-scroll')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-empty')?.hidden, false);
 
     // Tiny nonzero Profile bar counts stay visible (minimum sliver >= 1.5)
     env.byId.get('run-tablist')!.dispatch('click', {
@@ -2504,7 +2676,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(Number.parseFloat(tinyBars[1].getAttribute('width') ?? '0') >= 1.5);
   });
 
-  it('dist/webview/run.js restores persisted progress tab directly', () => {
+  it('dist/webview/run.js migrates persisted legacy progress tab to debug tab', () => {
     const html = buildRunHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n1b',
@@ -2515,8 +2687,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       bundlePath: path.join(distWebviewDir, 'run.js'),
       persistedState: { tab: 'progress', history: [] },
     });
-    assert.equal(env.byId.get('run-tab-progress')?.getAttribute('aria-selected'), 'true');
-    assert.equal(env.byId.get('run-panel-progress')?.hidden, false);
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('run-panel-debug')?.hidden, false);
   });
 
   it('dist/webview/railroad.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {
@@ -2559,6 +2731,57 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
 
     env.sendMessage({ type: 'resetZoom' });
     assert.equal(renderedSvg?.style.width, '2000px');
+
+    // Multi-grammar highlightParser matches both data-grammar and data-rule
+    env.sendMessage({
+      type: 'data',
+      state: {
+        filePath: '/repo/multi.dart',
+        allRules: true,
+        pinned: false,
+      },
+      railroad: {
+        targetKind: 'file',
+        allRules: true,
+        svg:
+          '<svg viewBox="0 0 400 200">' +
+          '<g class="pp-rr-rule-section" data-grammar="GrammarA" data-rule="start"><text class="pp-rr-rule-title" data-grammar="GrammarA" data-rule="start">GrammarA.start</text></g>' +
+          '<g class="pp-rr-rule-section" data-grammar="GrammarB" data-rule="start"><text class="pp-rr-rule-title" data-grammar="GrammarB" data-rule="start">GrammarB.start</text></g>' +
+          '</svg>',
+        width: 400,
+        height: 200,
+        originSpans: {},
+      },
+    });
+    env.sendMessage({
+      type: 'highlightParser',
+      grammarName: 'GrammarB',
+      ruleName: 'start',
+      state: {
+        filePath: '/repo/multi.dart',
+        ruleName: 'start',
+        allRules: true,
+        pinned: false,
+      },
+    });
+    const sections = env.byId
+      .get('canvas-railroad')!
+      .querySelectorAll('g.pp-rr-rule-section');
+    assert.equal(sections.length, 2);
+    assert.equal(sections[0].classList.contains('pp-active-rule'), false);
+    assert.equal(sections[1].classList.contains('pp-active-rule'), true);
+
+    // Clicking a qualified grammar title includes grammarName in jumpToParser
+    env.byId.get('canvas-railroad')!.dispatch('click', {
+      target: sections[0].querySelector('text')!,
+    });
+    const lastPost = env.postedMessages[env.postedMessages.length - 1] as Record<
+      string,
+      unknown
+    >;
+    assert.equal(lastPost.type, 'jumpToParser');
+    assert.equal(lastPost.grammarName, 'GrammarA');
+    assert.equal(lastPost.ruleName, 'start');
   });
 
   it('dist/webview/dependencies.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {
@@ -2605,5 +2828,512 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
 
     env.sendMessage({ type: 'resetZoom' });
     assert.equal(renderedSvg?.style.width, '1800px');
+  });
+});
+
+describe('ParserInspector expansion state preservation', () => {
+  it('keeps stable distinct IDs and preserves expand/collapse overrides over defaults', () => {
+    const ids = Object.values(INSPECTOR_GROUP_IDS);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.deepEqual(ids, [
+      'inspector:first',
+      'inspector:follow',
+      'inspector:incoming',
+      'inspector:outgoing',
+      'inspector:parametrized-callsites',
+    ]);
+
+    const expansion = new InspectorExpansionState();
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.first), false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.follow), false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.incoming), false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.outgoing), false);
+    assert.equal(
+      expansion.isExpanded(INSPECTOR_GROUP_IDS.parametrizedCallSites, true),
+      true,
+    );
+
+    expansion.setExpanded(INSPECTOR_GROUP_IDS.first, true);
+    expansion.setExpanded(INSPECTOR_GROUP_IDS.outgoing, true);
+    expansion.setExpanded(INSPECTOR_GROUP_IDS.parametrizedCallSites, false);
+
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.first), true);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.follow), false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.incoming), false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.outgoing), true);
+    assert.equal(
+      expansion.isExpanded(INSPECTOR_GROUP_IDS.parametrizedCallSites, true),
+      false,
+    );
+
+    expansion.setExpanded(INSPECTOR_GROUP_IDS.first, false);
+    assert.equal(expansion.isExpanded(INSPECTOR_GROUP_IDS.first, true), false);
+  });
+
+  it('builds top-level one-word properties in canonical order', () => {
+    const props = buildInspectorProperties({
+      ok: true,
+      grammarName: 'CalcGrammar',
+      ruleName: 'expr',
+      displayName: 'CalcGrammar.expr',
+      returnType: 'Parser<int>',
+      isNullable: false,
+      isReachableFromStart: true,
+      isCyclic: true,
+      isLeftRecursive: false,
+      leftRecursionCycle: [],
+      hasOpaque: false,
+      callees: ['number'],
+      callers: ['start'],
+      callSites: [],
+      firstSet: [],
+      followSet: [],
+    });
+    assert.deepEqual(
+      props.map((p) => p.label),
+      ['Name', 'Type', 'Nullable', 'Recursion', 'Reachable', 'Fidelity'],
+    );
+    assert.equal(props[0].value, 'CalcGrammar.expr()');
+    assert.equal(props[1].value, 'Parser<int>');
+    assert.equal(props[2].value, 'No');
+    assert.equal(props[3].value, 'Cyclic (↻)');
+    assert.equal(props[4].value, 'Yes');
+    assert.equal(props[4].tooltip, 'Reachable from start()');
+    assert.equal(props[5].value, 'Complete static model');
+
+    const fallbackProps = buildInspectorProperties({
+      ok: true,
+      grammarName: 'CalcGrammar',
+      ruleName: 'raw',
+      displayName: 'CalcGrammar.raw',
+      isNullable: true,
+      isReachableFromStart: false,
+      isCyclic: false,
+      isLeftRecursive: false,
+      leftRecursionCycle: [],
+      hasOpaque: true,
+      callees: [],
+      callers: [],
+      callSites: [],
+      firstSet: [],
+      followSet: [],
+    });
+    assert.equal(fallbackProps[1].value, 'Parser<dynamic>');
+    assert.equal(fallbackProps[2].value, 'Yes (ε)');
+    assert.equal(fallbackProps[4].value, 'No (unreachable)');
+    assert.equal(fallbackProps[5].value, 'Contains OpaqueParser (conservative)');
+  });
+});
+
+describe('ParsersTreeView workspace file helpers', () => {
+  it('excludes test, build, and tool directories relative to workspace root', () => {
+    const roots = ['/repo'];
+    assert.equal(isExcludedWorkspaceDartPath('/repo/lib/grammar.dart', roots), false);
+    assert.equal(isExcludedWorkspaceDartPath('/repo/lib/test.dart', roots), false);
+    assert.equal(isExcludedWorkspaceDartPath('/repo/test/grammar_test.dart', roots), true);
+    assert.equal(isExcludedWorkspaceDartPath('/repo/.dart_tool/out.dart', roots), true);
+    assert.equal(isExcludedWorkspaceDartPath('/repo/build/gen.dart', roots), true);
+    assert.equal(isExcludedWorkspaceDartPath('/repo/pkg/test/a.dart', roots), true);
+  });
+
+  it('formats single-root, multi-root, and outside-workspace file labels cleanly', () => {
+    assert.deepEqual(
+      formatWorkspaceFileLabel('/repo/lib/src/json/definition.dart', ['/repo']),
+      {
+        label: 'definition.dart',
+        description: 'lib/src/json',
+        sortKey: 'lib/src/json/definition.dart',
+      },
+    );
+    assert.deepEqual(formatWorkspaceFileLabel('/repo/main.dart', ['/repo']), {
+      label: 'main.dart',
+      description: '',
+      sortKey: 'main.dart',
+    });
+    assert.deepEqual(
+      formatWorkspaceFileLabel('/ws/pkg_a/lib/g.dart', ['/ws/pkg_a', '/ws/pkg_b']),
+      {
+        label: 'g.dart',
+        description: 'pkg_a/lib',
+        sortKey: 'pkg_a/lib/g.dart',
+      },
+    );
+    assert.deepEqual(
+      formatWorkspaceFileLabel('/other/dir/custom.dart', ['/repo']),
+      {
+        label: 'custom.dart',
+        description: 'dir',
+        sortKey: '/other/dir/custom.dart',
+      },
+    );
+  });
+
+  it('detects empty inspect results and deduplicates standalone parsers promoted into implicit grammars', () => {
+    const empty: InspectGrammarResult = {
+      libraryPath: '/repo/lib/empty.dart',
+      contextRoot: '/repo',
+      resolvedDependencies: [],
+      grammars: [],
+      standaloneParsers: [],
+    };
+    assert.equal(isEmptyInspectResult(empty), true);
+
+    const inspect: InspectGrammarResult = {
+      libraryPath: '/repo/lib/uri.dart',
+      contextRoot: '/repo',
+      resolvedDependencies: [],
+      grammars: [
+        {
+          name: 'uri',
+          filePath: '/repo/lib/uri.dart',
+          isMixin: false,
+          isAbstract: false,
+          isImplicit: true,
+          hasExternalMixin: false,
+          declarationSpan: { filePath: '/repo/lib/uri.dart', offset: 10, length: 3 },
+          skippedActionKinds: [],
+          rules: [
+            {
+              name: 'uri',
+              displayName: 'uri.uri',
+              isNullable: false,
+              isReachableFromStart: true,
+              isCyclic: false,
+              isLeftRecursive: false,
+              hasOpaque: false,
+              isDeclaredHere: true,
+              isOverride: false,
+              callers: [],
+              callees: [],
+              definitionSpan: { filePath: '/repo/lib/uri.dart', offset: 10, length: 3 },
+            },
+          ],
+          parametrizedParsers: [],
+        },
+      ],
+      standaloneParsers: [
+        {
+          name: 'uri',
+          kind: 'topLevelVariable',
+          filePath: '/repo/lib/uri.dart',
+          span: { filePath: '/repo/lib/uri.dart', offset: 10, length: 3 },
+          nodeCount: 4,
+          hasOpaque: false,
+          skippedActionKinds: [],
+        },
+        {
+          name: 'helper',
+          kind: 'topLevelVariable',
+          filePath: '/repo/lib/uri.dart',
+          span: { filePath: '/repo/lib/uri.dart', offset: 80, length: 6 },
+          nodeCount: 2,
+          hasOpaque: false,
+          skippedActionKinds: [],
+        },
+        {
+          name: 'helper',
+          kind: 'topLevelVariable',
+          filePath: '/repo/lib/uri.dart',
+          span: { filePath: '/repo/lib/uri.dart', offset: 80, length: 6 },
+          nodeCount: 2,
+          hasOpaque: false,
+          skippedActionKinds: [],
+        },
+      ],
+    };
+    assert.equal(isEmptyInspectResult(inspect), false);
+    const visible = collectVisibleStandaloneParsers(inspect);
+    assert.deepEqual(
+      visible.map((s) => s.name),
+      ['helper'],
+    );
+  });
+
+  it('distinguishes parser definition files from doc-comment, AST, and consumer files', () => {
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        /// Example:
+        /// \`\`\`dart
+        /// import 'package:petitparser/stream.dart';
+        /// \`\`\`
+        library;
+        export 'src/foo.dart';
+      `),
+      false,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        const s = 'extends GrammarDefinition';
+      `),
+      false,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        import 'package:petitparser/petitparser.dart';
+        class Node { final Token token; Node(this.token); }
+      `),
+      false,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        import 'package:petitparser/petitparser.dart';
+        dynamic evalString(Parser<List<dynamic>> parser, String input) =>
+            parser.parse(input).value;
+      `),
+      false,
+    );
+
+    assert.equal(
+      looksLikePetitParserDefinitionFile(
+        `class G extends GrammarDefinition { @override Parser start() => any(); }`,
+      ),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(
+        `mixin M on GrammarDefinition { Parser a() => char('a'); }`,
+      ),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(
+        `final b = ExpressionBuilder<int>();`,
+      ),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        import 'package:petitparser/petitparser.dart';
+        final Parser<String> p = _def.build();
+      `),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        import 'package:petitparser/petitparser.dart';
+        final uri = seq2(_scheme, _path);
+      `),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        part of 'grammar.dart';
+        Parser expr() => digit().plus();
+      `),
+      true,
+    );
+  });
+});
+
+describe('railroadCore state transitions', () => {
+  const baseState: RailroadPanelState = {
+    filePath: '/repo/lib/calc.dart',
+    allRules: false,
+    pinned: false,
+  };
+
+  const multiInspect: InspectGrammarResult = {
+    libraryPath: '/repo/lib/multi.dart',
+    contextRoot: '/repo',
+    resolvedDependencies: [],
+    standaloneParsers: [
+      {
+        name: 'extra',
+        kind: 'topLevelVariable',
+        filePath: '/repo/lib/multi.dart',
+        span: { filePath: '/repo/lib/multi.dart', offset: 200, length: 5 },
+        nodeCount: 1,
+        hasOpaque: false,
+        skippedActionKinds: [],
+      },
+    ],
+    grammars: [
+      {
+        name: 'GrammarA',
+        filePath: '/repo/lib/multi.dart',
+        isMixin: false,
+        isAbstract: false,
+        hasExternalMixin: false,
+        declarationSpan: {
+          filePath: '/repo/lib/multi.dart',
+          offset: 0,
+          length: 8,
+        },
+        startRule: 'start',
+        skippedActionKinds: [],
+        rules: [
+          {
+            name: 'start',
+            displayName: 'GrammarA.start',
+            isDeclaredHere: true,
+            isOverride: true,
+            isNullable: false,
+            isReachableFromStart: true,
+            isCyclic: false,
+            isLeftRecursive: false,
+            hasOpaque: false,
+            callees: [],
+            callers: [],
+          },
+          {
+            name: 'item',
+            displayName: 'GrammarA.item',
+            isDeclaredHere: true,
+            isOverride: false,
+            isNullable: false,
+            isReachableFromStart: true,
+            isCyclic: false,
+            isLeftRecursive: false,
+            hasOpaque: false,
+            callees: [],
+            callers: [],
+          },
+        ],
+        parametrizedParsers: [],
+      },
+    ],
+  };
+
+  it('opens all rules for file and grammar targets and single parser for rules or standalones', () => {
+    const fileState = resolveRailroadOpenState(baseState, {
+      filePath: '/repo/lib/multi.dart',
+    });
+    assert.deepEqual(fileState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: undefined,
+      ruleName: undefined,
+      parserName: undefined,
+      allRules: true,
+      pinned: false,
+    });
+
+    const grammarState = resolveRailroadOpenState(baseState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: 'GrammarA',
+    });
+    assert.deepEqual(grammarState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: 'GrammarA',
+      ruleName: undefined,
+      parserName: undefined,
+      allRules: true,
+      pinned: false,
+    });
+
+    const ruleState = resolveRailroadOpenState(grammarState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: 'GrammarA',
+      ruleName: 'item',
+    });
+    assert.deepEqual(ruleState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: 'GrammarA',
+      ruleName: 'item',
+      parserName: undefined,
+      allRules: false,
+      pinned: false,
+    });
+
+    const standaloneState = resolveRailroadOpenState(fileState, {
+      filePath: '/repo/lib/multi.dart',
+      parserName: 'extra',
+    });
+    assert.deepEqual(standaloneState, {
+      filePath: '/repo/lib/multi.dart',
+      grammarName: undefined,
+      ruleName: undefined,
+      parserName: 'extra',
+      allRules: false,
+      pinned: false,
+    });
+  });
+
+  it('preserves file-wide and grammar-wide allRules views during reconciliation', () => {
+    const fileReconciled = reconcileRailroadState(
+      { filePath: '/repo/lib/multi.dart', allRules: true, pinned: false },
+      multiInspect,
+    );
+    assert.equal(fileReconciled.allRules, true);
+    assert.equal(fileReconciled.grammarName, undefined);
+    assert.equal(fileReconciled.ruleName, undefined);
+
+    const grammarReconciled = reconcileRailroadState(
+      {
+        filePath: '/repo/lib/multi.dart',
+        grammarName: 'GrammarA',
+        allRules: true,
+        pinned: false,
+      },
+      multiInspect,
+    );
+    assert.equal(grammarReconciled.allRules, true);
+    assert.equal(grammarReconciled.grammarName, 'GrammarA');
+    assert.equal(grammarReconciled.ruleName, undefined);
+
+    const missingGrammarReconciled = reconcileRailroadState(
+      {
+        filePath: '/repo/lib/multi.dart',
+        grammarName: 'RemovedGrammar',
+        allRules: true,
+        pinned: false,
+      },
+      multiInspect,
+    );
+    assert.equal(missingGrammarReconciled.allRules, true);
+    assert.equal(missingGrammarReconciled.grammarName, undefined);
+    assert.equal(missingGrammarReconciled.ruleName, undefined);
+
+    const singleFromFile = reconcileRailroadState(
+      { filePath: '/repo/lib/multi.dart', allRules: false, pinned: false },
+      multiInspect,
+    );
+    assert.equal(singleFromFile.grammarName, 'GrammarA');
+    assert.equal(singleFromFile.ruleName, 'start');
+  });
+
+  it('enables all-parsers toggle appropriately for standalone and multi-parser files', () => {
+    assert.equal(
+      canShowAllRailroadParsers(
+        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
+        multiInspect,
+      ),
+      true,
+    );
+
+    const singleStandaloneInspect: InspectGrammarResult = {
+      ...multiInspect,
+      grammars: [],
+    };
+    assert.equal(
+      canShowAllRailroadParsers(
+        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
+        singleStandaloneInspect,
+      ),
+      false,
+    );
+
+    const twoStandaloneInspect: InspectGrammarResult = {
+      ...multiInspect,
+      grammars: [],
+      standaloneParsers: [
+        ...multiInspect.standaloneParsers,
+        {
+          name: 'second',
+          kind: 'topLevelVariable',
+          filePath: '/repo/lib/multi.dart',
+          span: { filePath: '/repo/lib/multi.dart', offset: 300, length: 6 },
+          nodeCount: 1,
+          hasOpaque: false,
+          skippedActionKinds: [],
+        },
+      ],
+    };
+    assert.equal(
+      canShowAllRailroadParsers(
+        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
+        twoStandaloneInspect,
+      ),
+      true,
+    );
   });
 });

@@ -238,6 +238,32 @@ abstract final class RailroadSvgRenderer {
     );
   }
 
+  /// Returns standalone parsers in [evaluation] excluding entries already
+  /// promoted into an implicit grammar, deduplicated by `(filePath, offset)`.
+  static List<EvaluatedStandaloneParser> visibleStandaloneParsers(
+    SymbolicEvaluationResult evaluation,
+  ) {
+    final seenKeys = <(String, int)>{};
+    for (final grammar in evaluation.grammars) {
+      if (!grammar.isImplicit) continue;
+      for (final key in grammar.rules.keys) {
+        final span = grammar.origins.ruleDefinitions[key];
+        if (span != null) {
+          seenKeys.add((span.filePath, span.offset));
+        }
+      }
+    }
+
+    final visible = <EvaluatedStandaloneParser>[];
+    for (final standalone in evaluation.standaloneParsers) {
+      if (!seenKeys.add((standalone.filePath, standalone.origin.offset))) {
+        continue;
+      }
+      visible.add(standalone);
+    }
+    return visible;
+  }
+
   /// Renders all parsers in [grammar] stacked vertically inside a single
   /// SVG with one deduplicated `<style>` block.
   static RailroadSvgResult renderGrammar(
@@ -245,39 +271,121 @@ abstract final class RailroadSvgRenderer {
     bool includeStyles = true,
     String idPrefix = 'pp-rr',
   }) {
-    if (grammar.rules.isEmpty) {
+    final orderedKeys = _orderedRuleKeys(grammar);
+    final sections = [
+      for (final key in orderedKeys)
+        _RailroadSection(
+          title: key.name,
+          parser: _unwrapBody(grammar.rules[key]!),
+          titleSpan: grammar.origins.ruleDefinitions[key],
+          ruleName: key.name,
+        ),
+    ];
+    return _renderSections(
+      sections,
+      origins: grammar.origins,
+      includeStyles: includeStyles,
+      idPrefix: idPrefix,
+      emptyMessage: "No parsers in '${grammar.name}'",
+    );
+  }
+
+  /// Renders all parsers across all grammars and visible standalone parsers in
+  /// [evaluation] stacked vertically inside a single SVG with one deduplicated
+  /// `<style>` block.
+  ///
+  /// When [evaluation] contains a single non-empty grammar and no visible
+  /// standalone parsers, titles stay unqualified (matching [renderGrammar]).
+  /// Otherwise, grammar rule titles are qualified (`Grammar.rule`) and carry
+  /// `data-grammar` alongside `data-rule`, while standalone titles carry
+  /// `data-origin-id` pointing directly to their declaration span.
+  static RailroadSvgResult renderEvaluation(
+    SymbolicEvaluationResult evaluation, {
+    bool includeStyles = true,
+    String idPrefix = 'pp-rr',
+  }) {
+    final standalones = visibleStandaloneParsers(evaluation);
+    final nonEmptyGrammars = [
+      for (final grammar in evaluation.grammars)
+        if (grammar.rules.isNotEmpty) grammar,
+    ];
+    final qualifyGrammars =
+        nonEmptyGrammars.length > 1 ||
+        (nonEmptyGrammars.isNotEmpty && standalones.isNotEmpty);
+
+    final sections = <_RailroadSection>[];
+    for (final grammar in nonEmptyGrammars) {
+      for (final key in _orderedRuleKeys(grammar)) {
+        sections.add(
+          _RailroadSection(
+            title: qualifyGrammars ? '${grammar.name}.${key.name}' : key.name,
+            parser: _unwrapBody(grammar.rules[key]!),
+            titleSpan: grammar.origins.ruleDefinitions[key],
+            grammarName: qualifyGrammars ? grammar.name : null,
+            ruleName: key.name,
+          ),
+        );
+      }
+    }
+    for (final standalone in standalones) {
+      final title = standalone.enclosingName != null
+          ? '${standalone.enclosingName}.${standalone.name}'
+          : standalone.name;
+      sections.add(
+        _RailroadSection(
+          title: title,
+          parser: standalone.parser,
+          titleSpan: standalone.origin,
+        ),
+      );
+    }
+
+    return _renderSections(
+      sections,
+      origins: evaluation.origins,
+      includeStyles: includeStyles,
+      idPrefix: idPrefix,
+      emptyMessage: 'No parsers in file',
+    );
+  }
+
+  static List<RuleKey> _orderedRuleKeys(EvaluatedGrammar grammar) => [
+    if (grammar.startRuleKey != null &&
+        grammar.rules.containsKey(grammar.startRuleKey))
+      grammar.startRuleKey!,
+    for (final key in grammar.rules.keys)
+      if (key != grammar.startRuleKey) key,
+  ];
+
+  static RailroadSvgResult _renderSections(
+    List<_RailroadSection> sections, {
+    required ParserOriginMap origins,
+    required bool includeStyles,
+    required String idPrefix,
+    required String emptyMessage,
+  }) {
+    if (sections.isEmpty) {
       return _emptySvg(
-        "No parsers in '${grammar.name}'",
+        emptyMessage,
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );
     }
 
-    final ctx = _RenderContext(origins: grammar.origins, idPrefix: idPrefix);
-
-    final orderedKeys = <RuleKey>[
-      if (grammar.startRuleKey != null &&
-          grammar.rules.containsKey(grammar.startRuleKey))
-        grammar.startRuleKey!,
-      for (final key in grammar.rules.keys)
-        if (key != grammar.startRuleKey) key,
-    ];
-
-    final laidOut = <(RuleKey, _Box)>[];
+    final ctx = _RenderContext(origins: origins, idPrefix: idPrefix);
+    final laidOut = <(_RailroadSection, _Box)>[];
     var maxWidth = 160.0;
     var cursorY = _padding;
     const titleHeight = 20.0;
     const ruleGap = 20.0;
 
-    for (final key in orderedKeys) {
-      final wrapper = grammar.rules[key]!;
-      final box = ctx.layout(
-        _unwrapBody(wrapper),
-        Set<Parser<dynamic>>.identity(),
-      );
-      laidOut.add((key, box));
-      final rowW =
+    for (final section in sections) {
+      final box = ctx.layout(section.parser, Set<Parser<dynamic>>.identity());
+      laidOut.add((section, box));
+      final diagramRowW =
           _padding * 2 + (_startEndRadius * 2 + _startEndGap) * 2 + box.width;
+      final titleRowW = _padding * 2 + section.title.length * _charWidth;
+      final rowW = math.max(diagramRowW, titleRowW);
       if (rowW > maxWidth) maxWidth = rowW;
       cursorY += titleHeight + box.height + ruleGap;
     }
@@ -304,16 +412,18 @@ abstract final class RailroadSvgRenderer {
     final originX = _padding + _startEndRadius * 2 + _startEndGap;
     final startCx = _padding + _startEndRadius;
 
-    for (final (key, box) in laidOut) {
-      final defSpan = grammar.origins.ruleDefinitions[key];
-      final titleOriginAttr = ctx.originAttr(defSpan);
+    for (final (section, box) in laidOut) {
+      final titleOriginAttr = ctx.originAttr(section.titleSpan);
+      final grammarAttr = section.grammarName != null
+          ? ' data-grammar="${_esc(section.grammarName!)}"'
+          : '';
+      final ruleAttr = section.ruleName != null
+          ? ' data-rule="${_esc(section.ruleName!)}"'
+          : '';
+      buf.writeln('<g class="pp-rr-rule-section"$grammarAttr$ruleAttr>');
       buf.writeln(
-        '<g class="pp-rr-rule-section" data-rule="${_esc(key.name)}">',
-      );
-      buf.writeln(
-        '<text class="pp-rr-rule-title" '
-        'data-rule="${_esc(key.name)}"$titleOriginAttr '
-        'x="${_fmt(_padding)}" y="${_fmt(y + 13)}">${_esc(key.name)}</text>',
+        '<text class="pp-rr-rule-title"$grammarAttr$ruleAttr$titleOriginAttr '
+        'x="${_fmt(_padding)}" y="${_fmt(y + 13)}">${_esc(section.title)}</text>',
       );
       final bodyY = y + titleHeight;
       final trackY = bodyY + box.entryY;
@@ -400,6 +510,22 @@ abstract final class RailroadSvgRenderer {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&#39;');
+}
+
+final class _RailroadSection {
+  const _RailroadSection({
+    required this.title,
+    required this.parser,
+    required this.titleSpan,
+    this.grammarName,
+    this.ruleName,
+  });
+
+  final String title;
+  final Parser<dynamic> parser;
+  final AstSpan? titleSpan;
+  final String? grammarName;
+  final String? ruleName;
 }
 
 final class _Box {

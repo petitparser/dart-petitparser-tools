@@ -658,12 +658,6 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   color: var(--pp-fg);
   background: color-mix(in srgb, var(--pp-fg) 10%, transparent);
 }
-table.pp-table tbody tr.pp-row-clickable {
-  cursor: pointer;
-}
-table.pp-table tbody tr.pp-row-clickable:hover {
-  background: color-mix(in srgb, var(--pp-fg) 5%, transparent);
-}
 .pp-actions-col {
   width: 54px;
   min-width: 54px;
@@ -746,11 +740,6 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   white-space: nowrap;
 }
 
-/* Diagnose parser stack */
-.pp-diag-stack {
-  white-space: nowrap;
-}
-
 /* Profile Tab Responsive Bar Chart Column */
 #run-content-profile {
   container-type: inline-size;
@@ -773,6 +762,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
 .pp-profile-bar {
   display: block;
   width: 100%;
+  min-width: 100px;
   height: 10px;
 }
 .pp-bar-track {
@@ -858,14 +848,42 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.pp-dbg-body {
+.pp-dbg-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 12px;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 8px 12px;
   gap: 8px;
+  background: var(--pp-surface-bg);
+}
+.pp-dbg-progress {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 600px;
+}
+.pp-dbg-progress-wrap {
+  width: 100%;
+}
+.pp-dbg-progress-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.pp-progress-scrubbable {
+  cursor: crosshair;
+  touch-action: none;
+}
+.pp-dbg-body {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
   background: var(--pp-surface-bg);
 }
 .pp-dbg-meta-row {
@@ -920,43 +938,6 @@ table.pp-table tbody tr.pp-row-clickable:hover {
 .pp-link-btn {
   font-size: 11px;
   white-space: nowrap;
-}
-
-/* Progress Tab: Full-Height Scrubbable Chart + Compact Step Bar */
-.pp-progress-layout {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding: 0;
-  overflow: hidden;
-  background: var(--pp-surface-bg);
-}
-.pp-progress-chart-wrap {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  padding: 10px 12px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.pp-progress-chart-wrap svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  max-height: 100%;
-}
-.pp-progress-scrubbable {
-  cursor: crosshair;
-  touch-action: none;
-}
-.pp-progress-step-bar {
-  flex: 0 0 auto;
-  padding: 6px 12px;
-  border-top: 1px solid var(--pp-border);
-  background: var(--pp-surface-bg);
 }
 @media (forced-colors: active) {
   .pp-switch-thumb,
@@ -1023,7 +1004,6 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1" title="Recorded failures">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
   <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1" title="Parser call counts and timings">Profile</button>
   <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1" title="Backtracking hotspots">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
-  <button type="button" role="tab" id="run-tab-progress" data-tab="progress" aria-selected="false" tabindex="-1" title="Execution progress chart">Progress</button>
 </div>
 
 <div id="run-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
@@ -1073,9 +1053,14 @@ table.pp-table tbody tr.pp-row-clickable:hover {
         <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
       </div>
 
-      <div id="run-dbg-body" class="pp-dbg-body" aria-label="Active step inspector" hidden>
-        <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
-        <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active parser call stack"></div>
+      <div id="run-dbg-scroll" class="pp-dbg-scroll" hidden>
+        <div id="run-dbg-progress" class="pp-dbg-progress" aria-label="Progress timeline" hidden>
+          <div id="run-dbg-progress-wrap" class="pp-dbg-progress-wrap"></div>
+        </div>
+        <div id="run-dbg-body" class="pp-dbg-body" aria-label="Active step inspector" hidden>
+          <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
+          <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active parser call stack"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1091,23 +1076,15 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   </div>
 
   <div role="tabpanel" id="run-panel-diagnose" aria-labelledby="run-tab-diagnose" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-diagnose" role="region" aria-label="Diagnose failures"></div>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-diagnose" tabindex="0" role="region" aria-label="Diagnose failures"></div>
   </div>
 
   <div role="tabpanel" id="run-panel-profile" aria-labelledby="run-tab-profile" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-profile" role="region" aria-label="Parser profile"></div>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-profile" tabindex="0" role="region" aria-label="Parser profile"></div>
   </div>
 
   <div role="tabpanel" id="run-panel-backtrack" aria-labelledby="run-tab-backtrack" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-backtrack" role="region" aria-label="Backtrack hotspots"></div>
-  </div>
-
-  <div role="tabpanel" id="run-panel-progress" aria-labelledby="run-tab-progress" hidden>
-    <div class="pp-progress-layout" id="run-content-progress">
-      <p id="run-progress-empty" class="pp-empty">Run an input to view execution progress.</p>
-      <div id="run-progress-chart" class="pp-progress-chart-wrap" aria-label="Progress timeline" hidden></div>
-      <div id="run-progress-step" class="pp-progress-step-bar pp-dbg-meta-row" aria-label="Selected progress step" hidden></div>
-    </div>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-backtrack" tabindex="0" role="region" aria-label="Backtrack hotspots"></div>
   </div>
 </main>
 `;

@@ -82,6 +82,8 @@ class ExprGrammar extends GrammarDefinition {
 
   Parser parametrizedParser(Parser p) => p.trim();
 }
+
+final plainDigits = digit().plus();
 ''',
       });
 
@@ -126,12 +128,19 @@ class ExprGrammar extends GrammarDefinition {
       }
 
       // Progress timeline & theme-aware Progress SVG (zero inline hex!).
+      check(ok.hasLabeledParsers).isTrue;
       check(ok.progress).isNotEmpty;
       check(ok.progressSvg).contains('<svg');
       check(
         RegExp(r'#[0-9a-fA-F]{3,6}')
             .hasMatch(_stripStyleBlocks(ok.progressSvg)),
       ).isFalse;
+      final plainStandalone = StaticRunner.runStandalone(
+        eval.standaloneParsers.single,
+        '123',
+        origins: eval.origins,
+      );
+      check(plainStandalone.hasLabeledParsers).isFalse;
 
       // 2. Reuse the exact same compiled wrapper for a failing input and
       // verify farthest-failure diagnosis + clean state isolation.
@@ -474,6 +483,8 @@ class EdgeGrammar extends GrammarDefinition {
       );
       // padLeft = 44, padRight = 16, width = 560 => plotW = 500; step 5/5 => cx = 544.0.
       check(singlePointSvg).contains('data-max-step="5"');
+      check(singlePointSvg).contains('data-pad-bottom="14.0"');
+      check(singlePointSvg.contains('vs. Input Offset')).isFalse;
       check(singlePointSvg).contains('cx="544.0"');
     });
   });

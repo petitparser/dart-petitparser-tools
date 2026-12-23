@@ -72,6 +72,10 @@ export class RunPanelManager implements vscode.Disposable {
     pinned: true,
     input: '',
   };
+  private readonly labeledOnlyByMode: Record<RunMode, boolean> = {
+    static: true,
+    live: false,
+  };
   private lastInspect: InspectGrammarResult | null = null;
   private lastResult: RunResult | null = null;
   private lastEligibility: LiveEligibilityResult | null = null;
@@ -122,6 +126,11 @@ export class RunPanelManager implements vscode.Disposable {
     this.updateTitle();
   }
 
+  private setMode(mode: RunMode): void {
+    this.state.mode = mode;
+    this.state.labeledOnly = this.labeledOnlyByMode[mode];
+  }
+
   syncContextKeys(): void {
     void vscode.commands.executeCommand(
       'setContext',
@@ -146,6 +155,7 @@ export class RunPanelManager implements vscode.Disposable {
         void this.panel.webview.postMessage({
           type: 'modeNotice',
           mode: this.state.mode,
+          labeledOnly: this.state.labeledOnly,
           notice: null,
         });
       }
@@ -362,7 +372,7 @@ export class RunPanelManager implements vscode.Disposable {
       !this.sessionLiveApproved &&
       this.state.mode === 'live'
     ) {
-      this.state.mode = 'static';
+      this.setMode('static');
       await this.executeRun();
       return;
     }
@@ -500,6 +510,7 @@ export class RunPanelManager implements vscode.Disposable {
         this.state.input = msg.input;
         if (msg.labeledOnly !== undefined) {
           this.state.labeledOnly = msg.labeledOnly;
+          this.labeledOnlyByMode[this.state.mode] = msg.labeledOnly;
         }
         this.lastResult = null;
         if (msg.mode && msg.mode !== this.state.mode) {
@@ -511,6 +522,7 @@ export class RunPanelManager implements vscode.Disposable {
       }
       case 'setLabeledOnly':
         this.state.labeledOnly = msg.labeledOnly;
+        this.labeledOnlyByMode[this.state.mode] = msg.labeledOnly;
         this.lastResult = null;
         await this.executeRun();
         break;
@@ -604,10 +616,11 @@ export class RunPanelManager implements vscode.Disposable {
   private async requestSwitchMode(requestedMode: RunMode): Promise<void> {
     if (!this.panel) return;
     if (requestedMode === 'static') {
-      this.state.mode = 'static';
+      this.setMode('static');
       void this.panel.webview.postMessage({
         type: 'modeNotice',
         mode: 'static',
+        labeledOnly: this.state.labeledOnly,
         notice: null,
       });
       await this.executeRun();
@@ -621,10 +634,11 @@ export class RunPanelManager implements vscode.Disposable {
     });
 
     if (access.status === 'blocked_untrusted') {
-      this.state.mode = 'static';
+      this.setMode('static');
       void this.panel.webview.postMessage({
         type: 'modeNotice',
         mode: 'static',
+        labeledOnly: this.state.labeledOnly,
         notice: {
           kind: 'untrusted',
           message: access.message,
@@ -654,10 +668,11 @@ export class RunPanelManager implements vscode.Disposable {
           .getConfiguration('petitparser.run')
           .update('allowLive', true, targetScope);
       } else {
-        this.state.mode = 'static';
+        this.setMode('static');
         void this.panel.webview.postMessage({
           type: 'modeNotice',
           mode: 'static',
+          labeledOnly: this.state.labeledOnly,
           notice: null,
         });
         return;
@@ -676,10 +691,11 @@ export class RunPanelManager implements vscode.Disposable {
       this.lastEligibility = eligibility;
 
       if (!eligibility.eligible) {
-        this.state.mode = 'static';
+        this.setMode('static');
         void this.panel.webview.postMessage({
           type: 'modeNotice',
           mode: 'static',
+          labeledOnly: this.state.labeledOnly,
           notice: {
             kind: 'ineligible',
             reasonKind: eligibility.reasonKind,
@@ -695,15 +711,16 @@ export class RunPanelManager implements vscode.Disposable {
         return;
       }
 
-      this.state.mode = 'live';
+      this.setMode('live');
       void this.panel.webview.postMessage({
         type: 'modeNotice',
         mode: 'live',
+        labeledOnly: this.state.labeledOnly,
         notice: null,
       });
       await this.executeRun({ skipEligibilityCheck: true });
     } catch (err) {
-      this.state.mode = 'static';
+      this.setMode('static');
       void this.panel.webview.postMessage({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -761,10 +778,11 @@ export class RunPanelManager implements vscode.Disposable {
         sessionApproved: this.sessionLiveApproved,
       });
       if (access.status !== 'allowed') {
-        this.state.mode = 'static';
+        this.setMode('static');
         void this.panel.webview.postMessage({
           type: 'modeNotice',
           mode: 'static',
+          labeledOnly: this.state.labeledOnly,
           notice: {
             kind:
               access.status === 'blocked_untrusted' ? 'untrusted' : 'opt_in',
@@ -794,10 +812,11 @@ export class RunPanelManager implements vscode.Disposable {
         if (runId !== this.runCounter || !this.panel) return;
         this.lastEligibility = eligibility;
         if (!eligibility.eligible) {
-          this.state.mode = 'static';
+          this.setMode('static');
           void this.panel.webview.postMessage({
             type: 'modeNotice',
             mode: 'static',
+            labeledOnly: this.state.labeledOnly,
             notice: {
               kind: 'ineligible',
               reasonKind: eligibility.reasonKind,

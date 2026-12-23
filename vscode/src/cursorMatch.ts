@@ -160,11 +160,11 @@ export function findRuleAtPosition(
 }
 
 /**
- * Resolves the active `ParserTarget` (parser, grammar declaration, or
- * standalone parser) at `cursorOffset` in `filePath` for follow-selection
- * visualizers.
+ * Resolves the explicit `ParserTarget` (parser, grammar declaration, or
+ * standalone parser) at `cursorOffset` in `filePath`, returning `null` when
+ * the cursor is outside any declaration.
  */
-export function findTargetAtPosition(
+export function findExplicitTargetAtPosition(
   inspect: InspectGrammarResult,
   filePath: string,
   cursorOffset: number,
@@ -253,6 +253,29 @@ export function findTargetAtPosition(
       return { filePath, parserName: qualified };
     }
   }
+
+  return null;
+}
+
+/**
+ * Resolves the active `ParserTarget` (parser, grammar declaration, or
+ * standalone parser) at `cursorOffset` in `filePath` for follow-selection
+ * visualizers, falling back to the primary grammar's start rule or first
+ * standalone parser when outside declarations.
+ */
+export function findTargetAtPosition(
+  inspect: InspectGrammarResult,
+  filePath: string,
+  cursorOffset: number,
+  cursorLineOneBased?: number,
+): ParserTarget | null {
+  const explicit = findExplicitTargetAtPosition(
+    inspect,
+    filePath,
+    cursorOffset,
+    cursorLineOneBased,
+  );
+  if (explicit) return explicit;
 
   if (inspect.grammars.length > 0) {
     const primary =

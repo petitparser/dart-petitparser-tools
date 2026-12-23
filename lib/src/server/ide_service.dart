@@ -276,6 +276,7 @@ final class PetitParserIdeService {
           'displayName': key.displayName,
           if (summary.definitionSpan != null)
             'definitionSpan': bundle.serializeSpan(summary.definitionSpan!),
+          if (summary.returnType != null) 'returnType': summary.returnType,
           'isNullable': summary.isNullable,
           'isReachableFromStart': summary.isReachableFromStart,
           'isCyclic': summary.isCyclic,
@@ -321,6 +322,31 @@ final class PetitParserIdeService {
     String idPrefix = 'pp-rr',
   }) async {
     final bundle = await workspace.resolveLibrary(filePath);
+
+    if (allRules && grammarName == null && parserName == null) {
+      final rendered = RailroadSvgRenderer.renderEvaluation(
+        bundle.evaluation,
+        includeStyles: includeStyles,
+        idPrefix: idPrefix,
+      );
+      final hasSingleOnlyGrammar =
+          bundle.evaluation.grammars.length == 1 &&
+          RailroadSvgRenderer.visibleStandaloneParsers(bundle.evaluation)
+              .isEmpty;
+      return {
+        'targetKind': hasSingleOnlyGrammar ? 'grammar' : 'file',
+        if (hasSingleOnlyGrammar)
+          'grammarName': bundle.evaluation.grammars.single.name,
+        'allRules': true,
+        'svg': rendered.svg,
+        'width': rendered.width,
+        'height': rendered.height,
+        'originSpans': {
+          for (final e in rendered.originSpans.entries)
+            e.key: bundle.serializeSpan(e.value),
+        },
+      };
+    }
 
     if (parserName != null ||
         (bundle.evaluation.grammars.isEmpty &&
@@ -595,7 +621,7 @@ final class PetitParserIdeService {
     String? factoryExpression,
     Map<String, String>? factories,
     bool optimized = false,
-    bool labeledOnly = true,
+    bool? labeledOnly,
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
@@ -612,6 +638,7 @@ final class PetitParserIdeService {
         'Unsupported run mode "$mode". Expected "static" or "live".',
       );
     }
+    final effectiveLabeledOnly = labeledOnly ?? (normalizedMode != 'live');
 
     if (normalizedMode == 'live') {
       if (!allowLive) {
@@ -629,7 +656,7 @@ final class PetitParserIdeService {
         factoryExpression: factoryExpression,
         factories: factories,
         optimized: optimized,
-        labeledOnly: labeledOnly,
+        labeledOnly: effectiveLabeledOnly,
         maxSteps: maxSteps,
         maxTraceNodes: maxTraceNodes,
         maxProgressPoints: maxProgressPoints,
@@ -642,7 +669,7 @@ final class PetitParserIdeService {
     final bundle = await workspace.resolveLibrary(filePath);
     final config = StaticRunConfig(
       maxSteps: maxSteps,
-      labeledOnly: labeledOnly,
+      labeledOnly: effectiveLabeledOnly,
       optimized: optimized,
       maxTraceNodes: maxTraceNodes,
       maxProgressPoints: maxProgressPoints,
@@ -1166,6 +1193,7 @@ final class PetitParserIdeService {
       'totalSteps': r.totalSteps,
       'optimized': r.optimized,
       'labeledOnly': r.labeledOnly,
+      'hasLabeledParsers': r.hasLabeledParsers,
       'hasOpaque': r.hasOpaque,
       'skippedActionKinds': r.skippedActionKinds.toList()..sort(),
       if (r.durationMicros != null) 'durationMicros': r.durationMicros,

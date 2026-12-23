@@ -30,6 +30,7 @@ type HostMessage =
   | {
       type: 'highlightParser';
       ruleName: string;
+      grammarName?: string;
       state: HostStateSnapshot;
     }
   | { type: 'resetZoom' };
@@ -56,6 +57,11 @@ canvasRailroad.addEventListener('click', (e) => {
 
   const originNode = target.closest('[data-origin-id]');
   const ruleNode = target.closest('[data-rule]');
+  const grammarName =
+    (
+      originNode?.closest('[data-grammar]') ??
+      ruleNode?.closest('[data-grammar]')
+    )?.getAttribute('data-grammar') ?? undefined;
   const action = resolveSvgClickAction({
     originId: originNode?.getAttribute('data-origin-id'),
     originElementRule: originNode?.getAttribute('data-rule'),
@@ -68,6 +74,7 @@ canvasRailroad.addEventListener('click', (e) => {
     vscode.postMessage({
       type: 'jumpToParser',
       ruleName: action.ruleName,
+      grammarName,
       fallbackSpan: action.fallbackSpan,
     });
   } else {
@@ -78,7 +85,10 @@ canvasRailroad.addEventListener('click', (e) => {
   }
 });
 
-function highlightActiveParserInAllSvg(ruleName: string): void {
+function highlightActiveParserInAllSvg(
+  ruleName: string,
+  grammarName?: string,
+): void {
   const prev = canvasRailroad.querySelectorAll('.pp-active-rule');
   for (const el of Array.from(prev)) {
     el.classList.remove('pp-active-rule');
@@ -87,7 +97,11 @@ function highlightActiveParserInAllSvg(ruleName: string): void {
     'g.pp-rr-rule-section',
   );
   for (const section of Array.from(sections)) {
-    if (section.getAttribute('data-rule') === ruleName) {
+    const sectionGrammar = section.getAttribute('data-grammar');
+    if (
+      section.getAttribute('data-rule') === ruleName &&
+      (!grammarName || !sectionGrammar || sectionGrammar === grammarName)
+    ) {
       section.classList.add('pp-active-rule');
       scrollElementInCanvas(canvasRailroad, section, 'left-aligned');
       break;
@@ -116,7 +130,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 
   if (msg.type === 'highlightParser') {
-    highlightActiveParserInAllSvg(msg.ruleName);
+    highlightActiveParserInAllSvg(msg.ruleName, msg.grammarName);
     return;
   }
 
@@ -127,7 +141,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     // Default zoom is 100% (no auto-fit).
     railroadCanvas.setSvg(svg, { fit: false });
     if (msg.state.allRules && msg.state.ruleName) {
-      highlightActiveParserInAllSvg(msg.state.ruleName);
+      highlightActiveParserInAllSvg(msg.state.ruleName, msg.state.grammarName);
     } else {
       canvasRailroad.scrollLeft = 0;
     }

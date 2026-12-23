@@ -302,6 +302,34 @@ mixin LexicalTokens on GrammarDefinition {
       );
       check(rrAll['svg'] as String).contains('<svg');
 
+      // File-wide Railroad SVG renders all grammars and standalone parsers.
+      final multiFile = File(p.join(pkgDir.path, 'lib', 'multi_rr.dart'))
+        ..writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+class FirstGrammar extends GrammarDefinition {
+  @override
+  Parser start() => char('a');
+}
+
+class SecondGrammar extends GrammarDefinition {
+  @override
+  Parser start() => char('b');
+}
+
+final Parser extraParser = digit();
+''');
+      final rrFile = await service.railroadSvg(
+        filePath: multiFile.path,
+        allRules: true,
+      );
+      check(rrFile['targetKind']).equals('file');
+      check(rrFile['allRules']).equals(true);
+      final rrFileSvg = rrFile['svg'] as String;
+      check(rrFileSvg).contains('FirstGrammar.start');
+      check(rrFileSvg).contains('SecondGrammar.start');
+      check(rrFileSvg).contains('extraParser');
+
       // Dependency graph (all formats + neighborhood focus).
       final dg = await service.dependencyGraph(
         filePath: grammarPath,

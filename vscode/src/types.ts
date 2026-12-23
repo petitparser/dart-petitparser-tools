@@ -148,6 +148,7 @@ export interface RuleSetsFoundResult {
   ruleName: string;
   displayName: string;
   definitionSpan?: SpanPayload;
+  returnType?: string;
   isNullable: boolean;
   isReachableFromStart: boolean;
   isCyclic: boolean;
@@ -177,7 +178,7 @@ export interface RuleSetsErrorResult {
 export type RuleSetsResult = RuleSetsFoundResult | RuleSetsErrorResult;
 
 export interface RailroadSvgResult {
-  targetKind: 'standalone' | 'grammar' | 'rule';
+  targetKind: 'standalone' | 'grammar' | 'rule' | 'file';
   targetName?: string;
   grammarName?: string;
   ruleName?: string;
@@ -396,6 +397,7 @@ export interface RunResult {
   totalSteps: number;
   optimized: boolean;
   labeledOnly: boolean;
+  hasLabeledParsers?: boolean;
   hasOpaque: boolean;
   skippedActionKinds: string[];
   durationMicros?: number;

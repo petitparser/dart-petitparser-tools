@@ -315,6 +315,7 @@ final class StaticRunResult {
     required this.totalSteps,
     required this.optimized,
     required this.labeledOnly,
+    this.hasLabeledParsers = false,
     required this.hasOpaque,
     required this.skippedActionKinds,
     required this.fatalErrors,
@@ -356,6 +357,7 @@ final class StaticRunResult {
   final int totalSteps;
   final bool optimized;
   final bool labeledOnly;
+  final bool hasLabeledParsers;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
   final List<RunFatalError> fatalErrors;
@@ -383,6 +385,7 @@ final class CompiledStaticRun {
     required this.instrumentedTarget,
     required this.origins,
     required this.labeledOnly,
+    required this.hasLabeledParsers,
     required this.optimized,
     required this.hasOpaque,
     required this.skippedActionKinds,
@@ -396,6 +399,7 @@ final class CompiledStaticRun {
   final Parser<dynamic> instrumentedTarget;
   final ParserOriginMap origins;
   final bool labeledOnly;
+  final bool hasLabeledParsers;
   final bool optimized;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
@@ -525,6 +529,7 @@ final class CompiledStaticRun {
       totalSteps: session.steps,
       optimized: optimized,
       labeledOnly: labeledOnly,
+      hasLabeledParsers: hasLabeledParsers,
       hasOpaque: hasOpaque,
       skippedActionKinds: skippedActionKinds,
       fatalErrors: const [],
@@ -556,6 +561,7 @@ final class CompiledStaticRun {
         totalSteps: 0,
         optimized: optimized,
         labeledOnly: labeledOnly,
+        hasLabeledParsers: hasLabeledParsers,
         hasOpaque: hasOpaque,
         skippedActionKinds: skippedActionKinds,
         fatalErrors: fatalErrors,
@@ -779,6 +785,7 @@ abstract final class StaticRunner {
       instrumentedTarget: instrumented,
       origins: effectiveOrigins,
       labeledOnly: effectiveLabeledOnly,
+      hasLabeledParsers: hasAnyRuleWrapper,
       optimized: optimized,
       hasOpaque: hasOpaque,
       skippedActionKinds: Set.unmodifiable(skippedActionKinds),
@@ -1006,12 +1013,12 @@ String renderProgressSvg(
   required int totalSteps,
   String idPrefix = 'pp-prog',
   double width = 560,
-  double height = 180,
+  double height = 160,
 }) {
   const padLeft = 44.0;
   const padRight = 16.0;
-  const padTop = 16.0;
-  const padBottom = 28.0;
+  const padTop = 14.0;
+  const padBottom = 14.0;
   final plotW = math.max(10.0, width - padLeft - padRight);
   final plotH = math.max(10.0, height - padTop - padBottom);
   final maxPos = math.max(1, inputLength);
@@ -1032,6 +1039,7 @@ String renderProgressSvg(
       'data-pad-bottom="${padBottom.toStringAsFixed(1)}" '
       'data-max-step="$maxStep" '
       'data-max-pos="$maxPos" '
+      'data-total-steps="$totalSteps" '
       'data-input-length="$inputLength" '
       'id="${_escapeAttr(idPrefix)}-svg">',
     )
@@ -1065,14 +1073,6 @@ String renderProgressSvg(
       'y="${(y + 3).toStringAsFixed(1)}" text-anchor="end">$posLabel</text>',
     );
   }
-
-  // Bottom axis caption.
-  buf.writeln(
-    '<text class="pp-prog-axis" '
-    'x="${(padLeft + plotW / 2).toStringAsFixed(1)}" '
-    'y="${(height - 6).toStringAsFixed(1)}" text-anchor="middle">'
-    'Steps ($totalSteps) vs. Input Offset ($inputLength chars)</text>',
-  );
 
   if (points.isEmpty) {
     buf

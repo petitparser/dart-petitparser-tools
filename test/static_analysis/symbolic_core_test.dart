@@ -562,5 +562,50 @@ SettableParser<String> makeSlot() => undefined<String>()..set(char('a'));
       check(src.substring(prefixSpan.offset, prefixSpan.end))
           .equals("char('-').optional()");
     });
+
+    test('captures static Dart return types on RuleSummary', () async {
+      final units = await _resolveFiles(tempDir, {
+        'types.dart': '''
+import 'package:petitparser/petitparser.dart';
+
+class TypedGrammar extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => ref0(word).end();
+
+  Parser<int> count() => digit().plus().flatten().map(int.parse);
+
+  Parser word() => letter().plus().flatten();
+}
+
+final rootParser = seq2(partA, partB);
+final Parser<String> partA = char('a');
+final partB = char('b');
+''',
+      });
+
+      final cache = UnitGraphCache.forUnit(units.single.unit);
+      final typed = cache.evaluation.grammars.firstWhere(
+        (g) => g.name == 'TypedGrammar',
+      );
+      final typedAnalysis = RuleAnalysis(typed);
+      String? typeOf(RuleAnalysis analysis, String name) {
+        final key = analysis.grammar.rules.keys.firstWhere(
+          (k) => k.name == name,
+        );
+        return analysis.summaryFor(key)?.returnType;
+      }
+
+      check(typeOf(typedAnalysis, 'start')).equals('Parser<String>');
+      check(typeOf(typedAnalysis, 'count')).equals('Parser<int>');
+      check(typeOf(typedAnalysis, 'word')).equals('Parser<dynamic>');
+
+      final implicit = cache.evaluation.grammars.firstWhere(
+        (g) => g.isImplicit && g.name == 'rootParser',
+      );
+      final implicitAnalysis = RuleAnalysis(implicit);
+      check(typeOf(implicitAnalysis, 'partA')).equals('Parser<String>');
+      check(typeOf(implicitAnalysis, 'partB')).equals('Parser<String>');
+      check(typeOf(implicitAnalysis, 'rootParser')).isNotNull();
+    });
   });
 }

@@ -272,6 +272,7 @@ class Holder {
       );
       assert.equal(exprSets.ok, true);
       if (exprSets.ok) {
+        assert.equal(exprSets.returnType, 'Parser<dynamic>');
         assert.equal(exprSets.isNullable, false);
         assert.ok(exprSets.firstSet.length > 0);
         assert.ok(exprSets.callees.includes('number'));
@@ -418,7 +419,7 @@ class Holder {
           'firstSet',
           'followSet',
         ],
-        ['definitionSpan'],
+        ['definitionSpan', 'returnType'],
       );
       assertPayloadContract(
         'ruleSets.parametrizedError',
@@ -479,6 +480,7 @@ class Holder {
           'totalSteps',
           'optimized',
           'labeledOnly',
+          'hasLabeledParsers',
           'hasOpaque',
           'skippedActionKinds',
           'fatalErrors',
@@ -513,6 +515,7 @@ class Holder {
         ],
       );
       assert.equal(pgOk.mode, 'static');
+      assert.equal(pgOk.hasLabeledParsers, true);
       assert.ok(pgOk.debugSteps.length > 0);
       assert.ok(pgOk.debugSpans.length > 0);
       assert.equal(pgOk.debugStepsTruncated, false);
@@ -620,6 +623,7 @@ class Holder {
             'totalSteps',
             'optimized',
             'labeledOnly',
+            'hasLabeledParsers',
             'hasOpaque',
             'skippedActionKinds',
             'fatalErrors',
@@ -654,6 +658,8 @@ class Holder {
           ],
         );
         assert.equal(liveCold.mode, 'live');
+        assert.equal(liveCold.hasLabeledParsers, true);
+        assert.equal(liveCold.labeledOnly, false);
         assert.equal(liveCold.warmRunnerReused, false);
         assert.equal(liveCold.isSuccess, true);
         assert.equal(liveCold.valueType, 'EvenSum');

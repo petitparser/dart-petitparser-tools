@@ -5,6 +5,7 @@ import { SpanPayload } from './types';
 
 export {
   ActiveRuleMatch,
+  findExplicitTargetAtPosition,
   findRuleAtPosition,
   findTargetAtPosition,
 } from './cursorMatch';

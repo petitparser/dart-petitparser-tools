@@ -278,7 +278,8 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             'labeledOnly': Schema.bool(
               description:
                   'Focus trace/profile on parser boundaries while keeping '
-                  'leaf-level farthest failures (default true).',
+                  'leaf-level farthest failures (default true in static mode, '
+                  'false in live mode).',
             ),
             'maxSteps': Schema.int(
               description: 'Hard parser step budget cap (default 100000).',
@@ -313,7 +314,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
           allowLive: allowLive && mode == 'live',
           factoryExpression: args['factoryExpression'] as String?,
           optimized: args['optimized'] as bool? ?? false,
-          labeledOnly: args['labeledOnly'] as bool? ?? true,
+          labeledOnly: args['labeledOnly'] as bool?,
           maxSteps: args['maxSteps'] as int? ?? 100000,
           maxDebugSteps: args['maxDebugSteps'] as int? ?? 0,
         );

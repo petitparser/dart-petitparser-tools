@@ -43,6 +43,7 @@ final class EvaluatedGrammar {
     this.externallyReferencedRuleKeys = const {},
     this.astReachableRuleKeys = const {},
     this.parametrizedRules = const {},
+    this.ruleTypes = const {},
     required this.unresolvedUserSettables,
     required this.skippedActionKinds,
     required this.origins,
@@ -104,6 +105,9 @@ final class EvaluatedGrammar {
   /// Parametrized parsers (`ref1`..`ref9`) mapped to their required
   /// parameter count.
   final Map<RuleKey, int> parametrizedRules;
+
+  /// Static Dart return/value types (e.g. `Parser<String>`) keyed by [RuleKey].
+  final Map<RuleKey, String> ruleTypes;
 
   /// User-written `undefined()` [SettableParser]s that were never `.set(...)`
   /// prior to `GrammarDefinition` placeholder resolution.
@@ -703,6 +707,7 @@ final class _GrammarContext {
   final Map<Element, RuleKey> auxiliaryRuleKeys = {};
   final Map<Element, SettableParser<Object?>> auxiliaryPlaceholders = {};
   final Map<RuleKey, LabeledParser<dynamic>> auxiliaryRules = {};
+  final Map<RuleKey, String> auxiliaryRuleTypes = {};
   final Set<Element> evaluatedAuxiliary = {};
 }
 
@@ -836,6 +841,7 @@ final class _EvaluatorSession {
     );
 
     final rules = <RuleKey, LabeledParser<dynamic>>{};
+    final ruleTypes = <RuleKey, String>{};
     final declaredRuleKeys = <RuleKey>{};
     final overriddenRuleKeys = <RuleKey>{};
     final externallyReferencedRuleKeys = <RuleKey>{};
@@ -864,6 +870,7 @@ final class _EvaluatorSession {
       }
       final wrapper = _evaluateGrammarParser(method, key, context);
       rules[key] = wrapper;
+      ruleTypes[key] = method.returnType.getDisplayString();
       if (method.enclosingElement == classElement) {
         declaredRuleKeys.add(key);
         if (_isOverridingMethod(method, classElement)) {
@@ -882,6 +889,7 @@ final class _EvaluatorSession {
     // to auxiliary parsers during evaluation.
     if (context.auxiliaryRules.isNotEmpty) {
       rules.addAll(context.auxiliaryRules);
+      ruleTypes.addAll(context.auxiliaryRuleTypes);
       for (final key in context.auxiliaryRules.keys) {
         if (key.filePath == filePath) {
           declaredRuleKeys.add(key);
@@ -936,6 +944,7 @@ final class _EvaluatorSession {
       externallyReferencedRuleKeys: externallyReferencedRuleKeys,
       astReachableRuleKeys: astReachableRuleKeys,
       parametrizedRules: parametrizedRules,
+      ruleTypes: ruleTypes,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
@@ -1050,6 +1059,7 @@ final class _EvaluatorSession {
     );
 
     final rules = <RuleKey, LabeledParser<dynamic>>{};
+    final ruleTypes = <RuleKey, String>{};
     final declaredRuleKeys = <RuleKey>{};
     final parametrizedRules = <RuleKey, int>{};
     var hasExternalMixin = false;
@@ -1082,6 +1092,7 @@ final class _EvaluatorSession {
       if (method.enclosingElement != mixinElement) continue;
       final wrapper = _evaluateGrammarParser(method, key, context);
       rules[key] = wrapper;
+      ruleTypes[key] = method.returnType.getDisplayString();
       declaredRuleKeys.add(key);
       if (method.name == 'start') {
         startRuleKey = key;
@@ -1099,6 +1110,7 @@ final class _EvaluatorSession {
     // Merge any directly-referenced auxiliary parsers.
     if (context.auxiliaryRules.isNotEmpty) {
       rules.addAll(context.auxiliaryRules);
+      ruleTypes.addAll(context.auxiliaryRuleTypes);
       for (final key in context.auxiliaryRules.keys) {
         if (key.filePath == filePath) {
           declaredRuleKeys.add(key);
@@ -1131,6 +1143,7 @@ final class _EvaluatorSession {
       startRuleKey: startRuleKey,
       declaredRuleKeys: declaredRuleKeys,
       parametrizedRules: parametrizedRules,
+      ruleTypes: ruleTypes,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
@@ -1614,6 +1627,7 @@ final class _EvaluatorSession {
       }
 
       final rules = <RuleKey, LabeledParser<dynamic>>{};
+      final ruleTypes = <RuleKey, String>{};
       final declaredRuleKeys = <RuleKey>{};
       for (final c in component) {
         final key = context.auxiliaryRuleKeys[c.element]!;
@@ -1639,11 +1653,19 @@ final class _EvaluatorSession {
         context.auxiliaryPlaceholders[c.element]?.set(wrapper);
         context.auxiliaryRules[key] = wrapper;
         rules[key] = wrapper;
+        final displayType = _parserTypeDisplay(
+          c.element,
+          fallbackType: c.initializer?.staticType,
+        );
+        if (displayType != null) {
+          ruleTypes[key] = displayType;
+        }
         declaredRuleKeys.add(key);
       }
 
       if (context.auxiliaryRules.isNotEmpty) {
         rules.addAll(context.auxiliaryRules);
+        ruleTypes.addAll(context.auxiliaryRuleTypes);
       }
 
       final unresolvedUser = _collectUnresolvedUserSettables(
@@ -1681,6 +1703,7 @@ final class _EvaluatorSession {
           rules: rules,
           startRuleKey: rootKey,
           declaredRuleKeys: declaredRuleKeys,
+          ruleTypes: ruleTypes,
           unresolvedUserSettables: unresolvedUser,
           skippedActionKinds: {..._skippedActions},
           origins: origins,
@@ -3711,6 +3734,13 @@ final class _EvaluatorSession {
       origins.registerRuleWrapper(ruleKey, wrapper, defSpan);
       placeholder.set(wrapper);
       grammarContext.auxiliaryRules[ruleKey] = wrapper;
+      final displayType = _parserTypeDisplay(
+        keyElement,
+        fallbackType: initExpr?.staticType,
+      );
+      if (displayType != null) {
+        grammarContext.auxiliaryRuleTypes[ruleKey] = displayType;
+      }
     }
     return placeholder;
   }
@@ -4062,6 +4092,10 @@ final class _EvaluatorSession {
               );
               placeholder.set(wrapper);
               grammarContext.auxiliaryRules[ruleKey] = wrapper;
+              final displayType = _parserTypeDisplay(element);
+              if (displayType != null) {
+                grammarContext.auxiliaryRuleTypes[ruleKey] = displayType;
+              }
             }
             return placeholder;
           }
@@ -6156,4 +6190,13 @@ final class _ElementReferenceCollector extends RecursiveAstVisitor<void> {
     }
     super.visitSimpleIdentifier(node);
   }
+}
+
+String? _parserTypeDisplay(Element element, {DartType? fallbackType}) {
+  final DartType? type = element is ExecutableElement
+      ? element.returnType
+      : element is VariableElement
+      ? element.type
+      : null;
+  return type?.getDisplayString() ?? fallbackType?.getDisplayString();
 }

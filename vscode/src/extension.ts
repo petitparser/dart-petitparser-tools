@@ -8,6 +8,7 @@ import { RecommendationDiagnosticsManager } from './diagnostics';
 import { PetitParserMcpProvider } from './mcpProvider';
 import {
   disposeNavigationResources,
+  findExplicitTargetAtPosition,
   findRuleAtPosition,
   findTargetAtPosition,
   revealSpan,
@@ -116,6 +117,44 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
+    parsersView.onDidExpandElement((e) => {
+      const el = e.element;
+      if (el.kind === 'file') {
+        parsersProvider.setNodeExpanded(`file:${path.resolve(el.filePath)}`, true);
+      } else if (el.kind === 'grammar') {
+        parsersProvider.setNodeExpanded(
+          `grammar:${path.resolve(el.filePath)}:${el.grammar.name}`,
+          true,
+        );
+      }
+    }),
+    parsersView.onDidCollapseElement((e) => {
+      const el = e.element;
+      if (el.kind === 'file') {
+        parsersProvider.setNodeExpanded(
+          `file:${path.resolve(el.filePath)}`,
+          false,
+        );
+      } else if (el.kind === 'grammar') {
+        parsersProvider.setNodeExpanded(
+          `grammar:${path.resolve(el.filePath)}:${el.grammar.name}`,
+          false,
+        );
+      }
+    }),
+    parserInspectorView.onDidExpandElement((e) => {
+      if (e.element.kind === 'group') {
+        parserInspectorProvider.setGroupExpanded(e.element.id, true);
+      }
+    }),
+    parserInspectorView.onDidCollapseElement((e) => {
+      if (e.element.kind === 'group') {
+        parserInspectorProvider.setGroupExpanded(e.element.id, false);
+      }
+    }),
+  );
+
+  context.subscriptions.push(
     output,
     serverClient,
     diagnostics,
@@ -152,6 +191,16 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   context.subscriptions.push(
+    vscode.commands.registerCommand(
+      'petitparser._openFile',
+      async (filePath?: string) => {
+        if (!filePath) return;
+        const doc = await vscode.workspace.openTextDocument(
+          vscode.Uri.file(filePath),
+        );
+        await vscode.window.showTextDocument(doc, { preview: true });
+      },
+    ),
     vscode.commands.registerCommand(
       'petitparser._revealSpan',
       async (span?: SpanPayload) => {
@@ -255,9 +304,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('petitparser.restartIdeServer', async () => {
       await serverClient.restart();
       codeLensProvider.refresh();
-      await parsersProvider.refreshForEditor(
-        vscode.window.activeTextEditor,
-      );
+      await parsersProvider.refreshAll();
       await parserInspectorProvider.refresh();
       void vscode.window.showInformationMessage(
         'PetitParser IDE server restarted.',
@@ -363,7 +410,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       'petitparser.openRailroad',
       async (arg?: unknown) => {
-        const target = resolveCommandTarget(arg, parsersProvider);
+        const target = resolveCommandTarget(arg, parsersProvider, {
+          preferFileOnFallback: true,
+        });
         if (!target) {
           void vscode.window.showInformationMessage(
             'Open a Dart file importing package:petitparser first.',
@@ -476,30 +525,9 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand('petitparser.refreshTrees', async () => {
       codeLensProvider.refresh();
-      await parsersProvider.refreshForEditor(
-        vscode.window.activeTextEditor,
-      );
+      await parsersProvider.refreshAll();
       await parserInspectorProvider.refresh();
     }),
-    vscode.commands.registerCommand(
-      'petitparser.filterParsers',
-      async () => {
-        const query = await vscode.window.showInputBox({
-          title: 'Filter Parsers',
-          prompt: 'Enter substring to filter by parser name',
-          value: parsersProvider.currentFilter,
-        });
-        if (query !== undefined) {
-          parsersProvider.setFilter(query);
-        }
-      },
-    ),
-    vscode.commands.registerCommand(
-      'petitparser.clearParsersFilter',
-      () => {
-        parsersProvider.setFilter('');
-      },
-    ),
     // Editor title toolbar & dropdown commands for Railroad, Dependencies, Run
     vscode.commands.registerCommand('petitparser.railroad.showAllParsers', () =>
       railroad.setAllRules(true),
@@ -732,7 +760,28 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  const dartFileWatcher =
+    vscode.workspace.createFileSystemWatcher('**/*.dart');
   context.subscriptions.push(
+    dartFileWatcher,
+    dartFileWatcher.onDidCreate((uri) => {
+      if (uri.scheme === 'file') {
+        void parsersProvider.handleFileCreatedOrChanged(uri.fsPath);
+      }
+    }),
+    dartFileWatcher.onDidChange((uri) => {
+      if (uri.scheme === 'file') {
+        void parsersProvider.handleFileCreatedOrChanged(uri.fsPath);
+      }
+    }),
+    dartFileWatcher.onDidDelete((uri) => {
+      if (uri.scheme === 'file') {
+        parsersProvider.handleFileDeleted(uri.fsPath);
+      }
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      void parsersProvider.refreshAll();
+    }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       void updateActiveEditorState(editor);
     }),
@@ -757,6 +806,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const text = doc.getText();
       const filePath = doc.uri.fsPath;
       const isPetitParser = looksLikePetitParserDart(text);
+      parsersProvider.handleDocumentEditedOrSaved(filePath, text);
       if (!isPetitParser) {
         diagnostics.clearForFile(filePath);
       }
@@ -808,7 +858,9 @@ export function activate(context: vscode.ExtensionContext): void {
         clearTimeout(pendingTimer);
         overlayTimers.delete(filePath);
       }
-      const isPetitParser = looksLikePetitParserDart(doc.getText());
+      const text = doc.getText();
+      const isPetitParser = looksLikePetitParserDart(text);
+      parsersProvider.handleDocumentEditedOrSaved(filePath, text);
       const watchedByRun = runPanel.isWatchingFile(filePath);
       if (!isPetitParser && !watchedByRun) {
         void serverClient.removeOverlay(filePath);
@@ -901,11 +953,49 @@ export function deactivate(): void {
 function resolveCommandTarget(
   arg: unknown,
   parsersProvider: ParsersTreeDataProvider,
+  options: { preferFileOnFallback?: boolean } = {},
 ): ParserTarget | null {
+  const preferFile = options.preferFileOnFallback === true;
+
+  // 0. Resource URI (e.g. from editor context menu or Explorer command).
+  if (arg instanceof vscode.Uri) {
+    if (arg.scheme !== 'file') return null;
+    const filePath = arg.fsPath;
+    const active = vscode.window.activeTextEditor;
+    if (
+      active &&
+      active.document.uri.scheme === 'file' &&
+      path.resolve(active.document.uri.fsPath) === path.resolve(filePath)
+    ) {
+      const inspect = parsersProvider.currentInspect;
+      if (inspect) {
+        const pos = active.selection.active;
+        const resolved = preferFile
+          ? findExplicitTargetAtPosition(
+              inspect,
+              filePath,
+              active.document.offsetAt(pos),
+              pos.line + 1,
+            )
+          : findTargetAtPosition(
+              inspect,
+              filePath,
+              active.document.offsetAt(pos),
+              pos.line + 1,
+            );
+        if (resolved) return resolved;
+      }
+    }
+    return { filePath };
+  }
+
   // 1. Direct ParserTarget or TreeView node (e.g. from CodeLens or context menu).
   if (arg && typeof arg === 'object' && 'filePath' in arg) {
     const obj = arg as Partial<ParserTarget> & Partial<ParsersNode>;
     if ('kind' in obj) {
+      if (obj.kind === 'file' && obj.filePath) {
+        return { filePath: obj.filePath };
+      }
       if (obj.kind === 'grammar' && obj.grammar && obj.filePath) {
         return { filePath: obj.filePath, grammarName: obj.grammar.name };
       }
@@ -954,12 +1044,19 @@ function resolveCommandTarget(
     const inspect = parsersProvider.currentInspect;
     if (inspect) {
       const pos = candidateEditor.selection.active;
-      const target = findTargetAtPosition(
-        inspect,
-        filePath,
-        candidateEditor.document.offsetAt(pos),
-        pos.line + 1,
-      );
+      const target = preferFile
+        ? findExplicitTargetAtPosition(
+            inspect,
+            filePath,
+            candidateEditor.document.offsetAt(pos),
+            pos.line + 1,
+          )
+        : findTargetAtPosition(
+            inspect,
+            filePath,
+            candidateEditor.document.offsetAt(pos),
+            pos.line + 1,
+          );
       if (target) {
         return target;
       }

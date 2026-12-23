@@ -201,6 +201,7 @@ button:disabled {
 
 main.pp-main {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -209,6 +210,7 @@ main.pp-main {
 
 [role="tabpanel"] {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -222,7 +224,9 @@ main.pp-main {
 .pp-panel-scroll {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
+  max-inline-size: 100%;
   overflow: auto;
   padding: 12px;
   scroll-padding-top: 32px;
@@ -234,6 +238,8 @@ main.pp-main {
 
 .pp-inline-table-wrap {
   position: relative;
+  min-width: 0;
+  max-inline-size: 100%;
   overflow: auto;
   max-height: 260px;
   margin-top: 6px;
@@ -306,7 +312,8 @@ main.pp-main {
 }
 
 table.pp-table {
-  width: 100%;
+  min-width: 100%;
+  width: max-content;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
@@ -325,6 +332,7 @@ table.pp-table td {
   padding: 6px 10px;
   border-bottom: 1px solid var(--pp-border);
   vertical-align: middle;
+  white-space: nowrap;
 }
 
 table.pp-table th.pp-num,

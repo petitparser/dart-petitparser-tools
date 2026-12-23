@@ -292,7 +292,7 @@ final class PetitParserRpcServer {
         factoryExpression: _optString(map, 'factoryExpression'),
         factories: _optStringMap(map, 'factories'),
         optimized: _optBool(map, 'optimized') ?? false,
-        labeledOnly: _optBool(map, 'labeledOnly') ?? true,
+        labeledOnly: _optBool(map, 'labeledOnly'),
         maxSteps: _optInt(map, 'maxSteps') ?? 100000,
         maxTraceNodes: _optInt(map, 'maxTraceNodes') ?? 4000,
         maxProgressPoints: _optInt(map, 'maxProgressPoints') ?? 360,

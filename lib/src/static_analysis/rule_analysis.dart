@@ -97,6 +97,7 @@ final class RuleSummary {
     required this.callees,
     required this.callers,
     this.definitionSpan,
+    this.returnType,
   });
 
   final RuleKey key;
@@ -108,6 +109,7 @@ final class RuleSummary {
   final List<RuleKey> callees;
   final List<RuleKey> callers;
   final AstSpan? definitionSpan;
+  final String? returnType;
 }
 
 /// Tiered lazy rule inspector for an [EvaluatedGrammar].
@@ -280,6 +282,7 @@ final class RuleAnalysis {
       callees: directCallees(ruleKey),
       callers: directCallers(ruleKey),
       definitionSpan: grammar.origins.ruleDefinitions[ruleKey],
+      returnType: grammar.ruleTypes[ruleKey],
     );
   }
 

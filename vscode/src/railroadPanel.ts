@@ -3,6 +3,12 @@ import * as vscode from 'vscode';
 
 import { revealSpan } from './navigation';
 import { buildRailroadHtml } from './panelTemplates';
+import {
+  canShowAllRailroadParsers,
+  RailroadPanelState,
+  reconcileRailroadState,
+  resolveRailroadOpenState,
+} from './railroadCore';
 import { PetitParserServerClient } from './serverClient';
 import {
   InspectGrammarResult,
@@ -13,20 +19,17 @@ import {
 import { createNonce } from './webviewHtml';
 
 export { buildRailroadHtml } from './panelTemplates';
-
-export interface RailroadPanelState {
-  filePath: string;
-  grammarName?: string;
-  ruleName?: string;
-  parserName?: string;
-  allRules: boolean;
-  pinned: boolean;
-}
+export type { RailroadPanelState } from './railroadCore';
 
 type IncomingRailroadMessage =
   | { type: 'ready' }
   | { type: 'jumpToSpan'; span: SpanPayload }
-  | { type: 'jumpToParser'; ruleName: string; fallbackSpan?: SpanPayload };
+  | {
+      type: 'jumpToParser';
+      ruleName: string;
+      grammarName?: string;
+      fallbackSpan?: SpanPayload;
+    };
 
 export class RailroadPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -63,14 +66,7 @@ export class RailroadPanelManager implements vscode.Disposable {
   }
 
   async open(target: ParserTarget): Promise<void> {
-    this.state = {
-      ...this.state,
-      filePath: target.filePath,
-      grammarName: target.grammarName,
-      ruleName: target.ruleName,
-      parserName: target.parserName,
-      allRules: target.ruleName ? false : this.state.allRules,
-    };
+    this.state = resolveRailroadOpenState(this.state, target);
 
     if (this.panel) {
       this.panel.reveal(vscode.ViewColumn.Beside, true);
@@ -139,7 +135,18 @@ export class RailroadPanelManager implements vscode.Disposable {
   }
 
   async setAllRules(allRules: boolean): Promise<void> {
-    if (this.state.parserName) return;
+    if (allRules && this.state.parserName) {
+      this.state = {
+        ...this.state,
+        grammarName: undefined,
+        ruleName: undefined,
+        parserName: undefined,
+        allRules: true,
+      };
+      this.syncContextKeys();
+      await this.refresh();
+      return;
+    }
     if (this.state.allRules === allRules) return;
     this.state.allRules = allRules;
     this.syncContextKeys();
@@ -169,7 +176,7 @@ export class RailroadPanelManager implements vscode.Disposable {
     void vscode.commands.executeCommand(
       'setContext',
       'petitparser.railroad.canShowAllParsers',
-      !this.state.parserName,
+      canShowAllRailroadParsers(this.state, this.lastInspect),
     );
   }
 
@@ -183,6 +190,28 @@ export class RailroadPanelManager implements vscode.Disposable {
     const sameFile =
       Boolean(this.state.filePath) &&
       path.resolve(this.state.filePath) === path.resolve(target.filePath);
+
+    if (
+      sameFile &&
+      this.state.allRules &&
+      !this.state.grammarName &&
+      !this.state.parserName
+    ) {
+      if (target.ruleName) {
+        this.state = {
+          ...this.state,
+          ruleName: target.ruleName,
+        };
+        this.updateTitle();
+        void this.panel.webview.postMessage({
+          type: 'highlightParser',
+          grammarName: target.grammarName,
+          ruleName: target.ruleName,
+          state: this.state,
+        });
+      }
+      return;
+    }
 
     if (target.parserName) {
       if (sameFile && this.state.parserName === target.parserName) {
@@ -226,6 +255,7 @@ export class RailroadPanelManager implements vscode.Disposable {
       this.updateTitle();
       void this.panel.webview.postMessage({
         type: 'highlightParser',
+        grammarName: target.grammarName,
         ruleName: target.ruleName,
         state: this.state,
       });
@@ -261,24 +291,36 @@ export class RailroadPanelManager implements vscode.Disposable {
         await revealSpan(msg.span);
         break;
       case 'jumpToParser': {
-        const span = this.findParserSpan(msg.ruleName) ?? msg.fallbackSpan;
+        const effectiveGrammar = msg.grammarName ?? this.state.grammarName;
+        const span =
+          this.findParserSpan(msg.ruleName, effectiveGrammar) ??
+          msg.fallbackSpan;
         if (span) {
           await revealSpan(span);
         }
         this.state.ruleName = msg.ruleName;
-        this.onParserSelected?.({
-          filePath: this.state.filePath,
-          grammarName: this.state.grammarName,
-          ruleName: msg.ruleName,
-        });
         if (this.state.allRules) {
           this.updateTitle();
+          this.onParserSelected?.({
+            filePath: this.state.filePath,
+            grammarName: effectiveGrammar,
+            ruleName: msg.ruleName,
+          });
           void this.panel?.webview.postMessage({
             type: 'highlightParser',
+            grammarName: effectiveGrammar,
             ruleName: msg.ruleName,
             state: this.state,
           });
         } else {
+          if (msg.grammarName) {
+            this.state.grammarName = msg.grammarName;
+          }
+          this.onParserSelected?.({
+            filePath: this.state.filePath,
+            grammarName: this.state.grammarName,
+            ruleName: msg.ruleName,
+          });
           await this.refresh();
         }
         break;
@@ -335,53 +377,32 @@ export class RailroadPanelManager implements vscode.Disposable {
   }
 
   private reconcileTargetWithInspect(inspect: InspectGrammarResult): void {
-    if (this.state.parserName) {
-      const exists = inspect.standaloneParsers.some(
-        (s) =>
-          s.name === this.state.parserName ||
-          (s.enclosingName &&
-            `${s.enclosingName}.${s.name}` === this.state.parserName),
-      );
-      if (exists) return;
-      this.state.parserName = undefined;
-    }
-
-    if (inspect.grammars.length > 0) {
-      let grammar = inspect.grammars.find(
-        (g) => g.name === this.state.grammarName,
-      );
-      if (!grammar) {
-        grammar =
-          inspect.grammars.find((g) => !g.isMixin && g.startRule) ??
-          inspect.grammars[0];
-        this.state.grammarName = grammar.name;
-      }
-      const hasRule = grammar.rules.some((r) => r.name === this.state.ruleName);
-      if (!hasRule) {
-        this.state.ruleName = grammar.startRule ?? grammar.rules[0]?.name;
-      }
-    } else if (inspect.standaloneParsers.length > 0) {
-      const first = inspect.standaloneParsers[0];
-      this.state.grammarName = undefined;
-      this.state.ruleName = undefined;
-      this.state.parserName = first.enclosingName
-        ? `${first.enclosingName}.${first.name}`
-        : first.name;
-    }
+    this.state = reconcileRailroadState(this.state, inspect);
   }
 
-  private findParserSpan(ruleName: string): SpanPayload | undefined {
+  private findParserSpan(
+    ruleName: string,
+    grammarName?: string,
+  ): SpanPayload | undefined {
     if (!this.lastInspect) return undefined;
-    const grammar =
-      this.lastInspect.grammars.find(
-        (g) => g.name === this.state.grammarName,
-      ) ?? this.lastInspect.grammars[0];
-    if (!grammar) return undefined;
-    return (
-      grammar.rules.find((r) => r.name === ruleName)?.definitionSpan ??
-      grammar.parametrizedParsers.find((m) => m.name === ruleName)
-        ?.definitionSpan
-    );
+    const preferredName = grammarName ?? this.state.grammarName;
+    const preferred = preferredName
+      ? this.lastInspect.grammars.find((g) => g.name === preferredName)
+      : undefined;
+    const candidates = preferred
+      ? [
+          preferred,
+          ...this.lastInspect.grammars.filter((g) => g !== preferred),
+        ]
+      : this.lastInspect.grammars;
+    for (const grammar of candidates) {
+      const span =
+        grammar.rules.find((r) => r.name === ruleName)?.definitionSpan ??
+        grammar.parametrizedParsers.find((m) => m.name === ruleName)
+          ?.definitionSpan;
+      if (span) return span;
+    }
+    return undefined;
   }
 
   private async handleExportSvg(): Promise<void> {
@@ -397,7 +418,12 @@ export class RailroadPanelManager implements vscode.Disposable {
       this.state.parserName ??
       (this.state.grammarName && this.state.ruleName && !this.state.allRules
         ? `${this.state.grammarName}-${this.state.ruleName}`
-        : (this.state.grammarName ?? 'railroad'));
+        : (this.state.grammarName ??
+          (path.basename(
+            this.state.filePath,
+            path.extname(this.state.filePath),
+          ) ||
+            'railroad')));
     const uri = await vscode.window.showSaveDialog({
       defaultUri: vscode.Uri.file(
         path.join(path.dirname(this.state.filePath), `${base}.svg`),

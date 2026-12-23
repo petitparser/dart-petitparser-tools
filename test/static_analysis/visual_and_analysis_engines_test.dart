@@ -277,6 +277,93 @@ class RrGrammar extends GrammarDefinition<Object?> {
       },
     );
 
+    test('RailroadSvgRenderer.renderEvaluation renders multiple grammars, '
+        'multiple standalone parsers, and deduplicates implicit grammars', () async {
+      // Multi-grammar file qualifies titles and emits data-grammar + data-rule.
+      final multiGrammarUnits = await _resolveFiles(tempDir, {
+        'multi.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class GrammarA extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => ref0(item);
+  Parser<Object?> item() => char('a');
+}
+
+class GrammarB extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => ref0(item);
+  Parser<Object?> item() => char('b');
+}
+''',
+      });
+      final multiEval = SymbolicParserEvaluator.evaluate(
+        multiGrammarUnits.single.unit,
+      );
+      final multiSvg = RailroadSvgRenderer.renderEvaluation(multiEval);
+      check('<style>'.allMatches(multiSvg.svg).length).equals(1);
+      check(multiSvg.svg).contains('GrammarA.start');
+      check(multiSvg.svg).contains('GrammarA.item');
+      check(multiSvg.svg).contains('GrammarB.start');
+      check(multiSvg.svg).contains('GrammarB.item');
+      check(multiSvg.svg).contains('data-grammar="GrammarA"');
+      check(multiSvg.svg).contains('data-grammar="GrammarB"');
+      check(multiSvg.svg).contains('data-rule="start"');
+      check(multiSvg.svg).contains('data-rule="item"');
+
+      // Multi-standalone file renders every standalone parser with originSpan.
+      final standaloneUnits = await _resolveFiles(tempDir, {
+        'standalones.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final Parser<String> alpha = letter();
+final Parser<String> num = digit();
+''',
+      });
+      final standaloneEval = SymbolicParserEvaluator.evaluate(
+        standaloneUnits.single.unit,
+      );
+      final standaloneSvg = RailroadSvgRenderer.renderEvaluation(
+        standaloneEval,
+      );
+      check(standaloneSvg.svg).contains('>alpha</text>');
+      check(standaloneSvg.svg).contains('>num</text>');
+      check(standaloneSvg.svg.contains('data-rule="alpha"')).isFalse;
+      check(standaloneSvg.originSpans).isNotEmpty;
+
+      // Implicit grammar does not duplicate promoted standalone entries.
+      final implicitUnits = await _resolveFiles(tempDir, {
+        'implicit.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final Parser<String> _scheme = letter().plus().flatten();
+final Parser<String> _path = word().plus().flatten();
+final Parser<dynamic> uri = seq3(_scheme, char(':'), _path);
+''',
+      });
+      final implicitEval = SymbolicParserEvaluator.evaluate(
+        implicitUnits.single.unit,
+      );
+      final implicitVisible = RailroadSvgRenderer.visibleStandaloneParsers(
+        implicitEval,
+      );
+      final implicitOffsets = <int>{
+        for (final g in implicitEval.grammars)
+          for (final k in g.rules.keys)
+            if (g.origins.ruleDefinitions[k] != null)
+              g.origins.ruleDefinitions[k]!.offset,
+      };
+      for (final s in implicitVisible) {
+        check(implicitOffsets.contains(s.origin.offset)).isFalse;
+      }
+      final implicitSvg = RailroadSvgRenderer.renderEvaluation(implicitEval);
+      check(
+        RegExp(r'class="pp-rr-rule-title"[^>]*>uri</text>')
+            .allMatches(implicitSvg.svg)
+            .length,
+      ).equals(1);
+    });
+
     test(
       'DependencyGraphModel computes Tarjan SCCs, ±hop neighborhood scope, '
       'all 4 theme-aware SVG layouts (zero inline hex), DOT, and Mermaid',

@@ -1,35 +1,50 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { RecommendationDiagnosticsManager } from './diagnostics';
+import {
+  buildInspectorProperties,
+  INSPECTOR_GROUP_IDS,
+  InspectorExpansionState,
+} from './inspectorExpansion';
+import {
+  collectVisibleStandaloneParsers,
+  formatWorkspaceFileLabel,
+  isEmptyInspectResult,
+  isExcludedWorkspaceDartPath,
+  looksLikePetitParserDefinitionFile,
+  WORKSPACE_DART_EXCLUDE,
+} from './parsersTreeCore';
 import { PetitParserServerClient } from './serverClient';
 import {
   AttributedTerminalPayload,
-  DiscoveredParserPayload,
-  DiscoverParsersResult,
   GrammarPayload,
   GrammarRuleSummaryPayload,
   InspectGrammarResult,
-  looksLikePetitParserDart,
   ParametrizedParserPayload,
   RuleSetsResult,
   SpanPayload,
-  StandaloneParserPayload,
 } from './types';
 
 // =============================================================================
-// TreeView 1: Parsers (Grammars, Member Parsers, Standalone/Inline Parsers)
+// TreeView 1: Parsers
+//   Files → (Grammar definitions → (Parsers | Parametrized parsers)*
+//            | Parser declarations)*
 // =============================================================================
+
+const FILE_SORT_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+const SCAN_CONCURRENCY = 16;
 
 export type ParsersNode =
   | {
-      kind: 'section';
-      id: string;
+      kind: 'file';
+      filePath: string;
       label: string;
-      description?: string;
-      icon: string;
-      children: ParsersNode[];
-      collapsibleState?: vscode.TreeItemCollapsibleState;
+      description: string;
     }
   | {
       kind: 'grammar';
@@ -56,7 +71,6 @@ export type ParsersNode =
       detail: string;
       span: SpanPayload;
       badges: string[];
-      canVisualize: boolean;
     }
   | {
       kind: 'info';
@@ -74,11 +88,18 @@ export class ParsersTreeDataProvider
   >();
   public readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event;
 
+  private readonly discoveredFiles = new Set<string>();
+  private readonly inspectCache = new Map<string, InspectGrammarResult>();
+  private readonly inflightInspect = new Map<
+    string,
+    Promise<InspectGrammarResult>
+  >();
+  private readonly fileErrors = new Map<string, string>();
+  private readonly expansionState = new InspectorExpansionState();
+
+  private workspaceScanned = false;
+  private scanPromise: Promise<void> | null = null;
   private activeFilePath: string | null = null;
-  private activeInspect: InspectGrammarResult | null = null;
-  private activeDiscovery: DiscoverParsersResult | null = null;
-  private filterQuery = '';
-  private lastError: string | null = null;
 
   constructor(
     private readonly serverClient: PetitParserServerClient,
@@ -86,20 +107,17 @@ export class ParsersTreeDataProvider
   ) {}
 
   get currentInspect(): InspectGrammarResult | null {
-    return this.activeInspect;
+    return this.activeFilePath
+      ? (this.inspectCache.get(this.activeFilePath) ?? null)
+      : null;
   }
 
   get currentFilePath(): string | null {
     return this.activeFilePath;
   }
 
-  get currentFilter(): string {
-    return this.filterQuery;
-  }
-
-  setFilter(query: string): void {
-    this.filterQuery = query.trim().toLowerCase();
-    this.onDidChangeTreeDataEmitter.fire(undefined);
+  setNodeExpanded(nodeId: string, expanded: boolean): void {
+    this.expansionState.setExpanded(nodeId, expanded);
   }
 
   async refreshForEditor(editor: vscode.TextEditor | undefined): Promise<void> {
@@ -107,18 +125,19 @@ export class ParsersTreeDataProvider
       !editor ||
       editor.document.languageId !== 'dart' ||
       editor.document.uri.scheme !== 'file' ||
-      !looksLikePetitParserDart(editor.document.getText())
+      !looksLikePetitParserDefinitionFile(editor.document.getText())
     ) {
-      this.activeFilePath = null;
-      this.activeInspect = null;
-      this.activeDiscovery = null;
-      this.lastError = null;
-      this.onDidChangeTreeDataEmitter.fire(undefined);
+      if (this.activeFilePath !== null) {
+        this.activeFilePath = null;
+        this.onDidChangeTreeDataEmitter.fire(undefined);
+      }
       return;
     }
 
-    const filePath = editor.document.uri.fsPath;
+    const filePath = path.resolve(editor.document.uri.fsPath);
     this.activeFilePath = filePath;
+    this.discoveredFiles.add(filePath);
+
     try {
       if (editor.document.isDirty) {
         await this.serverClient.syncOverlay(filePath, editor.document.getText());
@@ -133,16 +152,84 @@ export class ParsersTreeDataProvider
       ]);
       // Guard against stale async completion after switching tabs.
       if (this.activeFilePath !== filePath) return;
-      this.activeInspect = inspect;
-      this.activeDiscovery = discovery;
-      this.lastError = null;
+      this.fileErrors.delete(filePath);
+      this.inspectCache.set(filePath, inspect);
       this.diagnostics?.updateForFile(filePath, discovery.recommendations);
     } catch (err) {
       if (this.activeFilePath !== filePath) return;
-      this.lastError = String(err);
+      const message = String(err);
+      this.fileErrors.set(filePath, message);
       this.serverClient.output.appendLine(
-        `[tree:parsers] Failed for ${filePath}: ${this.lastError}`,
+        `[tree:parsers] Failed for ${filePath}: ${message}`,
       );
+    }
+    this.onDidChangeTreeDataEmitter.fire(undefined);
+  }
+
+  handleDocumentEditedOrSaved(filePath: string, text: string): void {
+    const resolved = path.resolve(filePath);
+    const roots = this.getWorkspaceRoots();
+    const isPetitParser = looksLikePetitParserDefinitionFile(text);
+    const excluded = isExcludedWorkspaceDartPath(resolved, roots);
+
+    let changed = this.invalidateWithDependents(resolved);
+    this.fileErrors.delete(resolved);
+
+    if (isPetitParser && (!excluded || resolved === this.activeFilePath)) {
+      if (!this.discoveredFiles.has(resolved)) {
+        this.discoveredFiles.add(resolved);
+        changed = true;
+      }
+    } else if (!isPetitParser && resolved !== this.activeFilePath) {
+      if (this.discoveredFiles.delete(resolved)) {
+        changed = true;
+      }
+      this.diagnostics?.clearForFile(resolved);
+    }
+
+    if (changed) {
+      this.onDidChangeTreeDataEmitter.fire(undefined);
+    }
+  }
+
+  async handleFileCreatedOrChanged(filePath: string): Promise<void> {
+    const resolved = path.resolve(filePath);
+    const text = await this.readTextPreferOpen(resolved);
+    if (text === null) return;
+    this.handleDocumentEditedOrSaved(resolved, text);
+  }
+
+  handleFileDeleted(filePath: string): void {
+    const resolved = path.resolve(filePath);
+    const hadFile = this.discoveredFiles.delete(resolved);
+    const hadCache = this.invalidateWithDependents(resolved);
+    this.inflightInspect.delete(resolved);
+    this.fileErrors.delete(resolved);
+    this.diagnostics?.clearForFile(resolved);
+    if (this.activeFilePath === resolved) {
+      this.activeFilePath = null;
+    }
+    if (hadFile || hadCache) {
+      this.onDidChangeTreeDataEmitter.fire(undefined);
+    }
+  }
+
+  async refreshAll(): Promise<void> {
+    this.inspectCache.clear();
+    this.inflightInspect.clear();
+    this.fileErrors.clear();
+    this.workspaceScanned = false;
+    this.scanPromise = null;
+    await this.scanWorkspaceFiles();
+    const active = vscode.window.activeTextEditor;
+    if (
+      active &&
+      active.document.languageId === 'dart' &&
+      active.document.uri.scheme === 'file' &&
+      looksLikePetitParserDefinitionFile(active.document.getText())
+    ) {
+      await this.refreshForEditor(active);
+      return;
     }
     this.onDidChangeTreeDataEmitter.fire(undefined);
   }
@@ -153,23 +240,40 @@ export class ParsersTreeDataProvider
 
   getTreeItem(element: ParsersNode): vscode.TreeItem {
     switch (element.kind) {
-      case 'section': {
+      case 'file': {
+        const key = path.resolve(element.filePath);
+        const id = `file:${key}`;
+        const defaultExpanded = key === this.activeFilePath;
         const item = new vscode.TreeItem(
           element.label,
-          element.collapsibleState ?? vscode.TreeItemCollapsibleState.Expanded,
+          this.expansionState.isExpanded(id, defaultExpanded)
+            ? vscode.TreeItemCollapsibleState.Expanded
+            : vscode.TreeItemCollapsibleState.Collapsed,
         );
-        item.id = element.id;
-        item.description = element.description;
-        item.iconPath = new vscode.ThemeIcon(element.icon);
-        item.contextValue = 'section';
+        item.id = id;
+        item.resourceUri = vscode.Uri.file(element.filePath);
+        item.iconPath = vscode.ThemeIcon.File;
+        item.description = element.description || undefined;
+        item.contextValue = 'file';
+        item.tooltip = element.filePath;
+        item.command = {
+          title: 'Open File',
+          command: 'petitparser._openFile',
+          arguments: [element.filePath],
+        };
         return item;
       }
       case 'grammar': {
         const g = element.grammar;
+        const key = path.resolve(element.filePath);
+        const id = `grammar:${key}:${g.name}`;
         const item = new vscode.TreeItem(
           g.name,
-          vscode.TreeItemCollapsibleState.Expanded,
+          this.expansionState.isExpanded(id, true)
+            ? vscode.TreeItemCollapsibleState.Expanded
+            : vscode.TreeItemCollapsibleState.Collapsed,
         );
+        item.id = id;
         const kindLabel = g.isImplicit
           ? 'implicit grammar'
           : g.isMixin
@@ -274,10 +378,8 @@ export class ParsersTreeDataProvider
           .filter(Boolean)
           .join(' · ');
         item.description = desc;
-        item.iconPath = new vscode.ThemeIcon(
-          element.canVisualize ? 'symbol-variable' : 'code',
-        );
-        item.contextValue = element.canVisualize ? 'standalone' : 'inlineParser';
+        item.iconPath = new vscode.ThemeIcon('symbol-variable');
+        item.contextValue = 'standalone';
         item.tooltip = `${element.displayName}\n${desc}\n${element.filePath}`;
         item.command = {
           title: 'Select Parser',
@@ -285,7 +387,7 @@ export class ParsersTreeDataProvider
           arguments: [
             {
               filePath: element.filePath,
-              parserName: element.canVisualize ? element.parserName : undefined,
+              parserName: element.parserName,
               span: element.span,
             },
           ],
@@ -307,185 +409,233 @@ export class ParsersTreeDataProvider
     }
   }
 
-  getChildren(element?: ParsersNode): ParsersNode[] {
+  async getChildren(element?: ParsersNode): Promise<ParsersNode[]> {
     if (!element) {
-      return this.buildRootNodes();
+      if (!this.workspaceScanned) {
+        await this.scanWorkspaceFiles();
+      }
+      const roots = this.getWorkspaceRoots();
+      const candidates = new Set<string>(this.discoveredFiles);
+      if (this.activeFilePath) {
+        candidates.add(this.activeFilePath);
+      }
+      const entries: Array<{
+        filePath: string;
+        label: string;
+        description: string;
+        sortKey: string;
+      }> = [];
+      for (const filePath of candidates) {
+        const formatted = formatWorkspaceFileLabel(filePath, roots);
+        entries.push({ filePath, ...formatted });
+      }
+      entries.sort((a, b) => FILE_SORT_COLLATOR.compare(a.sortKey, b.sortKey));
+      return entries.map((e) => ({
+        kind: 'file',
+        filePath: e.filePath,
+        label: e.label,
+        description: e.description,
+      }));
     }
-    if (element.kind === 'section') {
-      return element.children;
+
+    if (element.kind === 'file') {
+      const key = path.resolve(element.filePath);
+      let inspect = this.inspectCache.get(key);
+      if (!inspect) {
+        try {
+          inspect = await this.loadInspectForFile(key);
+        } catch (err) {
+          const message = String(err);
+          this.fileErrors.set(key, message);
+          return [
+            {
+              kind: 'info',
+              id: `error:${key}`,
+              label: 'Analysis error',
+              description: message,
+              icon: 'error',
+            },
+          ];
+        }
+      }
+      if (isEmptyInspectResult(inspect)) {
+        return [
+          {
+            kind: 'info',
+            id: `empty:${key}`,
+            label: 'No parser definitions',
+            icon: 'info',
+          },
+        ];
+      }
+
+      const children: ParsersNode[] = [];
+      for (const grammar of inspect.grammars) {
+        children.push({
+          kind: 'grammar',
+          filePath: key,
+          grammar,
+        });
+      }
+      for (const s of collectVisibleStandaloneParsers(inspect)) {
+        const displayName = s.enclosingName
+          ? `${s.enclosingName}.${s.name}`
+          : s.name;
+        const badges: string[] = [`${s.nodeCount} nodes`];
+        if (s.hasOpaque) badges.push('opaque');
+        children.push({
+          kind: 'standalone',
+          filePath: key,
+          parserName: displayName,
+          displayName,
+          detail: s.kind,
+          span: s.span,
+          badges,
+        });
+      }
+      return children;
     }
+
     if (element.kind === 'grammar') {
       const nodes: ParsersNode[] = [];
       for (const parser of element.grammar.rules) {
-        if (this.matchesFilter(parser.name, element.grammar.name)) {
-          nodes.push({
-            kind: 'parser',
-            filePath: element.filePath,
-            grammarName: element.grammar.name,
-            parser,
-          });
-        }
-      }
-      const matchingParametrized =
-        element.grammar.parametrizedParsers.filter((m) =>
-          this.matchesFilter(m.name, element.grammar.name),
-        );
-      if (matchingParametrized.length > 0) {
         nodes.push({
-          kind: 'section',
-          id: `parametrized:${element.filePath}:${element.grammar.name}`,
-          label: 'Parametrized Parsers',
-          description: `${matchingParametrized.length}`,
-          icon: 'symbol-method',
-          collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-          children: matchingParametrized.map((parser) => ({
-            kind: 'parametrizedParser',
-            filePath: element.filePath,
-            grammarName: element.grammar.name,
-            parser,
-          })),
+          kind: 'parser',
+          filePath: element.filePath,
+          grammarName: element.grammar.name,
+          parser,
+        });
+      }
+      for (const parser of element.grammar.parametrizedParsers) {
+        nodes.push({
+          kind: 'parametrizedParser',
+          filePath: element.filePath,
+          grammarName: element.grammar.name,
+          parser,
         });
       }
       return nodes;
     }
+
     return [];
   }
 
-  private buildRootNodes(): ParsersNode[] {
-    const roots: ParsersNode[] = [];
-
-    if (this.filterQuery) {
-      roots.push({
-        kind: 'info',
-        id: 'active-filter',
-        label: `Filter: "${this.filterQuery}"`,
-        description: 'Run "Clear Parsers Filter" to reset',
-        icon: 'filter',
-      });
-    }
-
-    if (this.lastError) {
-      roots.push({
-        kind: 'info',
-        id: 'error',
-        label: 'Analysis error',
-        description: this.lastError,
-        icon: 'error',
-      });
-    }
-
-    if (this.activeInspect && this.activeFilePath) {
-      // 1. Grammars (GrammarDefinitions, mixins, and implicit multi-parser definitions).
-      for (const grammar of this.activeInspect.grammars) {
-        const hasMatch =
-          !this.filterQuery ||
-          this.matchesFilter(grammar.name) ||
-          grammar.rules.some((r) => this.matchesFilter(r.name, grammar.name)) ||
-          grammar.parametrizedParsers.some((m) =>
-            this.matchesFilter(m.name, grammar.name),
-          );
-        if (hasMatch) {
-          roots.push({
-            kind: 'grammar',
-            filePath: this.activeFilePath,
-            grammar,
-          });
-        }
-      }
-
-      // 2. Standalone & inline discovered parsers in active file.
-      const standaloneNodes = this.buildStandaloneAndInlineNodes(
-        this.activeFilePath,
-        this.activeInspect.standaloneParsers,
-        this.activeDiscovery?.parsers ?? [],
-        this.activeInspect.grammars,
-      );
-      if (standaloneNodes.length > 0) {
-        roots.push({
-          kind: 'section',
-          id: `standalone:${this.activeFilePath}`,
-          label: 'Standalone & Inline Parsers',
-          description: `${standaloneNodes.length}`,
-          icon: 'symbol-variable',
-          collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-          children: standaloneNodes,
-        });
-      }
-    }
-
-    return roots;
+  private getWorkspaceRoots(): string[] {
+    return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
   }
 
-  private buildStandaloneAndInlineNodes(
-    filePath: string,
-    standalones: StandaloneParserPayload[],
-    discovered: DiscoveredParserPayload[],
-    grammars: GrammarPayload[],
-  ): ParsersNode[] {
-    const nodes: ParsersNode[] = [];
-    const seenKeys = new Set<string>();
-
-    // Exclude declarations already promoted into an implicit grammar.
-    for (const g of grammars) {
-      if (!g.isImplicit) continue;
-      for (const r of g.rules) {
-        if (r.definitionSpan) {
-          seenKeys.add(`${r.definitionSpan.filePath}:${r.definitionSpan.offset}`);
-        }
+  private invalidateWithDependents(resolvedPath: string): boolean {
+    let changed = this.inspectCache.delete(resolvedPath);
+    for (const [cachedPath, inspect] of Array.from(this.inspectCache.entries())) {
+      if (
+        inspect.resolvedDependencies.some(
+          (dep) => path.resolve(dep) === resolvedPath,
+        )
+      ) {
+        this.inspectCache.delete(cachedPath);
+        changed = true;
       }
     }
-
-    // First include evaluated standalone parsers (which support Railroad/Run).
-    for (const s of standalones) {
-      const displayName = s.enclosingName ? `${s.enclosingName}.${s.name}` : s.name;
-      if (!this.matchesFilter(displayName, s.name, s.kind)) continue;
-      const key = `${s.filePath}:${s.span.offset}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      const badges: string[] = [`${s.nodeCount} nodes`];
-      if (s.hasOpaque) badges.push('opaque');
-      nodes.push({
-        kind: 'standalone',
-        filePath,
-        parserName: displayName,
-        displayName,
-        detail: s.kind,
-        span: s.span,
-        badges,
-        canVisualize: true,
-      });
-    }
-
-    // Add additional inline / local / call-site parsers found by ParserDiscovery.
-    for (const d of discovered) {
-      if (d.kind === 'grammarClass' || d.kind === 'grammarMixin') continue;
-      const key = `${d.filePath}:${d.span.offset}`;
-      if (seenKeys.has(key)) continue;
-      if (!this.matchesFilter(d.displayName, d.name, d.kind)) continue;
-      const badges: string[] = [];
-      if (d.isInsideLoop) badges.push('in loop');
-      if (d.isRebuiltPerCall) badges.push('rebuilt/call');
-      if (d.hasOpaque) badges.push('opaque');
-      nodes.push({
-        kind: 'standalone',
-        filePath: d.filePath,
-        parserName: d.name,
-        displayName: d.displayName,
-        detail: d.kind,
-        span: d.span,
-        badges,
-        canVisualize: false,
-      });
-    }
-
-    return nodes;
+    return changed;
   }
 
-  private matchesFilter(...fields: Array<string | undefined>): boolean {
-    if (!this.filterQuery) return true;
-    return fields.some(
-      (f) => f !== undefined && f.toLowerCase().includes(this.filterQuery),
+  private async readTextPreferOpen(filePath: string): Promise<string | null> {
+    const resolved = path.resolve(filePath);
+    const openDoc = vscode.workspace.textDocuments.find(
+      (doc) =>
+        doc.uri.scheme === 'file' && path.resolve(doc.uri.fsPath) === resolved,
     );
+    if (openDoc) {
+      return openDoc.getText();
+    }
+    try {
+      return await fs.promises.readFile(resolved, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  private async scanWorkspaceFiles(): Promise<void> {
+    if (this.scanPromise) {
+      return this.scanPromise;
+    }
+    const run = async (): Promise<void> => {
+      const nextFiles = new Set<string>();
+      const uris = await vscode.workspace.findFiles(
+        '**/*.dart',
+        WORKSPACE_DART_EXCLUDE,
+      );
+      const openTextByPath = new Map<string, string>();
+      for (const doc of vscode.workspace.textDocuments) {
+        if (doc.uri.scheme === 'file' && doc.languageId === 'dart') {
+          openTextByPath.set(path.resolve(doc.uri.fsPath), doc.getText());
+        }
+      }
+
+      for (let i = 0; i < uris.length; i += SCAN_CONCURRENCY) {
+        const batch = uris.slice(i, i + SCAN_CONCURRENCY);
+        await Promise.all(
+          batch.map(async (uri) => {
+            const resolved = path.resolve(uri.fsPath);
+            let text = openTextByPath.get(resolved);
+            if (text === undefined) {
+              try {
+                text = await fs.promises.readFile(resolved, 'utf8');
+              } catch {
+                return;
+              }
+            }
+            if (looksLikePetitParserDefinitionFile(text)) {
+              nextFiles.add(resolved);
+            }
+          }),
+        );
+      }
+
+      this.discoveredFiles.clear();
+      for (const f of nextFiles) {
+        this.discoveredFiles.add(f);
+      }
+      if (this.activeFilePath) {
+        this.discoveredFiles.add(this.activeFilePath);
+      }
+      this.workspaceScanned = true;
+      this.scanPromise = null;
+    };
+
+    this.scanPromise = run();
+    return this.scanPromise;
+  }
+
+  private async loadInspectForFile(
+    resolvedPath: string,
+  ): Promise<InspectGrammarResult> {
+    const existing = this.inflightInspect.get(resolvedPath);
+    if (existing) {
+      return existing;
+    }
+    const task = (async (): Promise<InspectGrammarResult> => {
+      const openDoc = vscode.workspace.textDocuments.find(
+        (doc) =>
+          doc.uri.scheme === 'file' &&
+          path.resolve(doc.uri.fsPath) === resolvedPath,
+      );
+      if (openDoc?.isDirty) {
+        await this.serverClient.syncOverlay(resolvedPath, openDoc.getText());
+      }
+      const inspect = await this.serverClient.inspectGrammar({
+        filePath: resolvedPath,
+      });
+      this.fileErrors.delete(resolvedPath);
+      this.inspectCache.set(resolvedPath, inspect);
+      return inspect;
+    })();
+    this.inflightInspect.set(resolvedPath, task);
+    try {
+      return await task;
+    } finally {
+      this.inflightInspect.delete(resolvedPath);
+    }
   }
 }
 
@@ -514,6 +664,7 @@ export type ParserInspectorNode =
       label: string;
       value: string;
       icon: string;
+      tooltip?: string;
       span?: SpanPayload;
     }
   | {
@@ -551,11 +702,25 @@ export class ParserInspectorTreeDataProvider
   private lastError: string | null = null;
   private pinned = false;
   private requestCounter = 0;
+  private readonly expansionState = new InspectorExpansionState();
 
   constructor(
     private readonly serverClient: PetitParserServerClient,
     private readonly extensionUri: vscode.Uri,
   ) {}
+
+  setGroupExpanded(groupId: string, expanded: boolean): void {
+    this.expansionState.setExpanded(groupId, expanded);
+  }
+
+  private collapsibleStateFor(
+    groupId: string,
+    defaultExpanded = false,
+  ): vscode.TreeItemCollapsibleState {
+    return this.expansionState.isExpanded(groupId, defaultExpanded)
+      ? vscode.TreeItemCollapsibleState.Expanded
+      : vscode.TreeItemCollapsibleState.Collapsed;
+  }
 
   get selectedTarget(): {
     filePath: string;
@@ -692,8 +857,10 @@ export class ParserInspectorTreeDataProvider
         );
         item.description = element.value;
         item.iconPath = new vscode.ThemeIcon(element.icon);
+        item.tooltip = element.span
+          ? formatSpanTooltip(element.span)
+          : element.tooltip;
         if (element.span) {
-          item.tooltip = formatSpanTooltip(element.span);
           item.command = {
             title: 'Jump to Source',
             command: 'petitparser._revealSpan',
@@ -803,10 +970,14 @@ export class ParserInspectorTreeDataProvider
       if (res.callSites && res.callSites.length > 0) {
         nodes.push({
           kind: 'group',
-          id: 'parametrized-callsites',
+          id: INSPECTOR_GROUP_IDS.parametrizedCallSites,
           label: 'Call sites',
           description: `${res.callSites.length}`,
           icon: { kind: 'svg', name: 'incoming-references' },
+          collapsibleState: this.collapsibleStateFor(
+            INSPECTOR_GROUP_IDS.parametrizedCallSites,
+            true,
+          ),
           children: res.callSites.map((span, idx) => ({
             kind: 'callSite',
             label: formatSpanLocation(span, idx),
@@ -836,57 +1007,20 @@ export class ParserInspectorTreeDataProvider
       ),
     ];
 
-    // Properties directly at the top level, followed by First consumers,
-    // Following consumers, Incoming references, and Outgoing references.
+    // Properties directly at the top level (Name, Type, Nullable, Recursion,
+    // Reachable, Fidelity), followed by First consumers, Following consumers,
+    // Incoming references, and Outgoing references.
     return [
-      {
-        kind: 'property',
-        label: 'Parser',
-        value: `${res.grammarName}.${res.ruleName}()`,
-        icon: 'symbol-method',
-        span: res.definitionSpan,
-      },
-      {
-        kind: 'property',
-        label: 'Nullable',
-        value: res.isNullable ? 'Yes (ε)' : 'No',
-        icon: res.isNullable ? 'warning' : 'pass',
-      },
-      {
-        kind: 'property',
-        label: 'Reachable from start()',
-        value: res.isReachableFromStart ? 'Yes' : 'No (unreachable)',
-        icon: res.isReachableFromStart ? 'pass' : 'circle-slash',
-      },
-      {
-        kind: 'property',
-        label: 'Recursion',
-        value: res.isLeftRecursive
-          ? `Left-recursive (${res.leftRecursionCycle.join(' → ')})`
-          : res.isCyclic
-            ? 'Cyclic (↻)'
-            : 'Acyclic',
-        icon: res.isLeftRecursive
-          ? 'error'
-          : res.isCyclic
-            ? 'sync'
-            : 'pass',
-      },
-      {
-        kind: 'property',
-        label: 'Static fidelity',
-        value: res.hasOpaque
-          ? 'Contains OpaqueParser (conservative)'
-          : 'Complete static model',
-        icon: res.hasOpaque ? 'beaker' : 'verified',
-      },
+      ...buildInspectorProperties(res).map(
+        (prop): ParserInspectorNode => ({ kind: 'property', ...prop }),
+      ),
       {
         kind: 'group',
-        id: `first:${res.grammarName}:${res.ruleName}`,
+        id: INSPECTOR_GROUP_IDS.first,
         label: 'First consumers',
         description: `${res.firstSet.length}`,
         icon: { kind: 'svg', name: 'first-consumers' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        collapsibleState: this.collapsibleStateFor(INSPECTOR_GROUP_IDS.first),
         children:
           res.firstSet.length > 0
             ? res.firstSet.map((terminal) => ({ kind: 'terminal', terminal }))
@@ -894,11 +1028,11 @@ export class ParserInspectorTreeDataProvider
       },
       {
         kind: 'group',
-        id: `follow:${res.grammarName}:${res.ruleName}`,
+        id: INSPECTOR_GROUP_IDS.follow,
         label: 'Following consumers',
         description: `${res.followSet.length}`,
         icon: { kind: 'svg', name: 'following-consumers' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        collapsibleState: this.collapsibleStateFor(INSPECTOR_GROUP_IDS.follow),
         children:
           res.followSet.length > 0
             ? res.followSet.map((terminal) => ({ kind: 'terminal', terminal }))
@@ -906,14 +1040,14 @@ export class ParserInspectorTreeDataProvider
       },
       {
         kind: 'group',
-        id: `incoming:${res.grammarName}:${res.ruleName}`,
+        id: INSPECTOR_GROUP_IDS.incoming,
         label: 'Incoming references',
         description:
           res.callers.length === 0 && res.callSites.length === 0
             ? '0'
             : `${res.callers.length} parser${res.callers.length === 1 ? '' : 's'} · ${res.callSites.length} site${res.callSites.length === 1 ? '' : 's'}`,
         icon: { kind: 'svg', name: 'incoming-references' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        collapsibleState: this.collapsibleStateFor(INSPECTOR_GROUP_IDS.incoming),
         children:
           incomingChildren.length > 0
             ? incomingChildren
@@ -921,11 +1055,11 @@ export class ParserInspectorTreeDataProvider
       },
       {
         kind: 'group',
-        id: `outgoing:${res.grammarName}:${res.ruleName}`,
+        id: INSPECTOR_GROUP_IDS.outgoing,
         label: 'Outgoing references',
         description: `${res.callees.length}`,
         icon: { kind: 'svg', name: 'outgoing-references' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        collapsibleState: this.collapsibleStateFor(INSPECTOR_GROUP_IDS.outgoing),
         children:
           res.callees.length > 0
             ? res.callees.map((name) => ({

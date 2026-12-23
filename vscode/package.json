@@ -85,11 +85,11 @@
     "viewsWelcome": [
       {
         "view": "petitparser.parsers",
-        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars and parsers. Recommendations appear in the **Problems** panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "contents": "No PetitParser files found in this workspace. Open a Dart file importing package:petitparser to inspect grammars and parsers. Recommendations appear in the Problems panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
         "view": "petitparser.parserInspector",
-        "contents": "Move the editor cursor onto a parser or select one in **Parsers** to inspect properties, first/following consumers, and incoming/outgoing references."
+        "contents": "Move the editor cursor onto a parser or select one in Parsers to inspect properties, first/following consumers, and incoming/outgoing references."
       }
     ],
     "mcpServerDefinitionProviders": [
@@ -171,18 +171,6 @@
         "title": "Unpin",
         "category": "PetitParser",
         "icon": "$(pinned)"
-      },
-      {
-        "command": "petitparser.filterParsers",
-        "title": "Filter Parsers",
-        "category": "PetitParser",
-        "icon": "$(filter)"
-      },
-      {
-        "command": "petitparser.clearParsersFilter",
-        "title": "Clear Parsers Filter",
-        "category": "PetitParser",
-        "icon": "$(clear-all)"
       },
       {
         "command": "petitparser.importGrammar",
@@ -653,11 +641,6 @@
           "group": "navigation@3"
         },
         {
-          "command": "petitparser.filterParsers",
-          "when": "view == petitparser.parsers",
-          "group": "navigation@4"
-        },
-        {
           "command": "petitparser.parserInspector.pin",
           "when": "view == petitparser.parserInspector && !petitparser.parserInspector.pinned",
           "group": "navigation@1"
@@ -681,7 +664,7 @@
         },
         {
           "command": "petitparser.openRailroad",
-          "when": "view == petitparser.parsers && viewItem =~ /^(grammar|parser|standalone)$/",
+          "when": "view == petitparser.parsers && viewItem =~ /^(file|grammar|parser|standalone)$/",
           "group": "inline@2"
         },
         {
