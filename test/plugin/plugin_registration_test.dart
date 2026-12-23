@@ -22,14 +22,14 @@ void main() {
 
     check(plugin.name).equals('petitparser_tools');
     check(registry.warningRules).length.equals(16);
-    check(registry.lintRules).length.equals(15);
-    check(registry.fixKinds).length.equals(18);
+    check(registry.lintRules).length.equals(16);
+    check(registry.fixKinds).length.equals(19);
     check(registry.assistKinds).length.equals(24);
 
     // Every registered warning and lint code is present in codeMap and omits
     // the redundant `petitparser_` prefix (analysis_server_plugin namespaces
     // codes under `petitparser_tools/<rule>`).
-    check(registry.codeMap).length.equals(31);
+    check(registry.codeMap).length.equals(32);
     for (final codeName in registry.codeMap.keys) {
       check(codeName.startsWith('petitparser_')).isFalse;
     }

@@ -8,6 +8,7 @@ import 'package:petitparser_tools/src/plugin/fixes/add_flatten_message.dart';
 import 'package:petitparser_tools/src/plugin/fixes/fix_kinds.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_ref_with_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_string_with_char.dart';
+import 'package:petitparser_tools/src/plugin/fixes/replace_with_choice_parser.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_with_string_repeater.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_with_typed_sequence.dart';
 import 'package:petitparser_tools/src/plugin/fixes/wrap_with_ref.dart';
@@ -15,6 +16,7 @@ import 'package:petitparser_tools/src/plugin/rules/ast/avoid_single_char_string.
 import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/direct_call_in_grammar.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
+import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_sequence.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/unoptimized_flatten.dart';
@@ -29,6 +31,7 @@ void main() {
     defineReflectiveTests(WrapWithRefFixTest);
     defineReflectiveTests(ReplaceRefWithTypedRefFixTest);
     defineReflectiveTests(ReplaceWithTypedSequenceFixTest);
+    defineReflectiveTests(ReplaceWithChoiceParserFixTest);
     defineReflectiveTests(ReplaceStringWithCharFixTest);
     defineReflectiveTests(AddEndToStartFixTest);
   });
@@ -347,6 +350,112 @@ final p = [char('a'), char('b'), char('c')].toSequenceParser().map((v) => v[1]);
 import 'package:petitparser/petitparser.dart';
 
 final p = seq3(char('a'), char('b'), char('c')).map3((_, v1, _) => v1);
+''',
+    );
+  }
+
+  Future<void> test_replaceAmpersandChainWithSeq3() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('a') & char('b') & char('c');
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq3(char('a'), char('b'), char('c'));
+''',
+    );
+  }
+
+  Future<void> test_replaceAmpersandChainUpgradesChainedMap() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = (char('a') & char('b')).map((v) => '${v[0]}${v[1]}');
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map2((v0, v1) => '${v0}${v1}');
+''',
+    );
+  }
+
+  Future<void> test_replaceParenthesizedAmpersandChainUnwrapsParens() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = (char('a') & char('b')).trim();
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).trim();
+''',
+    );
+  }
+
+  Future<void> test_replaceAmpersandChainWithPrefixedImport() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = pp.char('a') & pp.char('b');
+''',
+      r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = pp.seq2(pp.char('a'), pp.char('b'));
+''',
+    );
+  }
+}
+
+@reflectiveTest
+class ReplaceWithChoiceParserFixTest extends PetitParserFixTest {
+  @override
+  LintCode get lintCode => PreferToChoiceParserRule.code;
+  @override
+  ProducerGenerator get fixGenerator => ReplaceWithChoiceParser.new;
+  @override
+  FixKind get fixKind => PetitParserFixKinds.replaceWithChoiceParser;
+
+  @override
+  void setUp() {
+    rule = PreferToChoiceParserRule();
+    super.setUp();
+  }
+
+  Future<void> test_replacePipeChainWithChoiceParser() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('a') | char('b') | char('c');
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [char('a'), char('b'), char('c')].toChoiceParser();
+''',
+    );
+  }
+
+  Future<void> test_replaceParenthesizedPipeChainUnwrapsParens() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = (char('a') | char('b')).trim();
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [char('a'), char('b')].toChoiceParser().trim();
 ''',
     );
   }

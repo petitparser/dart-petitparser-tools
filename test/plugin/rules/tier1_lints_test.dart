@@ -5,6 +5,7 @@ import 'package:petitparser_tools/src/plugin/rules/ast/avoid_dynamic_parser_type
 import 'package:petitparser_tools/src/plugin/rules/ast/avoid_single_char_string.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
+import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_sequence.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/unoptimized_flatten.dart';
@@ -16,6 +17,7 @@ void main() {
   defineReflectiveSuite(() {
     defineReflectiveTests(PreferTypedRefRuleTest);
     defineReflectiveTests(PreferTypedSequenceRuleTest);
+    defineReflectiveTests(PreferToChoiceParserRuleTest);
     defineReflectiveTests(AvoidSingleCharStringRuleTest);
     defineReflectiveTests(UnoptimizedFlattenRuleTest);
     defineReflectiveTests(MissingEndOnStartRuleTest);
@@ -85,6 +87,57 @@ import 'package:petitparser/petitparser.dart';
 final p = [char('a'), char('b')].toSequenceParser();
 ''',
       [lint(58, 41)],
+    );
+  }
+
+  Future<void> test_ampersandChainSequence() async {
+    await assertDiagnostics(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('a') & char('b') & char('c');
+''',
+      [lint(58, 33)],
+    );
+  }
+
+  Future<void> test_longAmpersandChainAndNonParser_noDiagnostic() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+final bits = 1 & 2;
+final pLong = char('a') & char('b') & char('c') & char('d') & char('e') &
+    char('f') & char('g') & char('h') & char('i') & char('j');
+''');
+  }
+}
+
+@reflectiveTest
+class PreferToChoiceParserRuleTest extends AnalysisRuleTest {
+  @override
+  void setUp() {
+    addPetitParserPackage(newPackage);
+    rule = PreferToChoiceParserRule();
+    super.setUp();
+  }
+
+  Future<void> test_listChoiceAndNonParser_noDiagnostic() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+final bits = 1 | 2;
+final p = [char('a'), char('b')].toChoiceParser();
+''');
+  }
+
+  Future<void> test_pipeChainChoice() async {
+    await assertDiagnostics(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('a') | char('b') | char('c');
+''',
+      [lint(58, 33)],
     );
   }
 }

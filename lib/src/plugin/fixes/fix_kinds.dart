@@ -48,6 +48,12 @@ abstract final class PetitParserFixKinds {
     "Replace with '{0}(...)'",
   );
 
+  static const replaceWithChoiceParser = FixKind(
+    'petitparser.fix.replaceWithChoiceParser',
+    DartFixKindPriority.standard,
+    "Replace with '[...].toChoiceParser()'",
+  );
+
   static const replaceStringWithChar = FixKind(
     'petitparser.fix.replaceStringWithChar',
     DartFixKindPriority.standard,

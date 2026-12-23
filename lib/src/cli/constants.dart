@@ -149,7 +149,12 @@ abstract final class ToolConstants {
       code: 'prefer_typed_sequence',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
-      summary: 'Use seq2..seq9 instead of [...].toSequenceParser()',
+      summary: 'Use seq2..seq9 instead of [...].toSequenceParser() or & chains',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'prefer_to_choice_parser',
+      kind: AnalyzerRuleKind.lint,
+      summary: 'Use [...].toChoiceParser() instead of chained | operators',
     ),
     AnalyzerRuleDescriptor(
       code: 'avoid_single_char_string',
