@@ -90,7 +90,6 @@ LINE_COMMENT : '//' ~[\r\n]* -> channel(HIDDEN) ;
       check(model.findRule('doc')).isNotNull();
       check(model.findRule('line')).isNotNull();
       check(model.findRule('EMOJI')).isNotNull();
-      // `~('\r' | '\n')` folds to a negated CharClassExpr rather than lookahead.
       final lineBody = model.findRule('line')!.body;
       check(lineBody).isA<RepeatExpr>();
       check((lineBody as RepeatExpr).child).isA<CharClassExpr>();
@@ -101,30 +100,57 @@ LINE_COMMENT : '//' ~[\r\n]* -> channel(HIDDEN) ;
       check(compiled.rules['EMOJI']!.parse('a')).isA<Failure>();
     });
 
-    test('warns on lexer modes and trailing lazy repeaters', () {
+    test('warns on lexer modes, trailing lazy repeaters, ~TOKEN in parser rules, and \\p{} escapes', () {
       const g = r'''
-lexer grammar Modes;
+grammar Modes;
+options { caseInsensitive = true; }
+channels { COMMENTS }
+entry : ~ID EOF ;
 OPEN : '<' -> pushMode(TAG) ;
 BAD  : 'x' .*? ;
+PROP : [\p{Letter}a-z]+ ;
+ID   : 'foo' ;
 mode TAG;
 CLOSE : '>' -> popMode ;
 ''';
       final model = importAntlrGrammar(g);
+      check(model.diagnostics.any((d) => d.message.contains('modes'))).isTrue;
+      check(model.diagnostics.any((d) => d.message.contains('Lazy repeater')))
+          .isTrue;
+      check(model.diagnostics.any((d) => d.message.contains('Negated token')))
+          .isTrue;
       check(
-        model.diagnostics.any(
-          (d) =>
-              d.severity == GrammarDiagnosticSeverity.warning &&
-              d.message.contains('modes'),
-        ),
+        model.diagnostics.any((d) => d.message.contains('Unicode property')),
       ).isTrue;
-      check(
-        model.diagnostics.any(
-          (d) =>
-              d.severity == GrammarDiagnosticSeverity.warning &&
-              d.message.contains('Lazy repeater'),
-        ),
-      ).isTrue;
+      final compiled = compileGrammar(model);
+      check(compiled.rules['ID']!.parse('FOO')).isA<Success<Object?>>();
     });
+
+    test(
+      'reports parse error diagnostic and unresolved tokenVocab warning',
+      () {
+        final broken = importAntlrGrammar(
+          'grammar Broken; @@@',
+          name: 'Broken',
+        );
+        check(
+          broken.diagnostics.any(
+            (d) => d.severity == GrammarDiagnosticSeverity.error,
+          ),
+        ).isTrue;
+
+        final missingDep = importAntlrGrammar(
+          'parser grammar Missing;\noptions { tokenVocab = NoSuchLexer; }\n'
+          'import a = NoSuchBase;\nr : EOF ;\n',
+        );
+        check(
+          missingDep.diagnostics.any((d) => d.message.contains('NoSuchLexer')),
+        ).isTrue;
+        check(
+          missingDep.diagnostics.any((d) => d.message.contains('NoSuchBase')),
+        ).isTrue;
+      },
+    );
   });
 
   group('ANTLR4 importer (split lexer/parser grammars)', () {
@@ -163,7 +189,6 @@ stmt : IDENT PLUS NUMBER SEMI ;
       check(parserFirst.startRule).equals('file');
       check(lexerFirst.startRule).equals('file');
 
-      // Virtual token without producer emits a warning stub.
       check(parserFirst.findRule('VIRTUAL_TOK')?.role)
           .equals(GrammarRuleRole.virtualToken);
       check(

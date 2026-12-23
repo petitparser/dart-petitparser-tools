@@ -25,6 +25,7 @@ void main() {
 %left '+' '-'
 %left '*' '/'
 %right '^'
+%nonassoc LE
 %precedence NEG
 %%
 expr
@@ -33,6 +34,7 @@ expr
     | expr '*' expr
     | expr '/' expr
     | expr '^' expr
+    | expr LE expr
     | '-' expr %prec NEG
     | '(' expr ')'
     | NUM
@@ -59,23 +61,40 @@ int main(void) { return 0; }
       check(issues).isEmpty;
     });
 
-    test('supports optional semicolons, %empty, typed mid-rule actions, GLR predicates, and string aliases', () {
+    test('supports optional semicolons, %empty, typed mid-rule actions, GLR predicates, hex/octal escapes, and string aliases', () {
       const bison = r'''
 %glr-parser
+%union { int val; }
 %token EQ "=="
 %%
 stmts
     : %empty
     | stmts stmt
 stmt
-    : $<int>{ $$ = 1; } %?{ true } "=="
+    : $<int>{ $$ = 1; } %?{ true } "==" '\x41' '\102'
     ;
 ''';
       final model = importYaccGrammar(bison, name: 'BisonFeatures');
       check(model.findRule('stmts')).isNotNull();
       check(model.findRule('stmt')).isNotNull();
       final compiled = compileGrammar(model);
-      check(compiled.rules['stmt']!.parse('==')).isA<Success<Object?>>();
+      check(compiled.rules['stmt']!.parse('==AB')).isA<Success<Object?>>();
+
+      final preserved = importYaccGrammar(
+        bison,
+        name: 'BisonFeatures',
+        options: const GrammarImportOptions(eliminateLeftRecursion: false),
+      );
+      check(preserved.findRule('stmts')!.body).isA<ChoiceExpr>();
+    });
+
+    test('reports parse error diagnostic for malformed Yacc input', () {
+      final broken = importYaccGrammar('%%\n: ;\n', name: 'Broken');
+      check(
+        broken.diagnostics.any(
+          (d) => d.severity == GrammarDiagnosticSeverity.error,
+        ),
+      ).isTrue;
     });
   });
 }

@@ -1112,7 +1112,7 @@ final class _JsAstEvaluator {
         case _JsCallExpr(:final callee, :final args):
           final evalArgs = _evalArgs(args, env);
           if (callee is _JsIdentExpr && callee.name == 'grammar') {
-            return _evalGrammarCall(evalArgs, env);
+            return _evalGrammarCall(evalArgs);
           }
           if (callee is _JsIdentExpr && callee.name == 'require') {
             diagnostics.add(
@@ -1330,7 +1330,7 @@ final class _JsAstEvaluator {
     }
   }
 
-  _GrammarSpec? _evalGrammarCall(List<Object?> args, Map<String, Object?> env) {
+  _GrammarSpec? _evalGrammarCall(List<Object?> args) {
     final obj = args.length == 1
         ? args.first
         : (args.length >= 2 ? args[1] : null);

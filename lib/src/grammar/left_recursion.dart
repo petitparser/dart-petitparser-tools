@@ -429,10 +429,7 @@ Set<String> _collectLeadingRefs(
     case OptionalExpr(:final child):
     case RepeatExpr(:final child):
     case ModifierExpr(:final child):
-    case PickExpr(:final child):
-    case PermuteExpr(:final child):
     case CommentExpr(:final child):
-    case ActionExpr(:final child):
       result.addAll(_collectLeadingRefs(child, rules));
     case SeparatedExpr(:final element):
       result.addAll(_collectLeadingRefs(element, rules));
@@ -460,7 +457,6 @@ bool _isPotentiallyNullable(GrammarExpr expr) => switch (expr) {
   ChoiceExpr(:final children) => children.any(_isPotentiallyNullable),
   ModifierExpr(:final child) => _isPotentiallyNullable(child),
   CommentExpr(:final child) => _isPotentiallyNullable(child),
-  ActionExpr(:final child) => _isPotentiallyNullable(child),
   _ => false,
 };
 

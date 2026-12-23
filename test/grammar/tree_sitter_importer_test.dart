@@ -80,55 +80,153 @@ module.exports = grammar({
       final issues = await analyzeGeneratedDart(dart);
       check(issues).isEmpty;
     });
+
+    test('supports helper functions, block rules, spread, map(), Object.entries/values, require warning, and preserve trivia', () {
+      const js = r'''
+const base = require('./other');
+function commaSep(rule) {
+  return optional(seq(rule, repeat(seq(',', rule))));
+}
+const OPS = ['+', '-'];
+const MAP = { a: 'x', b: 'y' };
+module.exports = grammar(base, {
+  name: 'helpers',
+  rules: {
+    list: $ => {
+      const item = choice(...OPS.map(o => o), ...Object.values(MAP), unknownCall());
+      return commaSep(item);
+    },
+    entries_check: $ => choice(...Object.entries(MAP).map(e => e[0])),
+  }
+});
+''';
+      final model = importTreeSitterGrammar(
+        js,
+        options: const GrammarImportOptions(
+          triviaStrategy: TriviaStrategy.preserve,
+        ),
+      );
+      check(model.findRule('_trivia')).isNull;
+      check(model.findRule('list')).isNotNull();
+      check(model.findRule('entries_check')).isNotNull();
+      check(model.diagnostics.any((d) => d.message.contains('require(')))
+          .isTrue;
+      check(model.diagnostics.any((d) => d.message.contains('unknownCall')))
+          .isTrue;
+    });
+
+    test(
+      'reports error diagnostic on invalid grammar.js or missing grammar()',
+      () {
+        final syntaxErr = importTreeSitterGrammar('const = ;');
+        check(
+          syntaxErr.diagnostics.any(
+            (d) => d.severity == GrammarDiagnosticSeverity.error,
+          ),
+        ).isTrue;
+
+        final missingGrammar = importTreeSitterGrammar('const x = 1;');
+        check(
+          missingGrammar.diagnostics.any(
+            (d) => d.message.contains('Unable to evaluate grammar'),
+          ),
+        ).isTrue;
+      },
+    );
   });
 
   group('Tree-sitter grammar.json importer', () {
-    test('decodes compiled src/grammar.json AST and lowers prec rules', () {
-      final json = jsonEncode({
-        'name': 'json_calc',
-        'rules': {
-          'expr': {
-            'type': 'CHOICE',
-            'members': [
-              {
-                'type': 'PREC_LEFT',
-                'value': 1,
-                'content': {
-                  'type': 'SEQ',
-                  'members': [
-                    {'type': 'SYMBOL', 'name': 'expr'},
-                    {'type': 'STRING', 'value': '+'},
-                    {'type': 'SYMBOL', 'name': 'expr'},
-                  ],
+    test(
+      'decodes all compiled node types, externals, and warns on unknown nodes',
+      () {
+        final json = jsonEncode({
+          'name': 'json_calc',
+          'externals': [
+            {'type': 'SYMBOL', 'name': '_ext'},
+          ],
+          'rules': {
+            'expr': {
+              'type': 'CHOICE',
+              'members': [
+                {
+                  'type': 'PREC_LEFT',
+                  'value': 1,
+                  'content': {
+                    'type': 'SEQ',
+                    'members': [
+                      {'type': 'SYMBOL', 'name': 'expr'},
+                      {'type': 'STRING', 'value': '+'},
+                      {'type': 'SYMBOL', 'name': 'expr'},
+                    ],
+                  },
                 },
-              },
-              {
-                'type': 'PREC_RIGHT',
-                'value': 2,
-                'content': {
-                  'type': 'SEQ',
-                  'members': [
-                    {'type': 'SYMBOL', 'name': 'expr'},
-                    {'type': 'STRING', 'value': '^'},
-                    {'type': 'SYMBOL', 'name': 'expr'},
-                  ],
+                {
+                  'type': 'PREC_RIGHT',
+                  'value': 2,
+                  'content': {
+                    'type': 'SEQ',
+                    'members': [
+                      {'type': 'SYMBOL', 'name': 'expr'},
+                      {'type': 'STRING', 'value': '^'},
+                      {'type': 'SYMBOL', 'name': 'expr'},
+                    ],
+                  },
                 },
-              },
-              {'type': 'SYMBOL', 'name': 'number'},
-            ],
+                {'type': 'SYMBOL', 'name': 'number'},
+              ],
+            },
+            'number': {'type': 'PATTERN', 'value': r'\d+'},
+            'misc': {
+              'type': 'SEQ',
+              'members': [
+                {'type': 'BLANK'},
+                {
+                  'type': 'REPEAT',
+                  'content': {'type': 'STRING', 'value': 'a'},
+                },
+                {
+                  'type': 'REPEAT1',
+                  'content': {
+                    'type': 'TOKEN',
+                    'content': {'type': 'STRING', 'value': 'b'},
+                  },
+                },
+                {
+                  'type': 'IMMEDIATE_TOKEN',
+                  'content': {'type': 'STRING', 'value': 'c'},
+                },
+                {
+                  'type': 'FIELD',
+                  'name': 'f',
+                  'content': {
+                    'type': 'ALIAS',
+                    'value': 'x',
+                    'content': {'type': 'STRING', 'value': 'd'},
+                  },
+                },
+                {'type': 'NO_SUCH_NODE'},
+              ],
+            },
           },
-          'number': {'type': 'PATTERN', 'value': r'\d+'},
-        },
-        'extras': [
-          {'type': 'PATTERN', 'value': r'\s'},
-        ],
-      });
+          'extras': [
+            {'type': 'PATTERN', 'value': r'\s'},
+          ],
+        });
 
-      final model = importTreeSitterJsonGrammar(json);
-      check(model.name).equals('json_calc');
-      check(model.findRule('expr')!.body).isA<ExpressionExpr>();
-      final compiled = compileGrammar(model);
-      check(compiled.parser.parse('1 + 2 ^ 3')).isA<Success<Object?>>();
-    });
+        final model = importTreeSitterJsonGrammar(json);
+        check(model.name).equals('json_calc');
+        check(model.findRule('expr')!.body).isA<ExpressionExpr>();
+        check(model.findRule('_ext')?.role).equals(GrammarRuleRole.stub);
+        check(model.diagnostics.any((d) => d.message.contains('NO_SUCH_NODE')))
+            .isTrue;
+        final compiled = compileGrammar(model);
+        check(compiled.parser.parse('1 + 2 ^ 3')).isA<Success<Object?>>();
+
+        check(() => importTreeSitterJsonGrammar('[]'))
+            .throws<FormatException>();
+        check(() => importTreeSitterJsonGrammar('{"name": "x"}'))
+            .throws<FormatException>();
+      },
+    );
   });
 }

@@ -1147,15 +1147,6 @@ _ParsedAntlrFile _parseAntlrFile(GrammarImportSource source) {
     }
   }
 
-  // Re-read header kind cleanly (switch pattern variable shadowing guard).
-  for (final item in items) {
-    if (item is _TopHeader) {
-      kind = item.kind;
-      grammarName = item.name;
-      break;
-    }
-  }
-
   return _ParsedAntlrFile(
     grammarName: grammarName ?? fallbackName,
     kind: kind,

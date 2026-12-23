@@ -9,6 +9,69 @@ import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('Format detection & file loader', () {
+    test(
+      'detects all 5 formats by content heuristics and rejects unknown/empty',
+      () {
+        check(
+          detectGrammarFormat(const [
+            GrammarImportSource(content: 'grammar Foo;\nr : "a";'),
+          ]),
+        ).equals(GrammarFormat.antlr);
+        check(
+          detectGrammarFormat(const [
+            GrammarImportSource(content: '%token A\n%%\nr : A ;\n'),
+          ]),
+        ).equals(GrammarFormat.yacc);
+        check(
+          detectGrammarFormat(const [
+            GrammarImportSource(
+              content: 'module.exports = grammar({ name: "x", rules: {} });',
+            ),
+          ]),
+        ).equals(GrammarFormat.treeSitter);
+        check(
+          detectGrammarFormat(const [
+            GrammarImportSource(content: '{"name":"x","rules":{}}'),
+          ]),
+        ).equals(GrammarFormat.treeSitterJson);
+        check(
+          detectGrammarFormat(const [
+            GrammarImportSource(content: 'foo = "a" / "b"\n'),
+          ]),
+        ).equals(GrammarFormat.abnf);
+        check(detectGrammarFormat(const [GrammarImportSource(content: '???')]))
+            .isNull;
+        check(() => importGrammar(const [])).throws<ArgumentError>();
+        check(() => importGrammar(const [GrammarImportSource(content: '???')]))
+            .throws<FormatException>();
+      },
+    );
+
+    test('loadGrammarSourcesFromPaths reports missing files and resolver searches searchDirs case-insensitively', () {
+      final dir = Directory.systemTemp.createTempSync('pp_loader_');
+      try {
+        final missing = loadGrammarSourcesFromPaths([
+          p.join(dir.path, 'missing.g4'),
+        ]);
+        check(missing.sources).isEmpty;
+        check(missing.errors).isNotEmpty;
+
+        File(p.join(dir.path, 'mylexer.g4'))
+            .writeAsStringSync('lexer grammar mylexer;\nID : [a-z]+ ;\n');
+        final resolver = createFileSystemGrammarSourceResolver(
+          searchDirs: [dir.path],
+        );
+        final found = resolver('MyLexer');
+        check(found).isNotNull();
+        check(found!.name).equals('MyLexer');
+        check(resolver('NoSuch')).isNull;
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+  });
+
   group('CLI import command', () {
     test('imports split ANTLR4 grammar files to Dart and JSON IR', () async {
       final dir = Directory.systemTemp.createTempSync('pp_cli_import_');
@@ -58,13 +121,10 @@ void main() {
   });
 
   group('IDE service & MCP importGrammar', () {
-    test('dispatches all four grammar formats via importGrammar', () {
+    test('dispatches all grammar formats via importGrammar', () {
       check(
         importGrammar(const [
-          GrammarImportSource(
-            content: 'grammar A;\nr : \'a\';\n',
-            path: 'A.g4',
-          ),
+          GrammarImportSource(content: "grammar A;\nr : 'a';\n", path: 'A.g4'),
         ]).name,
       ).equals('A');
       check(
@@ -74,7 +134,7 @@ void main() {
       ).isNotEmpty;
       check(
         importGrammar(const [
-          GrammarImportSource(content: '%%\nr : \'a\' ;\n', path: 'c.y'),
+          GrammarImportSource(content: "%%\nr : 'a' ;\n", path: 'c.y'),
         ]).rules,
       ).isNotEmpty;
       check(
@@ -95,7 +155,7 @@ void main() {
       ).equals('e');
     });
 
-    test('imports inline ANTLR4 source via worker isolate', () async {
+    test('imports inline ANTLR4 source via worker isolate and returns structured errors', () async {
       final service = PetitParserIdeService();
       try {
         final res = await service.importGrammar(
@@ -115,6 +175,18 @@ void main() {
             .contains('class DemoGrammarDefinition');
         check(res['modelJson']).isNotNull();
         check(res['staticAnalysis']).isNotNull();
+
+        final missingFile = await service.importGrammar(
+          filePaths: const ['does_not_exist_12345.g4'],
+        );
+        check(missingFile['ok']).equals(false);
+
+        final unknownFmt = await service.importGrammar(
+          sources: const [
+            {'content': '???'},
+          ],
+        );
+        check(unknownFmt['ok']).equals(false);
       } finally {
         await service.dispose();
       }
@@ -149,7 +221,7 @@ void main() {
             arguments: {
               'sources': [
                 {
-                  'content': 'grammar McpDemo;\nroot : \'hi\' EOF ;\n',
+                  'content': "grammar McpDemo;\nroot : 'hi' EOF ;\n",
                   'name': 'McpDemo',
                 },
               ],

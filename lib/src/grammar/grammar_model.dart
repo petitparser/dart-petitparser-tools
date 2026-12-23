@@ -632,9 +632,6 @@ sealed class GrammarExpr {
       'separated' => SeparatedExpr(
         GrammarExpr.fromJson(json['element']! as Map<String, Object?>),
         GrammarExpr.fromJson(json['separator']! as Map<String, Object?>),
-        includeSeparators: json['includeSeparators'] as bool? ?? true,
-        optionalSeparatorAtEnd:
-            json['optionalSeparatorAtEnd'] as bool? ?? false,
         min: json['min'] as int? ?? 1,
       ),
       'optional' => OptionalExpr(
@@ -659,21 +656,9 @@ sealed class GrammarExpr {
             .map(ExpressionGroupSpec.fromJson)
             .toList(growable: false),
       ),
-      'pick' => PickExpr(
-        GrammarExpr.fromJson(json['child']! as Map<String, Object?>),
-        json['index']! as int,
-      ),
-      'permute' => PermuteExpr(
-        GrammarExpr.fromJson(json['child']! as Map<String, Object?>),
-        (json['indices']! as List).cast<int>(),
-      ),
       'comment' => CommentExpr(
         GrammarExpr.fromJson(json['child']! as Map<String, Object?>),
         json['text']! as String,
-      ),
-      'action' => ActionExpr(
-        GrammarExpr.fromJson(json['child']! as Map<String, Object?>),
-        json['code']! as String,
       ),
       _ => throw FormatException('Unknown GrammarExpr kind: $kind'),
     };
@@ -948,25 +933,13 @@ final class RepeatExpr extends GrammarExpr {
 @immutable
 final class SeparatedExpr extends GrammarExpr {
   /// Creates a separated list of [element] delimited by [separator].
-  const SeparatedExpr(
-    this.element,
-    this.separator, {
-    this.includeSeparators = true,
-    this.optionalSeparatorAtEnd = false,
-    this.min = 1,
-  });
+  const SeparatedExpr(this.element, this.separator, {this.min = 1});
 
   /// Element parser.
   final GrammarExpr element;
 
   /// Separator parser.
   final GrammarExpr separator;
-
-  /// Whether matched separators are included in the result.
-  final bool includeSeparators;
-
-  /// Whether a trailing separator is allowed.
-  final bool optionalSeparatorAtEnd;
 
   /// Minimum number of elements (`0` for `starSeparated`, `1` for `plusSeparated`).
   final int min;
@@ -976,8 +949,6 @@ final class SeparatedExpr extends GrammarExpr {
     'kind': 'separated',
     'element': element.toJson(),
     'separator': separator.toJson(),
-    if (!includeSeparators) 'includeSeparators': false,
-    if (optionalSeparatorAtEnd) 'optionalSeparatorAtEnd': true,
     if (min != 1) 'min': min,
   };
 
@@ -986,18 +957,10 @@ final class SeparatedExpr extends GrammarExpr {
       other is SeparatedExpr &&
       element == other.element &&
       separator == other.separator &&
-      includeSeparators == other.includeSeparators &&
-      optionalSeparatorAtEnd == other.optionalSeparatorAtEnd &&
       min == other.min;
 
   @override
-  int get hashCode => Object.hash(
-    element,
-    separator,
-    includeSeparators,
-    optionalSeparatorAtEnd,
-    min,
-  );
+  int get hashCode => Object.hash(element, separator, min);
 
   @override
   String toString() => 'Separated($element, $separator, min: $min)';
@@ -1144,64 +1107,6 @@ final class ExpressionExpr extends GrammarExpr {
       'Expression(primitives: ${primitives.length}, groups: ${groups.length})';
 }
 
-/// Picks element [index] from a sequence result (`pick(index)`).
-@immutable
-final class PickExpr extends GrammarExpr {
-  /// Creates a pick expression selecting [index] from [child].
-  const PickExpr(this.child, this.index);
-
-  /// Wrapped sequence expression.
-  final GrammarExpr child;
-
-  /// Selected zero-based element index.
-  final int index;
-
-  @override
-  Map<String, Object?> toJson() => {
-    'kind': 'pick',
-    'child': child.toJson(),
-    'index': index,
-  };
-
-  @override
-  bool operator ==(Object other) =>
-      other is PickExpr && child == other.child && index == other.index;
-
-  @override
-  int get hashCode => Object.hash(child, index);
-}
-
-/// Reorders elements from a sequence result (`permute(indices)`).
-@immutable
-final class PermuteExpr extends GrammarExpr {
-  /// Creates a permute expression selecting [indices] from [child].
-  PermuteExpr(this.child, List<int> indices)
-    : indices = List.unmodifiable(indices);
-
-  /// Wrapped sequence expression.
-  final GrammarExpr child;
-
-  /// Selected zero-based element indices.
-  final List<int> indices;
-
-  @override
-  Map<String, Object?> toJson() => {
-    'kind': 'permute',
-    'child': child.toJson(),
-    'indices': indices,
-  };
-
-  @override
-  bool operator ==(Object other) =>
-      other is PermuteExpr &&
-      child == other.child &&
-      const ListEquality<int>().equals(indices, other.indices);
-
-  @override
-  int get hashCode =>
-      Object.hash(child, const ListEquality<int>().hash(indices));
-}
-
 /// Annotates an expression with an explanatory comment for export.
 @immutable
 final class CommentExpr extends GrammarExpr {
@@ -1227,33 +1132,6 @@ final class CommentExpr extends GrammarExpr {
 
   @override
   int get hashCode => Object.hash(child, text);
-}
-
-/// Preserves source-grammar semantic action text as metadata.
-@immutable
-final class ActionExpr extends GrammarExpr {
-  /// Creates an action annotation wrapping [child].
-  const ActionExpr(this.child, this.code);
-
-  /// Wrapped expression.
-  final GrammarExpr child;
-
-  /// Source action snippet.
-  final String code;
-
-  @override
-  Map<String, Object?> toJson() => {
-    'kind': 'action',
-    'child': child.toJson(),
-    'code': code,
-  };
-
-  @override
-  bool operator ==(Object other) =>
-      other is ActionExpr && child == other.child && code == other.code;
-
-  @override
-  int get hashCode => Object.hash(child, code);
 }
 
 /// Recursively transforms [expr] bottom-up using [transform].
@@ -1297,18 +1175,10 @@ GrammarExpr transformExpr(
         limit: limit == null ? null : transformExpr(limit, transform),
         asString: asString,
       ),
-    SeparatedExpr(
-      :final element,
-      :final separator,
-      :final includeSeparators,
-      :final optionalSeparatorAtEnd,
-      :final min,
-    ) =>
+    SeparatedExpr(:final element, :final separator, :final min) =>
       SeparatedExpr(
         transformExpr(element, transform),
         transformExpr(separator, transform),
-        includeSeparators: includeSeparators,
-        optionalSeparatorAtEnd: optionalSeparatorAtEnd,
         min: min,
       ),
     OptionalExpr(:final child) => OptionalExpr(transformExpr(child, transform)),
@@ -1350,21 +1220,9 @@ GrammarExpr transformExpr(
           )
           .toList(growable: false),
     ),
-    PickExpr(:final child, :final index) => PickExpr(
-      transformExpr(child, transform),
-      index,
-    ),
-    PermuteExpr(:final child, :final indices) => PermuteExpr(
-      transformExpr(child, transform),
-      indices,
-    ),
     CommentExpr(:final child, :final text) => CommentExpr(
       transformExpr(child, transform),
       text,
-    ),
-    ActionExpr(:final child, :final code) => ActionExpr(
-      transformExpr(child, transform),
-      code,
     ),
   };
   return transform(rewritten);

@@ -11,6 +11,7 @@ export 'src/cli/root_resolver.dart';
 export 'src/cli/vscode_helper.dart';
 export 'src/grammar/grammar.dart';
 export 'src/plugin/plugin.dart' show PetitParserPlugin;
+export 'src/server/grammar_file_loader.dart';
 export 'src/server/ide_service.dart';
 export 'src/server/idle_monitor.dart';
 export 'src/server/live_debug_harness.dart';

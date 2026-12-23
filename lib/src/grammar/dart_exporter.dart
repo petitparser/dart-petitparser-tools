@@ -283,7 +283,6 @@ bool _alreadyEndsInput(GrammarExpr? expr) {
     SequenceExpr(:final children) =>
       children.isNotEmpty && _alreadyEndsInput(children.last),
     CommentExpr(:final child) => _alreadyEndsInput(child),
-    ActionExpr(:final child) => _alreadyEndsInput(child),
     _ => false,
   };
 }
@@ -548,13 +547,7 @@ String _emitExpr(
       if (min == 1) return '$inner.plus()';
       return '$inner.repeat($min, ${pp}unbounded)';
 
-    case SeparatedExpr(
-      :final element,
-      :final separator,
-      :final includeSeparators,
-      :final optionalSeparatorAtEnd,
-      :final min,
-    ):
+    case SeparatedExpr(:final element, :final separator, :final min):
       final elem = _emitExpr(
         element,
         nameMap: nameMap,
@@ -571,14 +564,9 @@ String _emitExpr(
         ruleName: ruleName,
         paramNames: paramNames,
       );
-      final args = <String>[
-        sep,
-        if (!includeSeparators) 'includeSeparators: false',
-        if (optionalSeparatorAtEnd) 'optionalSeparatorAtEnd: true',
-      ].join(', ');
       return min == 0
-          ? '$elem.starSeparated($args)'
-          : '$elem.plusSeparated($args)';
+          ? '$elem.starSeparated($sep)'
+          : '$elem.plusSeparated($sep)';
 
     case OptionalExpr(:final child):
       return '${_emitExpr(child, nameMap: nameMap, pp: pp, options: options, ruleName: ruleName, paramNames: paramNames)}.optional()';
@@ -643,32 +631,20 @@ String _emitExpr(
       };
 
     case ExpressionExpr():
-      return '(() { final b = ${pp}ExpressionBuilder<Object?>(); return b.build(); })()';
-
-    case PickExpr(:final child, :final index):
-      final inner = _emitExpr(
-        child,
+      final nested = StringBuffer('(() {\n');
+      _emitExpressionBuilder(
+        nested,
+        expr,
         nameMap: nameMap,
         pp: pp,
         options: options,
+        appendEnd: false,
         ruleName: ruleName,
-        paramNames: paramNames,
       );
-      return '$inner.castList<Object?>().pick($index)';
-
-    case PermuteExpr(:final child, :final indices):
-      final inner = _emitExpr(
-        child,
-        nameMap: nameMap,
-        pp: pp,
-        options: options,
-        ruleName: ruleName,
-        paramNames: paramNames,
-      );
-      return '$inner.castList<Object?>().permute([${indices.join(', ')}])';
+      nested.write('  })()');
+      return nested.toString();
 
     case CommentExpr(:final child):
-    case ActionExpr(:final child):
       return _emitExpr(
         child,
         nameMap: nameMap,

@@ -105,7 +105,7 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> otherDirective() => [
     _lex((char('%'), ref0(directiveName)).toSequenceParser()),
     ref0(otherDirectiveChunk).star(),
-  ].toSequenceParser().map((_) => const _YaccSkipped());
+  ].toSequenceParser().map((_) => null);
 
   Parser<Object?> directiveName() =>
       (letter(), pattern('A-Za-z0-9_-').starString()).toSequenceParser();
@@ -244,7 +244,7 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> stringLiteralRaw() => [
     char('"'),
     [
-      (char(r'\'), any()).toSequenceParser().map((p) => _decodeCescape(p.$2)),
+      (char(r'\'), ref0(cEscape)).toSequenceParser().map((p) => p.$2),
       pattern(r'^"\'),
     ].toChoiceParser().star(),
     char('"'),
@@ -253,11 +253,21 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> charLiteralRaw() => [
     char("'"),
     [
-      (char(r'\'), any()).toSequenceParser().map((p) => _decodeCescape(p.$2)),
+      (char(r'\'), ref0(cEscape)).toSequenceParser().map((p) => p.$2),
       pattern(r"^'\"),
     ].toChoiceParser().star(),
     char("'"),
   ].toSequenceParser().pick(1).map((chars) => (chars as List).join());
+
+  Parser<String> cEscape() => [
+    (char('x'), pattern('0-9A-Fa-f').repeatString(1, 2)).toSequenceParser().map(
+      (p) => String.fromCharCode(int.parse(p.$2, radix: 16)),
+    ),
+    pattern('0-7')
+        .repeatString(1, 3)
+        .map((oct) => String.fromCharCode(int.parse(oct, radix: 8))),
+    any().map(_decodeCescape),
+  ].toChoiceParser();
 
   Parser<Object?> angleTag() => _lex(ref0(angleTagRaw));
 
@@ -314,10 +324,6 @@ final class _YaccPrologue {
 
 final class _YaccEpilogue {
   const _YaccEpilogue();
-}
-
-final class _YaccSkipped {
-  const _YaccSkipped();
 }
 
 final class _YaccStartDecl {

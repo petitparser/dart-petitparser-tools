@@ -158,16 +158,9 @@ final class CodePointSet {
   }
 
   /// Returns a new [CodePointSet] containing the union of `this` and [other].
-  CodePointSet union(CodePointSet other) {
-    final result = CodePointSet();
-    for (final range in _ranges) {
-      result.addRange(range.start, range.end);
-    }
-    for (final range in other._ranges) {
-      result.addRange(range.start, range.end);
-    }
-    return result;
-  }
+  CodePointSet union(CodePointSet other) => CodePointSet()
+    ..unionWith(this)
+    ..unionWith(other);
 
   /// Returns the complement over BMP (`0..0xFFFF`) or full Unicode
   /// (`0..0x10FFFF` when [unicode] is `true`).
@@ -313,7 +306,6 @@ final class CodePointSet {
     if (negated) buffer.write('^');
 
     var hasLeadingDash = false;
-    const hasTrailingDash = false;
     var hasCaret = false;
 
     final normalSingles = <int>[];
@@ -328,7 +320,7 @@ final class CodePointSet {
     }
 
     // If a literal '-' is present, put it first (right after optional '^').
-    if (hasLeadingDash && !hasTrailingDash) {
+    if (hasLeadingDash) {
       buffer.write('-');
     }
 
@@ -365,13 +357,7 @@ final class CodePointSet {
       buffer.write('^');
     }
 
-    // Guard edge case: if a non-negated pattern still ended up starting with
-    // '^' (impossible above, kept defensive), move it to the end.
-    final raw = buffer.toString();
-    if (!negated && raw.startsWith('^') && raw.length > 1) {
-      return '${raw.substring(1)}^';
-    }
-    return raw;
+    return buffer.toString();
   }
 }
 
@@ -493,21 +479,3 @@ String escapeDartString(String value) {
   buffer.write("'");
   return buffer.toString();
 }
-
-/// Escapes a raw code unit for readable Dart pattern literals.
-String escapeCharClassCode(int code) => switch (code) {
-  0x5C => r'\\',
-  0x27 => r"\'",
-  0x24 => r'\$',
-  0x0A => r'\n',
-  0x0D => r'\r',
-  0x09 => r'\t',
-  0x08 => r'\b',
-  0x0C => r'\f',
-  _
-      when code < 0x20 ||
-          (code >= 0x7F && code <= 0x9F) ||
-          (code >= 0xD800 && code <= 0xDFFF) =>
-    '\\u{${code.toRadixString(16)}}',
-  _ => String.fromCharCode(code),
-};

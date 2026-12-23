@@ -95,6 +95,21 @@ Parser<Object?> _compileExpr(
   required Map<String, Parser<Object?>> params,
   int paramDepth = 0,
 }) {
+  Parser<Object?> compile(
+    GrammarExpr child, {
+    String? rule,
+    Map<String, Parser<Object?>>? env,
+    int? depth,
+  }) => _compileExpr(
+    child,
+    rulesByName: rulesByName,
+    labeledRules: labeledRules,
+    diagnostics: diagnostics,
+    activeRule: rule ?? activeRule,
+    params: env ?? params,
+    paramDepth: depth ?? paramDepth,
+  );
+
   switch (expr) {
     case RefExpr(:final name, :final arguments):
       if (arguments.isEmpty && params.containsKey(name)) {
@@ -110,37 +125,21 @@ Parser<Object?> _compileExpr(
         }
         final bound = <String, Parser<Object?>>{};
         for (var i = 0; i < target.parameters.length; i++) {
-          final p = target.parameters[i];
+          final param = target.parameters[i];
           if (i < arguments.length) {
-            bound[p.name] = _compileExpr(
-              arguments[i],
-              rulesByName: rulesByName,
-              labeledRules: labeledRules,
-              diagnostics: diagnostics,
-              activeRule: activeRule,
-              params: params,
-              paramDepth: paramDepth + 1,
-            );
-          } else if (p.defaultValue != null) {
-            bound[p.name] = _compileExpr(
-              p.defaultValue!,
-              rulesByName: rulesByName,
-              labeledRules: labeledRules,
-              diagnostics: diagnostics,
-              activeRule: activeRule,
-              params: params,
-              paramDepth: paramDepth + 1,
+            bound[param.name] = compile(arguments[i], depth: paramDepth + 1);
+          } else if (param.defaultValue != null) {
+            bound[param.name] = compile(
+              param.defaultValue!,
+              depth: paramDepth + 1,
             );
           }
         }
-        return _compileExpr(
+        return compile(
           target.body,
-          rulesByName: rulesByName,
-          labeledRules: labeledRules,
-          diagnostics: diagnostics,
-          activeRule: name,
-          params: bound,
-          paramDepth: paramDepth + 1,
+          rule: name,
+          env: bound,
+          depth: paramDepth + 1,
         );
       }
       diagnostics.add(
@@ -154,15 +153,13 @@ Parser<Object?> _compileExpr(
 
     case StringLiteralExpr(:final value, :final caseInsensitive):
       if (value.isEmpty) return epsilon();
-      if (value.length == 1 && !caseInsensitive) {
-        return char(value);
-      }
+      if (value.length == 1 && !caseInsensitive) return char(value);
       return string(value, ignoreCase: caseInsensitive);
 
-    case CharClassExpr(:final pattern):
-      final normalized = normalizeCharClassPattern(pattern);
+    case CharClassExpr(pattern: final pat):
+      final normalized = normalizeCharClassPattern(pat);
       try {
-        return _patternParser(normalized);
+        return pattern(normalized);
       } on Object catch (e) {
         diagnostics.add(
           GrammarDiagnostic(
@@ -193,57 +190,13 @@ Parser<Object?> _compileExpr(
 
     case SequenceExpr(:final children):
       if (children.isEmpty) return epsilon();
-      if (children.length == 1) {
-        return _compileExpr(
-          children.first,
-          rulesByName: rulesByName,
-          labeledRules: labeledRules,
-          diagnostics: diagnostics,
-          activeRule: activeRule,
-          params: params,
-          paramDepth: paramDepth,
-        );
-      }
-      return children
-          .map(
-            (c) => _compileExpr(
-              c,
-              rulesByName: rulesByName,
-              labeledRules: labeledRules,
-              diagnostics: diagnostics,
-              activeRule: activeRule,
-              params: params,
-              paramDepth: paramDepth,
-            ),
-          )
-          .toSequenceParser();
+      if (children.length == 1) return compile(children.first);
+      return children.map(compile).toSequenceParser();
 
     case ChoiceExpr(:final children):
       if (children.isEmpty) return failure<Object?>(message: 'Empty choice');
-      if (children.length == 1) {
-        return _compileExpr(
-          children.first,
-          rulesByName: rulesByName,
-          labeledRules: labeledRules,
-          diagnostics: diagnostics,
-          activeRule: activeRule,
-          params: params,
-          paramDepth: paramDepth,
-        );
-      }
-      return children
-          .map(
-            (c) => _compileExpr(
-              c,
-              rulesByName: rulesByName,
-              labeledRules: labeledRules,
-              diagnostics: diagnostics,
-              activeRule: activeRule,
-              params: params,
-              paramDepth: paramDepth,
-            ),
-          )
-          .toChoiceParser();
+      if (children.length == 1) return compile(children.first);
+      return children.map(compile).toChoiceParser();
 
     case RepeatExpr(
       :final child,
@@ -253,65 +206,20 @@ Parser<Object?> _compileExpr(
       :final limit,
       :final asString,
     ):
-      final inner = _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
+      final inner = compile(child);
       if (min == 0 && max == 0) return epsilon();
       if (min == 0 && max == 1) return inner.optional();
       if (max != null) {
         if (min == max) return inner.times(min);
+        final limitParser = limit == null ? endOfInput() : compile(limit);
         return switch (mode) {
-          RepeatMode.lazy => inner.repeatLazy(
-            limit == null
-                ? endOfInput()
-                : _compileExpr(
-                    limit,
-                    rulesByName: rulesByName,
-                    labeledRules: labeledRules,
-                    diagnostics: diagnostics,
-                    activeRule: activeRule,
-                    params: params,
-                    paramDepth: paramDepth,
-                  ),
-            min,
-            max,
-          ),
-          RepeatMode.greedy => inner.repeatGreedy(
-            limit == null
-                ? endOfInput()
-                : _compileExpr(
-                    limit,
-                    rulesByName: rulesByName,
-                    labeledRules: labeledRules,
-                    diagnostics: diagnostics,
-                    activeRule: activeRule,
-                    params: params,
-                    paramDepth: paramDepth,
-                  ),
-            min,
-            max,
-          ),
+          RepeatMode.lazy => inner.repeatLazy(limitParser, min, max),
+          RepeatMode.greedy => inner.repeatGreedy(limitParser, min, max),
           RepeatMode.possessive => inner.repeat(min, max),
         };
       }
       if (mode == RepeatMode.lazy || mode == RepeatMode.greedy) {
-        final limitParser = limit == null
-            ? endOfInput()
-            : _compileExpr(
-                limit,
-                rulesByName: rulesByName,
-                labeledRules: labeledRules,
-                diagnostics: diagnostics,
-                activeRule: activeRule,
-                params: params,
-                paramDepth: paramDepth,
-              );
+        final limitParser = limit == null ? endOfInput() : compile(limit);
         if (min == 0) {
           return mode == RepeatMode.lazy
               ? inner.starLazy(limitParser)
@@ -333,47 +241,15 @@ Parser<Object?> _compileExpr(
       return inner.repeat(min, unbounded);
 
     case SeparatedExpr(:final element, :final separator, :final min):
-      final elem = _compileExpr(
-        element,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
-      final sep = _compileExpr(
-        separator,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
+      final elem = compile(element);
+      final sep = compile(separator);
       return min == 0 ? elem.starSeparated(sep) : elem.plusSeparated(sep);
 
     case OptionalExpr(:final child):
-      return _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      ).optional();
+      return compile(child).optional();
 
     case LookaheadExpr(:final child, :final positive):
-      final inner = _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
+      final inner = compile(child);
       return positive ? inner.and() : inner.not();
 
     case ModifierExpr(
@@ -382,26 +258,8 @@ Parser<Object?> _compileExpr(
       :final argument,
       :final message,
     ):
-      final inner = _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
-      final arg = argument == null
-          ? null
-          : _compileExpr(
-              argument,
-              rulesByName: rulesByName,
-              labeledRules: labeledRules,
-              diagnostics: diagnostics,
-              activeRule: activeRule,
-              params: params,
-              paramDepth: paramDepth,
-            );
+      final inner = compile(child);
+      final arg = argument == null ? null : compile(argument);
       return switch (modifier) {
         GrammarModifier.flatten => inner.flatten(message: message),
         GrammarModifier.token => inner.token(),
@@ -419,41 +277,15 @@ Parser<Object?> _compileExpr(
     case ExpressionExpr(:final primitives, :final groups):
       final builder = ExpressionBuilder<Object?>();
       for (final p in primitives) {
-        builder.primitive(
-          _compileExpr(
-            p,
-            rulesByName: rulesByName,
-            labeledRules: labeledRules,
-            diagnostics: diagnostics,
-            activeRule: activeRule,
-            params: params,
-            paramDepth: paramDepth,
-          ),
-        );
+        builder.primitive(compile(p));
       }
       for (final group in groups) {
         for (final op in group.operators) {
           if (op.kind != ExpressionOpKind.wrapper) continue;
-          final openParser = _compileExpr(
-            op.operator,
-            rulesByName: rulesByName,
-            labeledRules: labeledRules,
-            diagnostics: diagnostics,
-            activeRule: activeRule,
-            params: params,
-            paramDepth: paramDepth,
-          );
+          final openParser = compile(op.operator);
           final closeParser = op.closeOperator == null
               ? epsilon()
-              : _compileExpr(
-                  op.closeOperator!,
-                  rulesByName: rulesByName,
-                  labeledRules: labeledRules,
-                  diagnostics: diagnostics,
-                  activeRule: activeRule,
-                  params: params,
-                  paramDepth: paramDepth,
-                );
+              : compile(op.closeOperator!);
           builder.wrapper(openParser, closeParser, (l, a, r) => [l, a, r]);
         }
         final nonWrappers = group.operators
@@ -462,15 +294,7 @@ Parser<Object?> _compileExpr(
         if (nonWrappers.isEmpty) continue;
         final g = builder.group();
         for (final op in nonWrappers) {
-          final opParser = _compileExpr(
-            op.operator,
-            rulesByName: rulesByName,
-            labeledRules: labeledRules,
-            diagnostics: diagnostics,
-            activeRule: activeRule,
-            params: params,
-            paramDepth: paramDepth,
-          );
+          final opParser = compile(op.operator);
           switch (op.kind) {
             case ExpressionOpKind.prefix:
               g.prefix(opParser, (opVal, a) => [opVal, a]);
@@ -487,40 +311,7 @@ Parser<Object?> _compileExpr(
       }
       return builder.build();
 
-    case PickExpr(:final child, :final index):
-      return _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      ).castList<Object?>().pick(index);
-
-    case PermuteExpr(:final child, :final indices):
-      return _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      ).castList<Object?>().permute(indices);
-
     case CommentExpr(:final child):
-    case ActionExpr(:final child):
-      return _compileExpr(
-        child,
-        rulesByName: rulesByName,
-        labeledRules: labeledRules,
-        diagnostics: diagnostics,
-        activeRule: activeRule,
-        params: params,
-        paramDepth: paramDepth,
-      );
+      return compile(child);
   }
 }
-
-Parser<String> _patternParser(String p) => pattern(p);

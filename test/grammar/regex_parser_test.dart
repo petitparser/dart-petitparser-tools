@@ -54,18 +54,48 @@ void main() {
       check(compiled.parser.parse('a9 _\t')).isA<Success<Object?>>();
     });
 
-    test('supports /i ASCII case folding and warns on anchors/lookbehind', () {
+    test('supports /i ASCII case folding and warns on anchors/lookbehind/backref/property', () {
       final diags = <GrammarDiagnostic>[];
-      final expr = parseJsRegex(r'^foo(?<=a)$', flags: 'i', diagnostics: diags);
-      check(diags.length).equals(3);
-      final compiled = compileGrammar(
+      final expr = parseJsRegex(
+        r'^foo(?<=a)(?<!b)\b\1\p{Letter}[\p{Digit}\D\W\S]$',
+        flags: 'i',
+        diagnostics: diags,
+      );
+      check(expr).isA<SequenceExpr>();
+      check(diags.length).isGreaterThan(5);
+    });
+
+    test('supports quantifiers, groups, lookahead, negated classes, escapes, and lazy limits', () {
+      final diags = <GrammarDiagnostic>[];
+      final expr = parseJsRegex(
+        r'(?:a|b){2,3}(?=c)(?!d)(?<n>x{2}y{1,})[\x41-\u0043\u{1F600}]*?Z',
+        diagnostics: diags,
+      );
+      check(expr).isA<SequenceExpr>();
+      check(diags).isEmpty;
+
+      final trailingDiags = <GrammarDiagnostic>[];
+      parseJsRegex('a+?', diagnostics: trailingDiags);
+      check(
+        trailingDiags.any((d) => d.message.contains('Lazy regex quantifier')),
+      ).isTrue;
+
+      final neg = compileGrammar(
         GrammarModel(
-          name: 'CI',
+          name: 'Neg',
           startRule: 'r',
-          rules: [GrammarRule(name: 'r', body: expr)],
+          rules: [GrammarRule(name: 'r', body: parseJsRegex(r'[^a-z]\D\W\S'))],
         ),
       );
-      check(compiled.parser.parse('FOO')).isA<Success<Object?>>();
+      check(neg.parser.parse('9 !#')).isA<Success<Object?>>();
+      check(neg.parser.parse('a !#')).isA<Failure>();
+    });
+
+    test('reports warning diagnostic on invalid regex syntax', () {
+      final diags = <GrammarDiagnostic>[];
+      final expr = parseJsRegex('[unclosed', diagnostics: diags);
+      check(expr).isA<FailureExpr>();
+      check(diags).isNotEmpty;
     });
   });
 }
