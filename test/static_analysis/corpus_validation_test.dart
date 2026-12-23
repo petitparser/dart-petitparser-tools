@@ -8,7 +8,7 @@ import 'package:checks/checks.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
 import 'package:test/test.dart';
 
-/// All 24 grammar/parser configurations across all 17 families in
+/// All 21 grammar/parser configurations across all 14 families in
 /// `../PetitParserExamples`.
 const List<String> _corpusRelativePaths = [
   'lib/src/bibtex/definition.dart',
@@ -29,9 +29,6 @@ const List<String> _corpusRelativePaths = [
   'lib/src/gedcom/date.dart',
   'lib/src/gedcom/name.dart',
   'lib/src/gedcom/parser.dart',
-  'lib/src/workbench/peg/peg_grammar.dart',
-  'lib/src/workbench/abnf_importer.dart',
-  'lib/src/workbench/antlr_importer.dart',
   'lib/src/markdown/grammar.dart',
   'lib/src/dart/grammar.dart',
   'lib/src/python/grammar.dart',
@@ -66,7 +63,7 @@ void main() {
       ? 'Sibling ../PetitParserExamples repository not found'
       : null;
 
-  group('PetitParserExamples 24-configuration corpus audit & benchmarks', () {
+  group('PetitParserExamples 21-configuration corpus audit & benchmarks', () {
     late AnalysisContextCollection collection;
 
     setUpAll(() {
@@ -79,7 +76,7 @@ void main() {
       await collection.dispose();
     });
 
-    test('audits all 24 configurations for zero crashes, zero false positives, implicit uri productions, and Play readiness', () async {
+    test('audits all 21 configurations for zero crashes, zero false positives, implicit uri productions, and Run readiness', () async {
       final root = examplesRoot!;
       final unexpectedWarnings = <String>[];
       final benchmarkRows = <String>[];
@@ -126,8 +123,8 @@ void main() {
         }
 
         // Exercise RuleAnalysis, RailroadSvgRenderer, DependencyGraphModel,
-        // and StaticPlayRunner on every grammar & standalone parser.
-        var totalPlayFatalErrors = 0;
+        // and StaticRunner on every grammar & standalone parser.
+        var totalRunFatalErrors = 0;
         for (final grammar in cache.evaluation.grammars) {
           final graphAnalysis = cache.grammarAnalyses[grammar]!;
           final ruleAnalysis = RuleAnalysis(
@@ -152,16 +149,13 @@ void main() {
             );
             check(dep.nodes).isNotEmpty;
 
-            final playResult = StaticPlayRunner.runGrammar(
+            final runResult = StaticRunner.runGrammar(
               grammar,
               '',
               ruleName: startKey.name,
-              config: const StaticPlayConfig(
-                maxSteps: 5000,
-                maxDebugSteps: 500,
-              ),
+              config: const StaticRunConfig(maxSteps: 5000, maxDebugSteps: 500),
             );
-            totalPlayFatalErrors += playResult.fatalErrors.length;
+            totalRunFatalErrors += runResult.fatalErrors.length;
           }
         }
 
@@ -172,19 +166,19 @@ void main() {
           );
           check(rr.svg).contains('<svg');
 
-          final playResult = StaticPlayRunner.runStandalone(
+          final runResult = StaticRunner.runStandalone(
             standalone,
             '',
             origins: cache.evaluation.origins,
-            config: const StaticPlayConfig(maxSteps: 5000, maxDebugSteps: 500),
+            config: const StaticRunConfig(maxSteps: 5000, maxDebugSteps: 500),
           );
-          totalPlayFatalErrors += playResult.fatalErrors.length;
+          totalRunFatalErrors += runResult.fatalErrors.length;
         }
 
-        // Zero false-positive PlayFatalErrors across the entire corpus!
+        // Zero false-positive RunFatalErrors across the entire corpus!
         check(
-          because: 'Unexpected PlayFatalError in $rel',
-          totalPlayFatalErrors,
+          because: 'Unexpected RunFatalError in $rel',
+          totalRunFatalErrors,
         ).equals(0);
 
         // Specific verification for uri.dart direct variable references.
@@ -217,7 +211,7 @@ void main() {
 
       final rssEndMb = ProcessInfo.currentRss / (1024 * 1024);
       final maxRssMb = ProcessInfo.maxRss / (1024 * 1024);
-      print('\n=== PetitParserExamples 24-Config Single-Library Audit ===');
+      print('\n=== PetitParserExamples 21-Config Single-Library Audit ===');
       for (final row in benchmarkRows) {
         print(row);
       }

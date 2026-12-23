@@ -14,8 +14,9 @@ import 'type_checker.dart';
 /// Hard evaluation budgets preventing pathological compile-time blowups on
 /// adversarial or huge grammars.
 abstract final class EvaluationBudgets {
-  /// Maximum nested expansion depth for parameterized `ref1`..`ref9` macros.
-  static const int maxMacroDepth = 32;
+  /// Maximum nested expansion depth for parametrized `ref1`..`ref9`
+  /// productions.
+  static const int maxParametrizedDepth = 32;
 
   /// Maximum elements unrolled from constant lists or collection-`for` loops.
   static const int maxCollectionUnroll = 256;
@@ -41,7 +42,7 @@ final class EvaluatedGrammar {
     this.overriddenRuleKeys = const {},
     this.externallyReferencedRuleKeys = const {},
     this.astReachableRuleKeys = const {},
-    this.parameterizedRules = const {},
+    this.parametrizedRules = const {},
     required this.unresolvedUserSettables,
     required this.skippedActionKinds,
     required this.origins,
@@ -72,7 +73,7 @@ final class EvaluatedGrammar {
   /// Source span of the class or mixin name token.
   final AstSpan declarationSpan;
 
-  /// Evaluated non-parameterized productions mapped to their [LabeledParser]
+  /// Evaluated non-parametrized productions mapped to their [LabeledParser]
   /// boundary wrappers.
   final Map<RuleKey, LabeledParser<dynamic>> rules;
 
@@ -80,7 +81,7 @@ final class EvaluatedGrammar {
   /// abstract base classes).
   final RuleKey? startRuleKey;
 
-  /// Non-parameterized productions declared directly on this class or mixin
+  /// Non-parametrized productions declared directly on this class or mixin
   /// (as opposed to inherited from a superclass or mixin).
   final Set<RuleKey> declaredRuleKeys;
 
@@ -95,13 +96,14 @@ final class EvaluatedGrammar {
 
   /// Productions transitively referenced at the Dart AST level from `start()`
   /// (or any externally referenced entry point), including references inside
-  /// parameterized macros, `switch` expressions, collection-`if` elements, and
+  /// parametrized productions, `switch` expressions, collection-`if` elements,
+  /// and
   /// other constructs that symbolically evaluate to [OpaqueParser].
   final Set<RuleKey> astReachableRuleKeys;
 
-  /// Parameterized macro productions (`ref1`..`ref9`) mapped to their required
+  /// Parametrized productions (`ref1`..`ref9`) mapped to their required
   /// parameter count.
-  final Map<RuleKey, int> parameterizedRules;
+  final Map<RuleKey, int> parametrizedRules;
 
   /// User-written `undefined()` [SettableParser]s that were never `.set(...)`
   /// prior to `GrammarDefinition` placeholder resolution.
@@ -693,7 +695,7 @@ final class _GrammarContext {
   final Map<MethodElement, RuleKey> ruleKeys;
   final Map<MethodElement, SettableParser<Object?>> placeholders;
   final Set<SettableParser<dynamic>> internalPlaceholders;
-  final Map<MethodElement, List<_MacroInstance>> macroCache = {};
+  final Map<MethodElement, List<_ParametrizedInstance>> parametrizedCache = {};
   final Set<MethodElement> evaluatedMethods = {};
 
   /// Direct variable/field/getter/zero-arg function productions referenced
@@ -704,8 +706,8 @@ final class _GrammarContext {
   final Set<Element> evaluatedAuxiliary = {};
 }
 
-final class _MacroInstance {
-  _MacroInstance(this.args, this.placeholder);
+final class _ParametrizedInstance {
+  _ParametrizedInstance(this.args, this.placeholder);
   final List<_EvalValue> args;
   final SettableParser<Object?> placeholder;
 }
@@ -720,7 +722,7 @@ final class _EvaluatorSession {
   // Per-root mutable state reset before evaluating each grammar / standalone
   // parser.
   int _nodeCount = 0;
-  int _macroDepth = 0;
+  int _parametrizedDepth = 0;
   Set<String> _skippedActions = {};
   List<SettableParser<dynamic>> _userSettables = [];
   Set<ResolvableParser<dynamic>> _failedResolveResolvables = Set.identity();
@@ -808,7 +810,7 @@ final class _EvaluatorSession {
 
   void _resetRootState() {
     _nodeCount = 0;
-    _macroDepth = 0;
+    _parametrizedDepth = 0;
     _skippedActions = {};
     _userSettables = [];
     _failedResolveResolvables = Set.identity();
@@ -837,7 +839,7 @@ final class _EvaluatorSession {
     final declaredRuleKeys = <RuleKey>{};
     final overriddenRuleKeys = <RuleKey>{};
     final externallyReferencedRuleKeys = <RuleKey>{};
-    final parameterizedRules = <RuleKey, int>{};
+    final parametrizedRules = <RuleKey, int>{};
     var hasExternalMixin = false;
     RuleKey? startRuleKey;
 
@@ -846,8 +848,8 @@ final class _EvaluatorSession {
       if (index.methods[method] == null) {
         hasExternalMixin = true;
       }
-      if (_isParameterized(method)) {
-        parameterizedRules[key] = method.formalParameters.length;
+      if (_isParametrized(method)) {
+        parametrizedRules[key] = method.formalParameters.length;
         final decl = index.methods[method];
         if (decl != null) {
           final methodPath =
@@ -933,7 +935,7 @@ final class _EvaluatorSession {
       overriddenRuleKeys: overriddenRuleKeys,
       externallyReferencedRuleKeys: externallyReferencedRuleKeys,
       astReachableRuleKeys: astReachableRuleKeys,
-      parameterizedRules: parameterizedRules,
+      parametrizedRules: parametrizedRules,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
@@ -944,7 +946,7 @@ final class _EvaluatorSession {
   /// starting from `start()` and any externally referenced production methods.
   ///
   /// This serves as a sound complement to runtime-graph reachability when a
-  /// reachable rule or parameterized macro contains an [OpaqueParser] (such as
+  /// reachable rule or parametrized production contains an [OpaqueParser] (such as
   /// a `switch` expression or collection-`if` element).
   Set<RuleKey> _computeAstReachableRuleKeys({
     required Map<String, MethodElement> effective,
@@ -1049,7 +1051,7 @@ final class _EvaluatorSession {
 
     final rules = <RuleKey, LabeledParser<dynamic>>{};
     final declaredRuleKeys = <RuleKey>{};
-    final parameterizedRules = <RuleKey, int>{};
+    final parametrizedRules = <RuleKey, int>{};
     var hasExternalMixin = false;
     RuleKey? startRuleKey;
 
@@ -1058,9 +1060,9 @@ final class _EvaluatorSession {
       if (index.methods[method] == null) {
         hasExternalMixin = true;
       }
-      if (_isParameterized(method)) {
+      if (_isParametrized(method)) {
         if (method.enclosingElement == mixinElement) {
-          parameterizedRules[key] = method.formalParameters.length;
+          parametrizedRules[key] = method.formalParameters.length;
           final decl = index.methods[method];
           if (decl != null) {
             final methodPath =
@@ -1088,7 +1090,7 @@ final class _EvaluatorSession {
 
     // Ensure any referenced constraint methods also get populated.
     for (final method in effective.values) {
-      if (_isParameterized(method)) continue;
+      if (_isParametrized(method)) continue;
       if (context.evaluatedMethods.contains(method)) continue;
       final key = context.ruleKeys[method]!;
       _evaluateGrammarProduction(method, key, context);
@@ -1128,7 +1130,7 @@ final class _EvaluatorSession {
       rules: rules,
       startRuleKey: startRuleKey,
       declaredRuleKeys: declaredRuleKeys,
-      parameterizedRules: parameterizedRules,
+      parametrizedRules: parametrizedRules,
       unresolvedUserSettables: unresolvedUser,
       skippedActionKinds: {..._skippedActions},
       origins: origins,
@@ -1153,7 +1155,7 @@ final class _EvaluatorSession {
         filePath: methodPath,
       );
       ruleKeys[method] = key;
-      if (!_isParameterized(method)) {
+      if (!_isParametrized(method)) {
         final placeholder = undefined<Object?>(
           message: 'Unresolved production ${key.displayName}',
         );
@@ -1258,7 +1260,7 @@ final class _EvaluatorSession {
     return methods;
   }
 
-  static bool _isParameterized(MethodElement method) =>
+  static bool _isParametrized(MethodElement method) =>
       method.formalParameters.isNotEmpty;
 
   void _evaluateNonGrammarClass(
@@ -1509,7 +1511,7 @@ final class _EvaluatorSession {
     for (final c in candidates) {
       final refs = <Element>{};
       c.bodyNode.accept(_ElementReferenceCollector(refs));
-      // Also trace transitively through same-library parameterized helper
+      // Also trace transitively through same-library parametrized helper
       // functions/methods so `root -> _tok(...) -> _ws` links `root` and `_ws`.
       final visitedHelpers = <Element>{};
       final pending = refs.toList();
@@ -3601,7 +3603,7 @@ final class _EvaluatorSession {
 
   /// Promotes a directly referenced variable, field, or getter inside a
   /// [_GrammarContext] into a labeled auxiliary production so Railroad,
-  /// Dependencies, Production Inspector, and Play display it as a first-class
+  /// Dependencies, Production Inspector, and Run display it as a first-class
   /// production even when not referenced via `ref0(...)`.
   Parser<dynamic>? _promoteAuxiliaryReference({
     required Element element,
@@ -3946,7 +3948,7 @@ final class _EvaluatorSession {
     }
 
     // 6. Direct call to a same-library or imported helper method/function
-    // returning Parser (outside `refN`, including parameterized helpers
+    // returning Parser (outside `refN`, including parametrized helpers
     // statically resolved with positional/named/default arguments).
     if (element is MethodElement &&
         PetitParserTypeChecker.isParserType(element.returnType)) {
@@ -3998,7 +4000,7 @@ final class _EvaluatorSession {
           if (ruleKey != null) {
             origins.recordRefCallSite(ruleKey, span);
           }
-          return _invokeParameterizedCallable(
+          return _invokeParametrizedCallable(
             callableKey: element,
             callableName: element.name ?? methodName,
             formalParams: formalParams,
@@ -4080,7 +4082,7 @@ final class _EvaluatorSession {
             }
           }
         } else {
-          return _invokeParameterizedCallable(
+          return _invokeParametrizedCallable(
             callableKey: element,
             callableName: element.name ?? methodName,
             formalParams: formalParams,
@@ -4105,7 +4107,7 @@ final class _EvaluatorSession {
         final formalParams =
             localFn.declaration.functionExpression.parameters?.parameters ??
             const <FormalParameter>[];
-        return _invokeParameterizedCallable(
+        return _invokeParametrizedCallable(
           callableKey: element,
           callableName: localFn.declaration.name.lexeme,
           formalParams: formalParams,
@@ -4128,11 +4130,11 @@ final class _EvaluatorSession {
     return _makeOpaque('call:$methodName', span);
   }
 
-  /// Statically resolves a parameterized helper method, top-level function, or
+  /// Statically resolves a parametrized helper method, top-level function, or
   /// local function returning a [Parser] by binding positional, named, and
   /// default formal parameter values into a fresh scope (guarded by
-  /// [EvaluationBudgets.maxMacroDepth]).
-  Parser<dynamic> _invokeParameterizedCallable({
+  /// [EvaluationBudgets.maxParametrizedDepth]).
+  Parser<dynamic> _invokeParametrizedCallable({
     required Element callableKey,
     required String callableName,
     required List<FormalParameter> formalParams,
@@ -4145,8 +4147,8 @@ final class _EvaluatorSession {
     required Map<Element, _EvalValue> baseScope,
     required _GrammarContext? grammarContext,
   }) {
-    if (_macroDepth >= EvaluationBudgets.maxMacroDepth) {
-      return _makeOpaque('macro_depth:$callableName', callSpan);
+    if (_parametrizedDepth >= EvaluationBudgets.maxParametrizedDepth) {
+      return _makeOpaque('parametrized_depth:$callableName', callSpan);
     }
 
     final positionalArgs = <Expression>[];
@@ -4204,7 +4206,7 @@ final class _EvaluatorSession {
       }
     }
 
-    _macroDepth++;
+    _parametrizedDepth++;
     try {
       return _evalFunctionBody(
         body,
@@ -4213,7 +4215,7 @@ final class _EvaluatorSession {
         grammarContext: grammarContext,
       );
     } finally {
-      _macroDepth--;
+      _parametrizedDepth--;
     }
   }
 
@@ -4613,8 +4615,8 @@ final class _EvaluatorSession {
         origins.recordRefCallSite(ruleKey, span);
       }
 
-      // Non-parameterized rule reference (`ref0(rule)` or `ref0(super.rule)`).
-      if (args.length == 1 && !_isParameterized(resolvedMethod)) {
+      // Non-parametrized rule reference (`ref0(rule)` or `ref0(super.rule)`).
+      if (args.length == 1 && !_isParametrized(resolvedMethod)) {
         final placeholder = grammarContext.placeholders[resolvedMethod];
         if (placeholder != null) {
           return placeholder;
@@ -4641,11 +4643,11 @@ final class _EvaluatorSession {
         return _makeOpaque('ref:${resolvedMethod.name}', span);
       }
 
-      // Parameterized macro reference (`ref1`..`ref9`).
-      final macroArgs = args.sublist(1);
-      return _expandParameterizedProduction(
+      // Parametrized production reference (`ref1`..`ref9`).
+      final prodArgs = args.sublist(1);
+      return _expandParametrizedProduction(
         resolvedMethod,
-        macroArgs,
+        prodArgs,
         span: span,
         filePath: filePath,
         scope: scope,
@@ -4700,13 +4702,13 @@ final class _EvaluatorSession {
         final formalParams =
             fnDecl.functionExpression.parameters?.parameters ??
             const <FormalParameter>[];
-        final macroArgs = args.sublist(1);
+        final prodArgs = args.sublist(1);
         final callScope = <Element, _EvalValue>{};
-        for (var i = 0; i < formalParams.length && i < macroArgs.length; i++) {
+        for (var i = 0; i < formalParams.length && i < prodArgs.length; i++) {
           final paramEl = formalParams[i].declaredFragment?.element;
           if (paramEl == null) continue;
           final val = _evalExpressionValue(
-            macroArgs[i],
+            prodArgs[i],
             filePath: filePath,
             scope: scope,
             grammarContext: grammarContext,
@@ -4715,8 +4717,8 @@ final class _EvaluatorSession {
             callScope[paramEl] = val;
           }
         }
-        if (_macroDepth < EvaluationBudgets.maxMacroDepth) {
-          _macroDepth++;
+        if (_parametrizedDepth < EvaluationBudgets.maxParametrizedDepth) {
+          _parametrizedDepth++;
           try {
             return _evalFunctionBody(
               fnDecl.functionExpression.body,
@@ -4725,7 +4727,7 @@ final class _EvaluatorSession {
               grammarContext: grammarContext,
             );
           } finally {
-            _macroDepth--;
+            _parametrizedDepth--;
           }
         }
       }
@@ -4734,7 +4736,7 @@ final class _EvaluatorSession {
     return _makeOpaque('ref', span);
   }
 
-  Parser<dynamic> _expandParameterizedProduction(
+  Parser<dynamic> _expandParametrizedProduction(
     MethodElement method,
     List<Expression> argExprs, {
     required AstSpan span,
@@ -4742,13 +4744,13 @@ final class _EvaluatorSession {
     required Map<Element, _EvalValue> scope,
     required _GrammarContext grammarContext,
   }) {
-    if (_macroDepth >= EvaluationBudgets.maxMacroDepth) {
-      return _makeOpaque('macro_depth:${method.name}', span);
+    if (_parametrizedDepth >= EvaluationBudgets.maxParametrizedDepth) {
+      return _makeOpaque('parametrized_depth:${method.name}', span);
     }
 
     final decl = index.methods[method];
     if (decl == null || decl.body is EmptyFunctionBody) {
-      return _makeOpaque('external_macro:${method.name}', span);
+      return _makeOpaque('external_parametrized:${method.name}', span);
     }
 
     final formalParams = decl.parameters?.parameters ?? const [];
@@ -4765,42 +4767,47 @@ final class _EvaluatorSession {
       } else {
         evaluatedArgs.add(
           _ParserValue(
-            _makeOpaque('macro_arg', AstSpan.fromEntity(filePath, argExpr)),
+            _makeOpaque(
+              'parametrized_arg',
+              AstSpan.fromEntity(filePath, argExpr),
+            ),
           ),
         );
       }
     }
 
-    final instances = grammarContext.macroCache[method] ??= [];
+    final instances = grammarContext.parametrizedCache[method] ??= [];
     for (final instance in instances) {
       if (_evalArgListsEqual(instance.args, evaluatedArgs)) {
         return instance.placeholder;
       }
     }
 
-    final placeholder = undefined<Object?>(message: 'Macro ${method.name}');
+    final placeholder = undefined<Object?>(
+      message: 'Parametrized production ${method.name}',
+    );
     grammarContext.internalPlaceholders.add(placeholder);
-    instances.add(_MacroInstance(evaluatedArgs, placeholder));
+    instances.add(_ParametrizedInstance(evaluatedArgs, placeholder));
 
-    final macroScope = <Element, _EvalValue>{};
+    final parametrizedScope = <Element, _EvalValue>{};
     for (var i = 0; i < formalParams.length && i < evaluatedArgs.length; i++) {
       final paramElement = formalParams[i].declaredFragment?.element;
       if (paramElement is Element) {
-        macroScope[paramElement] = evaluatedArgs[i];
+        parametrizedScope[paramElement] = evaluatedArgs[i];
       }
     }
 
-    _macroDepth++;
+    _parametrizedDepth++;
     try {
       final expanded = _evalFunctionBody(
         decl.body,
         filePath: index.methodFilePaths[method] ?? filePath,
-        scope: macroScope,
+        scope: parametrizedScope,
         grammarContext: grammarContext,
       );
       placeholder.set(expanded);
     } finally {
-      _macroDepth--;
+      _parametrizedDepth--;
     }
 
     return placeholder;

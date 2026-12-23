@@ -8,13 +8,13 @@ import 'symbolic_evaluator.dart';
 
 /// Structured outcome of looking up a rule by name in [RuleAnalysis].
 ///
-/// Explicitly distinguishes parameterized macros (`ref1`..`ref9`) and unknown
-/// rule names rather than silently falling back to `start()`.
+/// Explicitly distinguishes parametrized productions (`ref1`..`ref9`) and
+/// unknown rule names rather than silently falling back to `start()`.
 sealed class RuleLookupResult {
   const RuleLookupResult();
 }
 
-/// The rule exists and is a callable non-parameterized production.
+/// The rule exists and is a callable non-parametrized production.
 final class RuleLookupFound extends RuleLookupResult {
   const RuleLookupFound(this.key, this.wrapper);
 
@@ -22,10 +22,10 @@ final class RuleLookupFound extends RuleLookupResult {
   final LabeledParser<dynamic> wrapper;
 }
 
-/// The rule exists but is a parameterized macro (`ref1`..`ref9`) and cannot be
-/// executed or inspected as a standalone entry rule.
-final class RuleLookupParameterized extends RuleLookupResult {
-  const RuleLookupParameterized({
+/// The rule exists but is a parametrized production (`ref1`..`ref9`) and
+/// cannot be executed or inspected as a standalone entry rule.
+final class RuleLookupParametrized extends RuleLookupResult {
+  const RuleLookupParametrized({
     required this.key,
     required this.parameterCount,
     required this.callSiteCount,
@@ -36,10 +36,10 @@ final class RuleLookupParameterized extends RuleLookupResult {
   final int callSiteCount;
 
   String get message =>
-      "Production '${key.name}' is a parameterized macro taking $parameterCount "
-      'parameter${parameterCount == 1 ? '' : 's'} ($callSiteCount call '
-      'site${callSiteCount == 1 ? '' : 's'}) and cannot be invoked as a '
-      'standalone entry production.';
+      "Production '${key.name}' is a parametrized production taking "
+      '$parameterCount parameter${parameterCount == 1 ? '' : 's'} '
+      '($callSiteCount call site${callSiteCount == 1 ? '' : 's'}) and cannot '
+      'be invoked as a standalone entry production.';
 }
 
 /// No rule with the requested name exists in the grammar.
@@ -134,7 +134,8 @@ final class RuleAnalysis {
   final Map<RuleKey, List<AttributedTerminal>> _followSetCache = {};
 
   /// Looks up a rule by its unqualified [name], explicitly distinguishing
-  /// parameterized macros and missing names instead of falling back to `start`.
+  /// parametrized productions and missing names instead of falling back to
+  /// `start`.
   ///
   /// When both a superclass rule (for `ref0(super.name)`) and a subclass
   /// override exist in [EvaluatedGrammar.rules], prefers the rule declared on
@@ -153,9 +154,9 @@ final class RuleAnalysis {
     if (fallback != null) {
       return RuleLookupFound(fallback.key, fallback.value);
     }
-    for (final entry in grammar.parameterizedRules.entries) {
+    for (final entry in grammar.parametrizedRules.entries) {
       if (entry.key.name == name) {
-        return RuleLookupParameterized(
+        return RuleLookupParametrized(
           key: entry.key,
           parameterCount: entry.value,
           callSiteCount: grammar.origins.refCallSites[entry.key]?.length ?? 0,

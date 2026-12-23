@@ -440,7 +440,8 @@ final p = seq2(string('token'), string('token'));
     ]);
   }
 
-  Future<void> test_macroExpansionsOfSameAstNode_noFalsePositive() async {
+  Future<void>
+  test_parametrizedProductionExpansionsOfSameAstNode_noFalsePositive() async {
     await assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 

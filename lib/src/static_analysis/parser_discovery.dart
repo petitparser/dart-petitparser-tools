@@ -91,7 +91,7 @@ final class DiscoveredParser {
   /// Total distinct parser nodes reachable in this parser's evaluated graph.
   final int nodeCount;
 
-  /// Number of non-parameterized productions (`0` for standalone/inline).
+  /// Number of non-parametrized productions (`0` for standalone/inline).
   final int ruleCount;
 
   /// `true` if constructed or built inside a `for`/`while`/`do` loop.
@@ -864,7 +864,7 @@ abstract final class ParserDiscovery {
             parserName: discovered.displayName,
             message:
                 "Parser '${discovered.displayName}' contains ${details.join(' and ')} that static evaluation approximates conservatively.",
-            suggestion: 'Validate runtime semantics (predicates, AST mappings, custom subclasses) with unit tests or Live Dart Mode.',
+            suggestion: 'Validate runtime semantics (predicates, AST mappings, custom subclasses) with unit tests or Live Mode.',
             span: discovered.span,
           ),
         );

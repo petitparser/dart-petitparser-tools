@@ -6,23 +6,23 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
 import 'idle_monitor.dart';
-import 'live_dart_runner.dart';
+import 'live_runner.dart';
 import 'worker_isolate.dart';
 
 /// Thin MCP stdio server delegating directly to [PetitParserIdeService].
 ///
 /// Exposes read-only static grammar introspection, program-wide parser
 /// discovery + dependency resolution + recommendations, production inspection,
-/// dependency graph exports, sample synthesis, and safe Static Mode Play
-/// execution by default (never executing arbitrary user Dart code unless
-/// explicitly opted in via [allowLiveDart] / `--allow-live-dart`).
+/// dependency graph exports, and safe Static Mode execution by default (never
+/// executing arbitrary user Dart code unless explicitly opted in via
+/// [allowLive] / `--allow-live`).
 final class PetitParserMcpServer extends MCPServer with ToolsSupport {
   PetitParserMcpServer.fromStreamChannel(
     super.channel, {
     PetitParserIdeService? service,
     Duration? idleTimeout,
     this.ownsService = true,
-    this.allowLiveDart = false,
+    this.allowLive = false,
     super.protocolLogSink,
   }) : service = service ?? PetitParserIdeService(),
        super.fromStreamChannel(
@@ -33,9 +33,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
          instructions:
              'Static PetitParser grammar analysis, program-wide parser '
              'discovery, dependency resolution, recommendations, production '
-             'inspection, dependency graphs, and safe Static Mode sample '
-             'execution over standard Dart files'
-             '${allowLiveDart ? ' (Live Dart Mode enabled via --allow-live-dart).' : '.'}',
+             'inspection, dependency graphs, and safe Static Mode execution '
+             'over standard Dart files'
+             '${allowLive ? ' (Live mode enabled via --allow-live).' : '.'}',
        ) {
     _idleMonitor = IdleMonitor(
       timeout: idleTimeout,
@@ -43,15 +43,15 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
     );
   }
 
-  /// Shared analysis, discovery, graph, and Play service.
+  /// Shared analysis, discovery, graph, and run service.
   final PetitParserIdeService service;
 
   /// Whether [shutdown] should also dispose [service].
   final bool ownsService;
 
-  /// Whether `petitparser_run_sample` permits `mode: "live"` execution (must
-  /// only be enabled via explicit `--allow-live-dart` in a trusted workspace).
-  final bool allowLiveDart;
+  /// Whether `petitparser_run` permits `mode: "live"` execution (must
+  /// only be enabled via explicit `--allow-live` in a trusted workspace).
+  final bool allowLive;
 
   late final IdleMonitor _idleMonitor;
   bool _shutdownStarted = false;
@@ -128,9 +128,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         description:
             'Inspect GrammarDefinition classes, mixins, and implicit grammars '
             '(with full async cross-library mixin resolution), productions, '
-            'nullability, cycles, unreachable productions, parameterized '
-            'macros, standalone parsers, and opaque/skipped-action sites for '
-            'a .dart file.',
+            'nullability, cycles, unreachable productions, parametrized '
+            'productions, standalone parsers, and opaque/skipped-action sites '
+            'for a .dart file.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
@@ -236,12 +236,12 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
 
     registerTool(
       Tool(
-        name: 'petitparser_run_sample',
+        name: 'petitparser_run',
         description:
             'Run an input string against a PetitParser grammar or standalone '
             'parser. Runs in safe Static Mode by default (zero arbitrary user '
             'Dart code execution). Pass mode="live" only when the MCP server '
-            'was launched with --allow-live-dart in a trusted workspace to '
+            'was launched with --allow-live in a trusted workspace to '
             'execute real .map/.where/custom Parser code and live '
             'Analyzer(liveParser) reflection.',
         inputSchema: Schema.object(
@@ -249,12 +249,12 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             'filePath': Schema.string(
               description: 'Absolute path to the .dart file.',
             ),
-            'input': Schema.string(description: 'Sample input text to parse.'),
+            'input': Schema.string(description: 'Input text to parse.'),
             'grammarName': Schema.string(
               description: 'Optional GrammarDefinition/mixin class name.',
             ),
             'ruleName': Schema.string(
-              description: 'Optional non-parameterized production name.',
+              description: 'Optional non-parametrized production name.',
             ),
             'parserName': Schema.string(
               description: 'Optional standalone parser name.',
@@ -262,7 +262,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             'mode': Schema.string(
               description:
                   'Execution mode: "static" (default, safe zero-code-execution) '
-                  'or "live" (requires --allow-live-dart).',
+                  'or "live" (requires --allow-live).',
             ),
             'factoryExpression': Schema.string(
               description:
@@ -295,79 +295,26 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       (request) => _runTool(() {
         final args = request.arguments ?? const <String, Object?>{};
         final mode = (args['mode'] as String? ?? 'static').toLowerCase();
-        if (mode == 'live' && !allowLiveDart) {
+        if (mode == 'live' && !allowLive) {
           throw StateError(
-            'Live Dart Mode is disabled in petitparser_mcp_server. Launch the '
-            'MCP server with --allow-live-dart in a trusted workspace to '
+            'Live mode is disabled in petitparser_mcp_server. Launch the '
+            'MCP server with --allow-live in a trusted workspace to '
             'enable mode="live".',
           );
         }
-        return service.runPlay(
+        return service.runParser(
           filePath: args['filePath'] as String,
           input: args['input'] as String,
           grammarName: args['grammarName'] as String?,
           ruleName: args['ruleName'] as String?,
           parserName: args['parserName'] as String?,
           mode: mode,
-          allowLiveDart: allowLiveDart && mode == 'live',
+          allowLive: allowLive && mode == 'live',
           factoryExpression: args['factoryExpression'] as String?,
           optimized: args['optimized'] as bool? ?? false,
           labeledOnly: args['labeledOnly'] as bool? ?? true,
           maxSteps: args['maxSteps'] as int? ?? 100000,
           maxDebugSteps: args['maxDebugSteps'] as int? ?? 0,
-        );
-      }),
-    );
-
-    registerTool(
-      Tool(
-        name: 'petitparser_generate_samples',
-        description:
-            'Synthesize verified valid sample input strings for a non-parameterized '
-            'GrammarDefinition production or standalone Parser using '
-            'min-depth dynamic programming in safe Static Mode (zero arbitrary '
-            'user Dart code execution).',
-        inputSchema: Schema.object(
-          properties: {
-            'filePath': Schema.string(
-              description: 'Absolute path to the .dart file.',
-            ),
-            'grammarName': Schema.string(
-              description: 'Optional GrammarDefinition/mixin class name.',
-            ),
-            'ruleName': Schema.string(
-              description: 'Optional non-parameterized production name.',
-            ),
-            'parserName': Schema.string(
-              description: 'Optional standalone parser name.',
-            ),
-            'count': Schema.int(
-              description: 'Maximum number of distinct samples to synthesize (default 5, max 50).',
-            ),
-            'seed': Schema.int(
-              description: 'Deterministic PRNG seed (default 42).',
-            ),
-            'maxDepth': Schema.int(
-              description: 'Maximum recursion depth before forcing minimum-depth termination (default 6).',
-            ),
-            'maxRepeat': Schema.int(
-              description: 'Maximum repetition count for unbounded repeaters (default 4).',
-            ),
-          },
-          required: ['filePath'],
-        ),
-      ),
-      (request) => _runTool(() {
-        final args = request.arguments ?? const <String, Object?>{};
-        return service.generateSamples(
-          filePath: args['filePath'] as String,
-          grammarName: args['grammarName'] as String?,
-          ruleName: args['ruleName'] as String?,
-          parserName: args['parserName'] as String?,
-          count: args['count'] as int? ?? 5,
-          seed: args['seed'] as int? ?? 42,
-          maxDepth: args['maxDepth'] as int? ?? 6,
-          maxRepeat: args['maxRepeat'] as int? ?? 4,
         );
       }),
     );
@@ -389,7 +336,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       return CallToolResult(isError: true, content: [TextContent(text: '$e')]);
     } on WorkerCancelledException catch (e) {
       return CallToolResult(isError: true, content: [TextContent(text: '$e')]);
-    } on LiveDartRunnerException catch (e) {
+    } on LiveRunnerException catch (e) {
       return CallToolResult(
         isError: true,
         content: [TextContent(text: e.message)],
@@ -406,11 +353,11 @@ PetitParserMcpServer createMcpServer(
   PetitParserIdeService? service,
   Duration? idleTimeout,
   bool ownsService = true,
-  bool allowLiveDart = false,
+  bool allowLive = false,
 }) => PetitParserMcpServer.fromStreamChannel(
   channel,
   service: service,
   idleTimeout: idleTimeout,
   ownsService: ownsService,
-  allowLiveDart: allowLiveDart,
+  allowLive: allowLive,
 );

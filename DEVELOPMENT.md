@@ -22,7 +22,7 @@ All Dart components live in one `petitparser_tools` package at the repository ro
                        dart analyze / IDEs ┌─────▼───────────────────────┐
                       (plugins: in root    │ vscode/ (PetitParser Tools) │
                        analysis_options)   │ Railroad · Dependencies ·   │
-                                           │ Play · Debugger · CodeLens  │
+                                           │ Run · Debugger · CodeLens   │
                                            └─────────────────────────────┘
 ```
 
@@ -37,7 +37,7 @@ All Dart components live in one `petitparser_tools` package at the repository ro
 
 Audited against all **24 real-world grammar configurations across 17 language families** from [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `workbench` PEG/ABNF/ANTLR, `markdown`, `dart`, `python`):
 
-- **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, Static Mode Play, and Sample Generation.
+- **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, and Static Mode Run.
 - **0 false-positive warnings** and **0 false-positive fatal errors** across all 24 configurations.
 - Full cross-library evaluation resolves **0/245 opaque productions** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
 
@@ -64,8 +64,8 @@ What to try once VS Code opens:
 
 1. Open a grammar file (e.g. `lib/src/json/definition.dart`, `lib/src/uri/uri.dart`, or `lib/src/dart/grammar.dart`).
 2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers & Productions** and **Production Inspector** (`Calling productions`, `Called productions`, `First consumers`, `Following consumers`).
-3. Click CodeLens actions (`Railroad`, `Dependencies`, `Play`, `Inspect`, `Sample`, `Debug in Dart`) above any production.
-4. In **Play**, click **Generate Sample**, switch to **Live Dart** (in a trusted workspace), scrub the time-travel bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
+3. Click CodeLens actions (`Run`, `Inspect`, `Railroad`, `Dependencies`, `Debug`) above any production.
+4. In **Run**, type input, switch between **Static** and **Live** (in a trusted workspace), toggle **Text**/**Tree** result views, scrub the time-travel **Debug** bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
 5. **Edit-and-reload loop:**
    - After editing TypeScript in `vscode/`: run `npm --prefix vscode run build` and press **`Cmd+R`** / run **`Developer: Reload Window`** in the Extension Development Host.
    - After editing Dart in `lib/` or `bin/`: run **`PetitParser: Restart IDE Server`** from the Command Palette.

@@ -13,9 +13,9 @@ This repository contains **one root Dart package (`petitparser_tools`)** alongsi
 
 - `lib/main.dart`: Top-level analyzer plugin entrypoint (`final plugin = PetitParserPlugin();`) discovered by the Dart Analysis Server.
 - `lib/petitparser_tools.dart`: Public Dart API exports.
-- `lib/src/static_analysis/`: Pure-Dart static analysis core (resolved AST type checking, symbolic evaluator, `OpaqueParser`, `ParserOriginMap`, graph linter, bucketed duplicate index, `RuleAnalysis`, Railroad SVG, Dependency Graph layout, Static Mode Play, min-depth DP sample generator, and parser discovery).
+- `lib/src/static_analysis/`: Pure-Dart static analysis core (resolved AST type checking, symbolic evaluator, `OpaqueParser`, `ParserOriginMap`, graph linter, bucketed duplicate index, `RuleAnalysis`, Railroad SVG, Dependency Graph layout, Static Mode Run, and parser discovery).
 - `lib/src/plugin/`: First-party `analysis_server_plugin` rules, quick fixes, and refactoring assists.
-- `lib/src/server/`: Companion IDE JSON-RPC and MCP stdio server (`bin/petitparser_ide_server.dart`, `bin/petitparser_mcp_server.dart`), cross-library mixin resolver, cancelable worker `Isolate`, opt-in warm Live Dart runner, and debug harness.
+- `lib/src/server/`: Companion IDE JSON-RPC and MCP stdio server (`bin/petitparser_ide_server.dart`, `bin/petitparser_mcp_server.dart`), cross-library mixin resolver, cancelable worker `Isolate`, opt-in warm Live runner, and debug harness.
 - `lib/src/cli/`: Onboarding and lifecycle CLI (`bin/petitparser_tools.dart` — `init`, `configure`, `doctor`, `upgrade`, `remove`).
 - `vscode/`: Universal VS Code extension (TypeScript + esbuild) bundling the root `petitparser_tools` Dart package into `vscode/server/petitparser_tools/` during packaging.
 
@@ -59,7 +59,7 @@ Keep the root `lib/` directory clean (`lib/main.dart` and `lib/petitparser_tools
 ## VS Code Extension (`vscode/`) Conventions
 
 - Write strict TypeScript (`npm run typecheck` with zero errors) using 2-space indentation.
-- Keep pure logic decoupled from the `vscode` runtime API (e.g., `onboardingCore.ts`, `diagnosticSpecs.ts`, `codeLensFormat.ts`, `cursorMatch.ts`, `liveDartPolicy.ts`, `debugLaunchConfig.ts`, `webview/canvasController.ts`, `webview/timeTravel.ts`) so it can be unit-tested directly with Node's test runner.
+- Keep pure logic decoupled from the `vscode` runtime API (e.g., `onboardingCore.ts`, `diagnosticSpecs.ts`, `codeLensFormat.ts`, `cursorMatch.ts`, `livePolicy.ts`, `debugLaunchConfig.ts`, `webview/canvasController.ts`, `webview/timeTravel.ts`) so it can be unit-tested directly with Node's test runner.
 - Maintain strict Webview security: nonce-based CSP (`default-src 'none'`), zero inline `style="..."` or inline scripts, sanitized SVG CSS, and `--vscode-*` to `--pp-*` theme bindings.
 - Never mutate read-only extension bundle directories at runtime; resolve bundled server dependencies and `.dill` kernel snapshots exclusively inside `globalStorageUri`.
 - Keep all Dart ↔ TypeScript JSON-RPC and MCP payload contracts verified by `vscode/test/server_integration.test.ts`.

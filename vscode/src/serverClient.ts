@@ -19,16 +19,15 @@ import {
   DependencyGraphResult,
   DiscoverParsersResult,
   EXPECTED_IDE_PROTOCOL_VERSION,
-  GenerateSamplesResult,
   InspectGrammarResult,
-  LiveDartEligibilityResult,
+  LiveEligibilityResult,
   looksLikePetitParserDart,
   PingResult,
-  PlayMode,
-  PlayResult,
   PrepareDebugHarnessResult,
   RailroadSvgResult,
   RuleSetsResult,
+  RunMode,
+  RunResult,
 } from './types';
 
 interface DartCodeExports {
@@ -252,22 +251,22 @@ export class PetitParserServerClient implements vscode.Disposable {
     );
   }
 
-  async checkLiveDartEligibility(params: {
+  async checkLiveEligibility(params: {
     filePath: string;
     grammarName?: string;
     ruleName?: string;
     parserName?: string;
     factoryExpression?: string;
     factories?: Record<string, string>;
-  }): Promise<LiveDartEligibilityResult> {
-    return this.request<LiveDartEligibilityResult>(
-      'petitparser/checkLiveDartEligibility',
+  }): Promise<LiveEligibilityResult> {
+    return this.request<LiveEligibilityResult>(
+      'petitparser/checkLiveEligibility',
       params,
     );
   }
 
-  async disposeLiveDartRunners(): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('petitparser/disposeLiveDartRunners');
+  async disposeLiveRunners(): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('petitparser/disposeLiveRunners');
   }
 
   async prepareDebugHarness(params: {
@@ -276,7 +275,7 @@ export class PetitParserServerClient implements vscode.Disposable {
     grammarName?: string;
     ruleName?: string;
     parserName?: string;
-    allowLiveDart: boolean;
+    allowLive: boolean;
     factoryExpression?: string;
     factories?: Record<string, string>;
     optimized?: boolean;
@@ -296,14 +295,14 @@ export class PetitParserServerClient implements vscode.Disposable {
     );
   }
 
-  async runPlayCancelable(params: {
+  async runParserCancelable(params: {
     filePath: string;
     input: string;
     grammarName?: string;
     ruleName?: string;
     parserName?: string;
-    mode?: PlayMode;
-    allowLiveDart?: boolean;
+    mode?: RunMode;
+    allowLive?: boolean;
     factoryExpression?: string;
     factories?: Record<string, string>;
     optimized?: boolean;
@@ -313,53 +312,13 @@ export class PetitParserServerClient implements vscode.Disposable {
     maxProgressPoints?: number;
     maxDebugSteps?: number;
     timeoutMs?: number;
-  }): Promise<RpcRequestHandle<PlayResult>> {
+  }): Promise<RpcRequestHandle<RunResult>> {
     const client = await this.ensureStarted();
-    return client.sendCancelableRequest<PlayResult>(
-      'petitparser/runPlay',
-      params,
-    );
+    return client.sendCancelableRequest<RunResult>('petitparser/run', params);
   }
 
   async codeLens(filePath: string): Promise<CodeLensResult> {
     return this.request<CodeLensResult>('petitparser/codeLens', { filePath });
-  }
-
-  async generateSamplesCancelable(params: {
-    filePath: string;
-    grammarName?: string;
-    ruleName?: string;
-    parserName?: string;
-    count?: number;
-    seed?: number;
-    maxDepth?: number;
-    maxRepeat?: number;
-    maxLookaheadRetries?: number;
-    maxVerificationSteps?: number;
-    timeoutMs?: number;
-  }): Promise<RpcRequestHandle<GenerateSamplesResult>> {
-    const client = await this.ensureStarted();
-    return client.sendCancelableRequest<GenerateSamplesResult>(
-      'petitparser/generateSamples',
-      params,
-    );
-  }
-
-  async generateSamples(params: {
-    filePath: string;
-    grammarName?: string;
-    ruleName?: string;
-    parserName?: string;
-    count?: number;
-    seed?: number;
-    maxDepth?: number;
-    maxRepeat?: number;
-    timeoutMs?: number;
-  }): Promise<GenerateSamplesResult> {
-    return this.request<GenerateSamplesResult>(
-      'petitparser/generateSamples',
-      params,
-    );
   }
 
   async restart(): Promise<void> {

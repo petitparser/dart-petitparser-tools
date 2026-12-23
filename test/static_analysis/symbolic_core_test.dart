@@ -247,12 +247,12 @@ Parser<Object?> buildExpr() {
       check(issues).isEmpty;
     });
 
-    test('evaluates parameterized ref1..ref9 macros, preserves MapParser.hasSideEffects, and caps macro recursion depth', () async {
+    test('evaluates parametrized ref1..ref9 productions, preserves MapParser.hasSideEffects, and caps recursion depth', () async {
       final units = await _resolveFiles(tempDir, {
-        'macros.dart': r'''
+        'parametrized.dart': r'''
 import 'package:petitparser/petitparser.dart';
 
-class MacroGrammar extends GrammarDefinition<Object?> {
+class ParametrizedGrammar extends GrammarDefinition<Object?> {
   @override
   Parser<Object?> start() => seq2(
     ref1(token, char('a')),
@@ -263,9 +263,9 @@ class MacroGrammar extends GrammarDefinition<Object?> {
   Parser<String> sideEffectRule(Parser<String> p) =>
       p.map((v) => v, hasSideEffects: true);
 
-  // Pathological recursive macro must degrade cleanly via maxMacroDepth.
+  // Pathological recursive parametrized production must degrade cleanly via maxParametrizedDepth.
   Parser<Object?> runaway(Parser<Object?> p) => ref1(runaway, p.optional());
-  Parser<Object?> unreachableMacroCaller() => ref1(runaway, char('x'));
+  Parser<Object?> unreachableParametrizedCaller() => ref1(runaway, char('x'));
 }
 ''',
       });
@@ -279,10 +279,10 @@ class MacroGrammar extends GrammarDefinition<Object?> {
       check(mapParsers).length.equals(1);
       check(mapParsers.single.hasSideEffects).isTrue;
 
-      // Macro recursion cap degraded runaway macro to OpaqueParser without
+      // Parametrized recursion cap degraded runaway production to OpaqueParser without
       // stack overflow.
       final callerKey = grammar.rules.keys.singleWhere(
-        (k) => k.name == 'unreachableMacroCaller',
+        (k) => k.name == 'unreachableParametrizedCaller',
       );
       final callerParsers = allParser(grammar.rules[callerKey]!);
       check(callerParsers.whereType<OpaqueParser>()).isNotEmpty;

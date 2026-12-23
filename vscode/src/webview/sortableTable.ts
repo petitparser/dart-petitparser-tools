@@ -6,6 +6,7 @@ export interface SortableColumnSpec {
   type: SortColumnType;
   align?: 'left' | 'right';
   sortable?: boolean;
+  className?: string;
 }
 
 export interface TableSortState {
@@ -94,6 +95,9 @@ export function buildSortableTableHead(
     th.dataset.colIndex = String(colIndex);
     if (col.align === 'right') {
       th.classList.add('pp-num');
+    }
+    if (col.className) {
+      th.classList.add(col.className);
     }
 
     if (col.sortable === false) {

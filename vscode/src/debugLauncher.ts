@@ -4,9 +4,9 @@ import * as vscode from 'vscode';
 import { buildDartDebugLaunchConfiguration } from './debugLaunchConfig';
 import {
   canConfigureFactoryForReason,
-  evaluateLiveDartAccess,
-  sanitizeLiveDartFactories,
-} from './liveDartPolicy';
+  evaluateLiveAccess,
+  sanitizeLiveFactories,
+} from './livePolicy';
 import { PetitParserServerClient } from './serverClient';
 import { ParserTarget } from './types';
 
@@ -16,7 +16,7 @@ export interface DebugInDartRequest {
   optimized?: boolean;
   /**
    * When `true` (default for CodeLens / Command Palette invocations where no
-   * explicit sample input was passed), prompts the user for the sample input
+   * explicit input was passed), prompts the user for the input
    * pre-filled with `defaultInput`.
    */
   promptForInput?: boolean;
@@ -24,18 +24,18 @@ export interface DebugInDartRequest {
 }
 
 export interface DebugLauncherHooks {
-  isSessionLiveDartApproved: () => boolean;
-  approveSessionLiveDart: () => void;
+  isSessionLiveApproved: () => boolean;
+  approveSessionLive: () => void;
   configureFactory: (target: ParserTarget) => Promise<boolean>;
 }
 
 /**
  * Level 2 native Dart breakpoint debugger launcher (`Debug in Dart`).
  *
- * Reuses `LiveDartEligibilityChecker`, Workspace Trust + opt-in gating, and
- * `petitparser.liveDart.factories` to generate an ephemeral
+ * Reuses `LiveEligibilityChecker`, Workspace Trust + opt-in gating, and
+ * `petitparser.live.factories` to generate an ephemeral
  * `.dart_tool/petitparser_ide/debug_<hash>.dart` harness pre-loaded with the
- * target parser, rule, and sample input, then hands off to `Dart-Code` via
+ * target parser, rule, and input, then hands off to `Dart-Code` via
  * `vscode.debug.startDebugging` and auto-prunes scripts on session end/disposal.
  */
 export class PetitParserDebugLauncher implements vscode.Disposable {
@@ -66,16 +66,16 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
       return false;
     }
 
-    // Enforce the exact same two-layer security gate as Live Dart Mode:
+    // Enforce the exact same two-layer security gate as Live mode:
     // 1. Workspace Trust
-    // 2. Explicit setting (`petitparser.play.allowLiveDart`) or session opt-in.
-    const settingAllowLiveDart = vscode.workspace
-      .getConfiguration('petitparser.play')
-      .get<boolean>('allowLiveDart', false);
-    const access = evaluateLiveDartAccess({
+    // 2. Explicit setting (`petitparser.run.allowLive`) or session opt-in.
+    const settingAllowLive = vscode.workspace
+      .getConfiguration('petitparser.run')
+      .get<boolean>('allowLive', false);
+    const access = evaluateLiveAccess({
       isWorkspaceTrusted: vscode.workspace.isTrusted,
-      settingAllowLiveDart,
-      sessionApproved: this.hooks.isSessionLiveDartApproved(),
+      settingAllowLive,
+      sessionApproved: this.hooks.isSessionLiveApproved(),
     });
 
     if (access.status === 'blocked_untrusted') {
@@ -91,14 +91,14 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
 
     if (access.status === 'needs_opt_in') {
       const choice = await vscode.window.showInformationMessage(
-        'Debug in Dart compiles and executes your project Dart parser under .dart_tool/petitparser_ide/ using Dart-Code. Allow Live Dart execution?',
+        'Debug in Dart compiles and executes your project Dart parser under .dart_tool/petitparser_ide/ using Dart-Code. Allow Live execution?',
         { modal: false },
         'Allow for This Session',
         'Always Allow in Workspace',
         'Cancel',
       );
       if (choice === 'Allow for This Session') {
-        this.hooks.approveSessionLiveDart();
+        this.hooks.approveSessionLive();
       } else if (choice === 'Always Allow in Workspace') {
         const scope =
           vscode.workspace.workspaceFolders &&
@@ -106,16 +106,16 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
             ? vscode.ConfigurationTarget.Workspace
             : vscode.ConfigurationTarget.Global;
         await vscode.workspace
-          .getConfiguration('petitparser.play')
-          .update('allowLiveDart', true, scope);
+          .getConfiguration('petitparser.run')
+          .update('allowLive', true, scope);
       } else {
         return false;
       }
     }
 
-    // Determine sample input (prompt when invoked from CodeLens / Command Palette).
-    let sampleInput = request.input;
-    if (sampleInput === undefined || request.promptForInput) {
+    // Determine input (prompt when invoked from CodeLens / Command Palette).
+    let parserInput = request.input;
+    if (parserInput === undefined || request.promptForInput) {
       const label =
         target.parserName ??
         (target.grammarName
@@ -126,19 +126,19 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
       const entered = await vscode.window.showInputBox({
         title: `Debug in Dart — ${label}`,
         prompt:
-          'Enter sample input to pass to parser.parse(input) under the Dart debugger (leave empty for empty string)',
-        value: sampleInput ?? request.defaultInput ?? '',
-        placeHolder: 'Sample input...',
+          'Enter input to pass to parser.parse(input) under the Dart debugger (leave empty for empty string)',
+        value: parserInput ?? request.defaultInput ?? '',
+        placeHolder: 'Input...',
       });
       if (entered === undefined) {
         return false;
       }
-      sampleInput = entered;
+      parserInput = entered;
     }
 
-    const factories = sanitizeLiveDartFactories(
+    const factories = sanitizeLiveFactories(
       vscode.workspace
-        .getConfiguration('petitparser.liveDart')
+        .getConfiguration('petitparser.live')
         .get<unknown>('factories', {}),
     );
 
@@ -146,11 +146,11 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
       await this.serverClient.syncDirtyDocuments();
       return this.serverClient.prepareDebugHarness({
         filePath: target.filePath,
-        input: sampleInput,
+        input: parserInput,
         grammarName: target.grammarName,
         ruleName: target.ruleName,
         parserName: target.parserName,
-        allowLiveDart: true,
+        allowLive: true,
         factories,
         optimized: request.optimized ?? false,
       });
@@ -182,7 +182,7 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
           if (saved) {
             return this.launch({
               ...request,
-              input: sampleInput,
+              input: parserInput,
               promptForInput: false,
             });
           }
@@ -190,7 +190,7 @@ export class PetitParserDebugLauncher implements vscode.Disposable {
           await this.saveFiles([target.filePath, ...prepared.unsavedFiles]);
           return this.launch({
             ...request,
-            input: sampleInput,
+            input: parserInput,
             promptForInput: false,
           });
         }

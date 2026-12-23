@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { PlayDebugStepOutcome, SpanPayload } from './types';
+import { RunDebugStepOutcome, SpanPayload } from './types';
 
 export {
   ActiveRuleMatch,
@@ -78,12 +78,12 @@ export function spanToRange(
 /**
  * Applies a persistent live highlight decoration on the corresponding `.dart`
  * production/expression span while stepping in the Level 1 time-travel debugger,
- * preserving focus in the Play Webview by default.
+ * preserving focus in the Run Webview by default.
  */
 export async function highlightDebugSpan(
   span: SpanPayload,
   options: {
-    outcome: PlayDebugStepOutcome;
+    outcome: RunDebugStepOutcome;
     annotation: string;
     preserveFocus?: boolean;
   },
@@ -172,7 +172,7 @@ export function disposeNavigationResources(): void {
 }
 
 function getDebugDecoration(
-  outcome: PlayDebugStepOutcome,
+  outcome: RunDebugStepOutcome,
 ): vscode.TextEditorDecorationType {
   if (outcome === 'success') {
     if (!debugSuccessDecoration) {

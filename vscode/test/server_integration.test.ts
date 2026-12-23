@@ -18,14 +18,13 @@ import {
   DependencyGraphResult,
   DiscoverParsersResult,
   EXPECTED_IDE_PROTOCOL_VERSION,
-  GenerateSamplesResult,
   InspectGrammarResult,
-  LiveDartEligibilityResult,
+  LiveEligibilityResult,
   PingResult,
-  PlayResult,
   PrepareDebugHarnessResult,
   RailroadSvgResult,
   RuleSetsResult,
+  RunResult,
 } from '../src/types';
 
 function assertPayloadContract(
@@ -178,11 +177,12 @@ class Holder {
       const ping = await client.sendRequest<PingResult>('petitparser/ping');
       assert.equal(ping.ok, true);
       assert.equal(ping.protocolVersion, EXPECTED_IDE_PROTOCOL_VERSION);
-      assert.ok(ping.capabilities?.includes('generateSamples'));
+      assert.ok(ping.capabilities?.includes('run'));
+      assert.ok(!ping.capabilities?.includes('generateSamples'));
       assert.ok(!ping.capabilities?.includes('emitSampleTest'));
       assert.ok(!ping.capabilities?.includes('optimizerDiff'));
-      assert.ok(ping.capabilities?.includes('checkLiveDartEligibility'));
-      assert.ok(ping.capabilities?.includes('liveDartMode'));
+      assert.ok(ping.capabilities?.includes('checkLiveEligibility'));
+      assert.ok(ping.capabilities?.includes('liveMode'));
       assert.ok(ping.capabilities?.includes('timeTravelDebugger'));
       assert.ok(ping.capabilities?.includes('prepareDebugHarness'));
       assertPayloadContract('ping', ping, ['ok', 'protocolVersion', 'capabilities']);
@@ -221,9 +221,9 @@ class Holder {
       assert.equal(numberLens.incomingCount, 1);
       assert.equal(numberLens.outgoingCount, 0);
       assert.equal(numberLens.callSiteCount, 2);
-      const macroLens = lenses.lenses.find((l) => l.kind === 'macro' && l.ruleName === 'spaced' && l.parameterCount === 1);
-      assert.ok(macroLens);
-      assert.equal(macroLens.incomingCount, 0);
+      const paramLens = lenses.lenses.find((l) => l.kind === 'parametrizedProduction' && l.ruleName === 'spaced' && l.parameterCount === 1);
+      assert.ok(paramLens);
+      assert.equal(paramLens.incomingCount, 0);
       assert.ok(lenses.lenses.some((l) => l.kind === 'standalone' && l.parserName === 'standaloneWord'));
       assert.ok(lenses.lenses.some((l) => l.kind === 'standalone' && l.parserName === 'Holder.memberWord'));
 
@@ -236,7 +236,7 @@ class Holder {
       assert.equal(inspect.grammars[0].name, 'CalcGrammar');
       assert.equal(inspect.standaloneParsers.length, 2);
 
-      // RuleSets: normal rule + parameterized macro structured error
+      // RuleSets: normal rule + parametrized production structured error
       const exprSets = await client.sendRequest<RuleSetsResult>(
         'petitparser/ruleSets',
         { filePath: virtualGrammarPath, ruleName: 'expr' },
@@ -248,14 +248,14 @@ class Holder {
         assert.ok(exprSets.callees.includes('number'));
       }
 
-      const macroSets = await client.sendRequest<RuleSetsResult>(
+      const paramSets = await client.sendRequest<RuleSetsResult>(
         'petitparser/ruleSets',
         { filePath: virtualGrammarPath, ruleName: 'spaced' },
       );
-      assert.equal(macroSets.ok, false);
-      if (!macroSets.ok) {
-        assert.equal(macroSets.errorKind, 'parameterized_macro');
-        assert.equal(macroSets.parameterCount, 1);
+      assert.equal(paramSets.ok, false);
+      if (!paramSets.ok) {
+        assert.equal(paramSets.errorKind, 'parametrized_production');
+        assert.equal(paramSets.parameterCount, 1);
       }
 
       // DiscoverParsers
@@ -283,21 +283,23 @@ class Holder {
       assert.ok(dg.dot?.includes('digraph'));
       assert.ok(dg.mermaid?.includes('flowchart'));
 
-      // Static Mode Play (runs inside worker Isolate from .dill snapshot!)
-      const pgOk = await client.sendRequest<PlayResult>(
-        'petitparser/runPlay',
+      // Static Mode Run (runs inside worker Isolate from .dill snapshot!)
+      const pgOk = await client.sendRequest<RunResult>(
+        'petitparser/run',
         { filePath: virtualGrammarPath, input: '12+345', ruleName: 'start' },
       );
       assert.equal(pgOk.isSuccess, true);
       assert.equal(pgOk.isFullMatch, true);
+      assert.ok(pgOk.valueTree, 'Static mode must emit structured valueTree');
+      assert.ok(pgOk.valueType, 'Static mode must emit valueType');
       assert.ok(pgOk.skippedActionKinds.includes('.where'));
       assert.ok(pgOk.progressSvg.includes('<svg'));
       assert.ok(pgOk.trace.length > 0);
       assert.ok(pgOk.profile.length > 0);
 
       // Failure diagnosis on invalid input
-      const pgFail = await client.sendRequest<PlayResult>(
-        'petitparser/runPlay',
+      const pgFail = await client.sendRequest<RunResult>(
+        'petitparser/run',
         { filePath: virtualGrammarPath, input: '12+abc', ruleName: 'start' },
       );
       assert.equal(pgFail.isSuccess, false);
@@ -305,8 +307,8 @@ class Holder {
       assert.ok(pgFail.diagnose.length > 0);
 
       // Partial match detection on non-end rule
-      const pgPartial = await client.sendRequest<PlayResult>(
-        'petitparser/runPlay',
+      const pgPartial = await client.sendRequest<RunResult>(
+        'petitparser/run',
         { filePath: virtualGrammarPath, input: '12+34 trailing', ruleName: 'expr' },
       );
       assert.equal(pgPartial.isSuccess, true);
@@ -342,7 +344,7 @@ class Holder {
           'callSiteCount',
         ],
       );
-      assertPayloadContract('codeLens.macro', macroLens, [
+      assertPayloadContract('codeLens.parametrizedProduction', paramLens, [
         'kind',
         'grammarName',
         'ruleName',
@@ -390,8 +392,8 @@ class Holder {
         ['definitionSpan'],
       );
       assertPayloadContract(
-        'ruleSets.macroError',
-        macroSets,
+        'ruleSets.parametrizedError',
+        paramSets,
         [
           'ok',
           'errorKind',
@@ -486,7 +488,7 @@ class Holder {
       assert.ok(pgOk.debugSpans.length > 0);
       assert.equal(pgOk.debugStepsTruncated, false);
       assertPayloadContract(
-        'runPlay.debugStep',
+        'run.debugStep',
         pgOk.debugSteps[0],
         [
           'index',
@@ -511,62 +513,21 @@ class Holder {
         ],
       );
 
-      // Min-depth DP sample generation (runs inside worker Isolate from .dill snapshot!)
-      const generated = await client.sendRequest<GenerateSamplesResult>(
-        'petitparser/generateSamples',
-        { filePath: virtualGrammarPath, count: 4, seed: 42 },
-      );
-      assertPayloadContract(
-        'generateSamples',
-        generated,
-        [
-          'targetKind',
-          'targetLabel',
-          'hasOpaque',
-          'skippedActionKinds',
-          'uninhabited',
-          'samples',
-        ],
-        ['grammarName', 'ruleName', 'parserName', 'reason'],
-      );
-      assert.equal(generated.targetKind, 'grammar');
-      assert.equal(generated.uninhabited, false);
-      assert.ok(generated.samples.length >= 3);
-      for (const s of generated.samples) {
-        assertPayloadContract('generateSamples.item', s, [
-          'text',
-          'verified',
-          'seed',
-          'attempts',
-          'length',
-        ]);
-        assert.equal(s.verified, true);
-      }
-
-      // Standalone sample generation
-      const standaloneGen = await client.sendRequest<GenerateSamplesResult>(
-        'petitparser/generateSamples',
-        { filePath: virtualGrammarPath, parserName: 'standaloneWord', count: 3, seed: 9 },
-      );
-      assert.equal(standaloneGen.targetKind, 'standalone');
-      assert.equal(standaloneGen.samples.length, 3);
-      assert.ok(standaloneGen.samples.every((s) => s.verified));
-
       // Remove overlay cleanly
       await client.sendRequest('petitparser/removeOverlay', {
         filePath: virtualGrammarPath,
       });
 
-      // Live Dart Mode end-to-end against a real on-disk Dart package!
-      const livePkgDir = createTempLiveDartPackage();
+      // Live Mode end-to-end against a real on-disk Dart package!
+      const livePkgDir = createTempLivePackage();
       const liveGrammarFile = path.join(livePkgDir, 'lib', 'live_calc.dart');
       try {
-        const elig = await client.sendRequest<LiveDartEligibilityResult>(
-          'petitparser/checkLiveDartEligibility',
+        const elig = await client.sendRequest<LiveEligibilityResult>(
+          'petitparser/checkLiveEligibility',
           { filePath: liveGrammarFile, grammarName: 'LiveCalcGrammar' },
         );
         assertPayloadContract(
-          'checkLiveDartEligibility',
+          'checkLiveEligibility',
           elig,
           [
             'eligible',
@@ -587,16 +548,16 @@ class Holder {
         assert.ok(Array.isArray(elig.watchedFiles) && elig.watchedFiles.length > 0);
 
         // Private class rejected statically
-        const privElig = await client.sendRequest<LiveDartEligibilityResult>(
-          'petitparser/checkLiveDartEligibility',
+        const privElig = await client.sendRequest<LiveEligibilityResult>(
+          'petitparser/checkLiveEligibility',
           { filePath: liveGrammarFile, grammarName: '_PrivateLiveGrammar' },
         );
         assert.equal(privElig.eligible, false);
         assert.equal(privElig.reasonKind, 'private_class');
 
-        // Security gate: mode: 'live' without allowLiveDart: true MUST fail!
+        // Security gate: mode: 'live' without allowLive: true MUST fail!
         await assert.rejects(
-          client.sendRequest('petitparser/runPlay', {
+          client.sendRequest('petitparser/run', {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '2+4',
@@ -604,15 +565,15 @@ class Holder {
           }),
         );
 
-        // First Live Dart run (cold boot) enforces real .where() and constructs real AST!
-        const liveCold = await client.sendRequest<PlayResult>(
-          'petitparser/runPlay',
+        // First Live run (cold boot) enforces real .where() and constructs real AST!
+        const liveCold = await client.sendRequest<RunResult>(
+          'petitparser/run',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '2+4',
             mode: 'live',
-            allowLiveDart: true,
+            allowLive: true,
           },
         );
         assertPayloadContract(
@@ -697,15 +658,15 @@ class Holder {
         assert.ok(liveProfileRules.has('expr'));
         assert.ok(liveProfileRules.has('even'));
 
-        // Second Live Dart run reuses warm runner and enforces real .where() rejection on odd number!
-        const liveWarm = await client.sendRequest<PlayResult>(
-          'petitparser/runPlay',
+        // Second Live run reuses warm runner and enforces real .where() rejection on odd number!
+        const liveWarm = await client.sendRequest<RunResult>(
+          'petitparser/run',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '3',
             mode: 'live',
-            allowLiveDart: true,
+            allowLive: true,
           },
         );
         assert.equal(liveWarm.warmRunnerReused, true);
@@ -713,14 +674,14 @@ class Holder {
         assert.ok(liveWarm.failureMessage?.includes('even required'));
 
         // Custom factory setting works on non-zero-arg grammar!
-        const factoryLive = await client.sendRequest<PlayResult>(
-          'petitparser/runPlay',
+        const factoryLive = await client.sendRequest<RunResult>(
+          'petitparser/run',
           {
             filePath: liveGrammarFile,
             grammarName: 'PrefixedGrammar',
             input: 'OK:42',
             mode: 'live',
-            allowLiveDart: true,
+            allowLive: true,
             factories: { PrefixedGrammar: "PrefixedGrammar('OK:')" },
           },
         );
@@ -735,7 +696,7 @@ class Holder {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '2+4',
-            allowLiveDart: false,
+            allowLive: false,
           }),
         );
         const debugPrepared = await client.sendRequest<PrepareDebugHarnessResult>(
@@ -744,7 +705,7 @@ class Holder {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
             input: '2+4',
-            allowLiveDart: true,
+            allowLive: true,
           },
         );
         assertPayloadContract(
@@ -770,7 +731,7 @@ class Holder {
         assert.equal(fs.existsSync(debugPrepared.scriptPath), false);
 
         const disposedRunners = await client.sendRequest<{ ok: boolean }>(
-          'petitparser/disposeLiveDartRunners',
+          'petitparser/disposeLiveRunners',
         );
         assert.equal(disposedRunners.ok, true);
       } finally {
@@ -897,8 +858,7 @@ class Holder {
         'petitparser_inspect_grammar',
         'petitparser_rule_sets',
         'petitparser_dependency_graph',
-        'petitparser_run_sample',
-        'petitparser_generate_samples',
+        'petitparser_run',
       ]) {
         assert.ok(
           toolsList.includes(expectedTool),
@@ -906,17 +866,18 @@ class Holder {
         );
       }
       assert.equal(toolsList.includes('petitparser_optimizer_diff'), false);
+      assert.equal(toolsList.includes('petitparser_generate_samples'), false);
 
-      // Verify --allow-live-dart CLI gating on petitparser_mcp_server end-to-end!
-      const livePkgDir = createTempLiveDartPackage();
+      // Verify --allow-live CLI gating on petitparser_mcp_server end-to-end!
+      const livePkgDir = createTempLivePackage();
       const liveGrammarFile = path.join(livePkgDir, 'lib', 'live_calc.dart');
       try {
-        // Without --allow-live-dart: mode='live' MUST return isError: true.
+        // Without --allow-live: mode='live' MUST return isError: true.
         const blockedCall = await invokeMcpToolOverStdio(
           spec.command,
           spec.args,
           spec.cwd,
-          'petitparser_run_sample',
+          'petitparser_run',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
@@ -925,12 +886,12 @@ class Holder {
           },
         );
         assert.equal(blockedCall.isError, true);
-        assert.ok(blockedCall.text.includes('--allow-live-dart'));
+        assert.ok(blockedCall.text.includes('--allow-live'));
 
-        // With --allow-live-dart: mode='live' executes real Dart AST!
+        // With --allow-live: mode='live' executes real Dart AST!
         const liveSpec = await buildServerLaunchSpec({
           binaryName: 'petitparser_mcp_server',
-          extraArgs: ['--idle-timeout=0', '--allow-live-dart'],
+          extraArgs: ['--idle-timeout=0', '--allow-live'],
           dartSdk,
           serverLocation: location,
           extensionVersion: '0.3.0',
@@ -941,7 +902,7 @@ class Holder {
           liveSpec.command,
           liveSpec.args,
           liveSpec.cwd,
-          'petitparser_run_sample',
+          'petitparser_run',
           {
             filePath: liveGrammarFile,
             grammarName: 'LiveCalcGrammar',
@@ -950,7 +911,7 @@ class Holder {
           },
         );
         assert.notEqual(allowedCall.isError, true);
-        const parsed = JSON.parse(allowedCall.text) as PlayResult;
+        const parsed = JSON.parse(allowedCall.text) as RunResult;
         assert.equal(parsed.mode, 'live');
         assert.equal(parsed.isSuccess, true);
         assert.equal(parsed.valueType, 'EvenSum');
@@ -1170,7 +1131,7 @@ class Holder {
   });
 });
 
-function createTempLiveDartPackage(): string {
+function createTempLivePackage(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-vscode-live-pkg-'));
   fs.writeFileSync(
     path.join(dir, 'pubspec.yaml'),

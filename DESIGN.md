@@ -1,6 +1,6 @@
 # PetitParser Tools: Technical Design
 
-This document describes the architecture, invariants, and implementation of **PetitParser Tools**—a unified Dart package (`petitparser_tools`) and aligned **VS Code extension** (`vscode/`) providing real-time static diagnostics, quick fixes, refactoring assists, visualizers, interactive Play, a two-level parser debugger, an onboarding CLI, and an MCP server for [PetitParser](https://github.com/petitparser/dart-petitparser).
+This document describes the architecture, invariants, and implementation of **PetitParser Tools**—a unified Dart package (`petitparser_tools`) and aligned **VS Code extension** (`vscode/`) providing real-time static diagnostics, quick fixes, refactoring assists, visualizers, interactive Run, a two-level parser debugger, an onboarding CLI, and an MCP server for [PetitParser](https://github.com/petitparser/dart-petitparser).
 
 Everything operates directly on plain Dart source code—`GrammarDefinition` classes, multi-file `mixin ... on GrammarDefinition` hierarchies, `ExpressionBuilder` blocks, implicit multi-production variable/function parsers, and standalone/inline `Parser` expressions—with **no custom `.peg` DSL** and **zero `pubspec.yaml` dependency conflicts** for consumers.
 
@@ -25,9 +25,9 @@ All Dart functionality lives in **one root Dart package (`petitparser_tools`)** 
 │   ├── main.dart                 # Top-level analyzer plugin entrypoint (`final plugin = PetitParserPlugin();`)
 │   ├── petitparser_tools.dart    # Public Dart API exports
 │   └── src/
-│       ├── static_analysis/      # Pure-Dart static core (symbolic evaluator, graph linter, SVG, Play, samples)
+│       ├── static_analysis/      # Pure-Dart static core (symbolic evaluator, graph linter, SVG, Run)
 │       ├── plugin/               # First-party Dart analysis_server_plugin (rules, fixes, assists)
-│       ├── server/               # Companion IDE JSON-RPC & MCP server, Live Dart runner, debug harness
+│       ├── server/               # Companion IDE JSON-RPC & MCP server, Live runner, debug harness
 │       └── cli/                  # Comment-preserving analysis_options.yaml patcher & CLI commands
 ├── test/                         # Mirrored Dart test suites (static_analysis, plugin, server, cli)
 └── vscode/                       # Universal VS Code extension (TypeScript + esbuild + bundled server/)
@@ -42,8 +42,8 @@ Collapsing all Dart surfaces into one package eliminates multi-package version c
 2. **Tier 2 — Shared Direct-to-`Parser` Symbolic Evaluation (`lib/src/static_analysis/`):**
    A single per-unit evaluator that symbolically interprets resolved Dart `Parser` expressions **directly into real `package:petitparser` `Parser` instances** (paired with a sound `OpaqueParser` placeholder for statically unknown values and a collision-free `ParserOriginMap` side-table mapping parser nodes back to exact Dart `AstNode` spans). That same evaluated `Parser` graph drives:
    - `package:petitparser/reflection.dart` (`Analyzer`) and `GraphCorrectnessLinter` for exact-range diagnostics with clickable multi-location `contextMessages`,
-   - Direct-from-`Parser` **Railroad** SVG rendering, **Dependencies** graph layout (`Layered`, `Stress`, `Tree`, `Radial`), **Production Inspector** (`FIRST` / `FOLLOW`, callers, callees, cycles, nullability), **Static Mode Play**, min-depth DP **Sample Generation**, and **Parser Discovery**—with zero intermediate PEG IR.
-3. **Opt-In Live Dart Execution (`lib/src/server/` only):**
+   - Direct-from-`Parser` **Railroad** SVG rendering, **Dependencies** graph layout (`Layered`, `Stress`, `Tree`, `Radial`), **Production Inspector** (`FIRST` / `FOLLOW`, callers, callees, cycles, nullability), **Static Mode Run**, and **Parser Discovery**—with zero intermediate PEG IR.
+3. **Opt-In Live Mode Execution (`lib/src/server/` only):**
    When static analysis encounters arbitrary user code (`.where` predicates, `.map` AST constructors, dynamic keyword sets, custom `Parser<T>` subclasses), VS Code users in a trusted workspace can opt into a warm resident Dart runner under `.dart_tool/petitparser_ide/` that imports and executes their real Dart parser—providing 100% behavioral fidelity, live `Analyzer(liveParser)` reflection, and native `Dart-Code` breakpoint debugging.
 
 ---
@@ -106,9 +106,8 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 | Async cross-library mixin resolution | **No** (synchronous visitors; imported mixins degrade safely to `OpaqueParser`) | **Yes** (`AnalysisContextCollection` + `session.getResolvedLibrary`) |
 | CodeLens (counts, badges, quick actions) | **No** | **Yes** |
 | Native TreeViews (`Parsers & Productions`, `Production Inspector`) | **No** | **Yes** |
-| Dedicated Webviews (`Railroad`, `Dependencies`, `Play`) | **No** | **Yes** |
+| Dedicated Webviews (`Railroad`, `Dependencies`, `Run`) | **No** | **Yes** |
 | Two-Level Parser Debugger (Time-Travel + `Debug in Dart`) | **No** | **Yes** |
-| Min-Depth DP Sample Generation | **No** | **Yes** |
 | Custom Grammar MCP Tools (`petitparser_mcp_server`) | **No** | **Yes** (`McpServerDefinitionProvider` + standalone CLI) |
 
 ### 2.3 End-to-End Process Topology
@@ -125,7 +124,7 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 │  └──────────────┬───────────────┘   │ • Production Inspector TreeView   │  │
 │                 │ LSP               │ • Railroad Webview (SVG)          │  │
 │                 │                   │ • Dependencies Webview (SVG/DOT)  │  │
-│                 │                   │ • Play & Time-Travel Webview      │  │
+│                 │                   │ • Run & Time-Travel Webview       │  │
 │                 │                   │ • MCP Server Definition Provider  │  │
 │                 │                   └──────────────┬────────────────────┘  │
 └─────────────────┼──────────────────────────────────┼───────────────────────┘
@@ -137,12 +136,12 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 │           (lib/main.dart)        │   │  • Full async cross-file mixins   │
 │           (sync AST + Tier 1/2)  │   │  • Railroad SVG & Dep Graphs      │
 │                 │                │   │  • Cancelable Worker Isolate      │
-└─────────────────┼────────────────┘   │    (Static Play & Sample Gen)     │
+└─────────────────┼────────────────┘   │    (Static Run)                   │
                   │                    └──────────────┬────────────────────┘
                   │ shares                            │ opt-in + trusted WS
                   ▼                                   ▼
      ┌──────────────────────────┐      ┌───────────────────────────────────┐
-     │ lib/src/static_analysis/ │      │ Warm Resident Live Dart Runner    │
+     │ lib/src/static_analysis/ │      │ Warm Resident Live Runner         │
      │ • PetitParserTypeChecker │      │ (.dart_tool/petitparser_ide/)     │
      │ • SymbolicParserEvaluator│      │  • Imports user GrammarDefinition │
      │ • OpaqueParser & Origins │      │  • Runs real .map/.where/custom   │
@@ -177,17 +176,17 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
    - `childOrigins`: `(Parser, int) -> AstSpan` for exact branch/element attribution
 5. **Identity-Keyed Production Boundaries & Bucketed `O(N)` Duplicate Detection:**
    Production wrapper nodes (`LabeledParser`) are tracked by object identity (`Set<LabeledParser>.identity()`) rather than label strings so user `.labeled(...)` calls cannot hijack ownership attribution. `DuplicateParser` and duplicate discovery use an `Expando`-cached shallow structural bucket index (`fast_duplicate.dart`), delivering a **~15–20× speedup** on 200+ production grammars such as `DartGrammarDefinition` with identical results.
-6. **Parameterized Macro Handling:**
-   Parameterized methods (`ref1`..`ref9`) are macro-expanded per `(methodElement, argSignature)` with a recursion cap (`maxMacroDepth = 32`). Requesting Play, Sample Generation, or `RuleAnalysis` directly on a parameterized macro returns an explicit structured `parameterized_macro` error with arity and call-site information rather than silently falling back to `start()`.
+6. **Parametrized Production Handling:**
+   Parametrized methods (`ref1`..`ref9`) are expanded per `(methodElement, argSignature)` with a recursion cap (`maxParametrizedDepth = 32`). Requesting Run or `RuleAnalysis` directly on a parametrized production returns an explicit structured `parametrized_production` error with arity and call-site information rather than silently falling back to `start()`.
 
 ### 3.2 Supported Dart Authoring Styles (All Five)
 
 | Authoring Style | Example | Discovery & Evaluation Behavior |
 | :--- | :--- | :--- |
-| **1. Concrete `GrammarDefinition<T>`** | `class JsonDefinition extends GrammarDefinition<Json>` | Root is `start()`; all non-parameterized productions checked for reachability and `unused_production`. `ref0`..`ref9` resolve across class + linearized mixins. |
-| **2. `mixin Bar on GrammarDefinition<T>`** | `mixin DartLexicalGrammar on GrammarDefinition<...>` | Each non-parameterized production is evaluated as a local root; `unused_production` and `missing_end_on_start` are suppressed. |
+| **1. Concrete `GrammarDefinition<T>`** | `class JsonDefinition extends GrammarDefinition<Json>` | Root is `start()`; all non-parametrized productions checked for reachability and `unused_production`. `ref0`..`ref9` resolve across class + linearized mixins. |
+| **2. `mixin Bar on GrammarDefinition<T>`** | `mixin DartLexicalGrammar on GrammarDefinition<...>` | Each non-parametrized production is evaluated as a local root; `unused_production` and `missing_end_on_start` are suppressed. |
 | **3. `ExpressionBuilder<T>` Blocks** | `final b = ExpressionBuilder<num>(); b.group()..left(...); return b.build();` | Tracks multiple builders and `.group()` handles in order, replays onto a real `ExpressionBuilder<Object?>()` with `loopback`, and calls `.build()`. |
-| **4. Implicit Multi-Production Variable/Function Parsers** | `final uri = seq2(_scheme, _authority); final _scheme = ...;` (e.g., `uri.dart`) | Detects top-level `Parser` variables/functions that reference sibling top-level `Parser` productions within the library and synthesizes an implicit grammar grouping (so `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment` get full Railroad, Dependencies, Production Inspector, and Play support). |
+| **4. Implicit Multi-Production Variable/Function Parsers** | `final uri = seq2(_scheme, _authority); final _scheme = ...;` (e.g., `uri.dart`) | Detects top-level `Parser` variables/functions that reference sibling top-level `Parser` productions within the library and synthesizes an implicit grammar grouping (so `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment` get full Railroad, Dependencies, Production Inspector, and Run support). |
 | **5. Standalone & Inline `Parser` Expressions** | `final p = undefined<int>(); p.set(...); return resolve(p);` | Evaluates top-level, static, and local `Parser` declarations (following `undefined()` → `.set(...)` and `resolve(...)`), plus inline parsers discovered during workspace scans. |
 
 ### 3.3 Cross-Library Mixin Resolution
@@ -197,12 +196,11 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 | **Analyzer Plugin (`lib/main.dart`)** | Full synchronous resolution via `RuleContext.allUnits`. | Resolves method existence & arity from `InterfaceElement`; imported mixin bodies degrade cleanly to `OpaqueParser` (`1–5 ms` cold, `0–2 µs` warm cache hit, 0 false positives). |
 | **IDE / MCP Server (`lib/src/server/`)** | Full resolution via resolved library units. | Full async cross-library resolution via `await session.getResolvedLibrary(...)` (0/245 opaque productions on `DartGrammarDefinition`). |
 
-### 3.4 Visualization, Play, and Sample Synthesis Engines
+### 3.4 Visualization and Run Engines
 
 - **Direct-from-`Parser` Railroad SVG (`railroad_svg.dart`):** Compositional `_Box(width, height, entryY, draw)` layout stopping at identity-tracked `LabeledParser` production boundaries. All colors use CSS custom properties (`var(--pp-*, fallback)`) with namespaced `<marker>` IDs—zero hardcoded inline hex attributes—so standalone exported SVGs stay clean and VS Code Webviews automatically adapt to Light, Dark, and High Contrast themes.
-- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`_FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ production grammars), `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All productions` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
-- **Fused Single-Pass Static Play (`static_play.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
-- **Terminating Min-Depth DP Sample Generator (`sample_generator.dart`):** Computes Tarjan SCCs and minimum derivation depth across `ChoiceParser` branches so recursive grammars always terminate cleanly, subtracts negative lookahead character predicates for common delimited patterns, and verifies every generated sample through a step-guarded parser pass.
+- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`_FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ production grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All productions` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
+- **Fused Single-Pass Static Run (`static_run.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result with structured `valueTree`, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
 
 ---
 
@@ -270,14 +268,14 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 
 ## 5. VS Code Extension & Companion IDE/MCP Server (`vscode/` + `lib/src/server/`)
 
-The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Problems panel, Quick Picks, native `Dart-Code` debugger) with **three focused Webviews** (`Railroad`, `Dependencies`, and `Play`).
+The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Problems panel, Quick Picks, native `Dart-Code` debugger) with **three focused Webviews** (`Railroad`, `Dependencies`, and `Run`).
 
 ### 5.1 Native VS Code Surfaces
 
 1. **Inline CodeLens (`codeLensProvider.ts` / `codeLensFormat.ts`):**
-   Consistent actions (`Railroad`, `Dependencies`, `Play`, `Inspect`, `Sample`, `Debug`), incoming/outgoing reference counts (`N in · M out`, `macro (N) · M in`), and compact badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, macros, and standalone parsers.
+   Consistent actions (`Run`, `Inspect`, `Railroad`, `Dependencies`, `Debug`), incoming/outgoing reference counts (`N in · M out`, `parametrized production (N) · M in`), and compact badges (`nullable ε`, `cyclic`, `left-recursive`, `N warnings`) above grammar classes, mixins, productions, parametrized productions, and standalone parsers.
 2. **Activity Bar — Two Native TreeViews (`treeViews.ts`):**
-   - **Parsers & Productions:** Lists `GrammarDefinition` classes, mixins, implicit multi-production variable/function parsers (such as `uri.dart`), parameterized macros, standalone/inline parsers, and workspace scan results (`PetitParser: Scan Workspace for Parsers`).
+   - **Parsers & Productions:** Lists `GrammarDefinition` classes, mixins, implicit multi-production variable/function parsers (such as `uri.dart`), parametrized productions, standalone/inline parsers, and workspace scan results (`PetitParser: Scan Workspace for Parsers`).
    - **Production Inspector (Cursor-Synced):** Updates automatically as the cursor moves across productions to show **Calling productions**, **Called productions**, **First consumers** (`>|`), **Following consumers** (`|>`), and **Properties** (nullability, reachability, cycle chain, `OpaqueParser` fidelity) with one-click source jumps.
 3. **Problems-Panel Recommendations (`diagnostics.ts` / `diagnosticSpecs.ts`):**
    Discovery recommendations are published to VS Code's standard **Problems** panel (`DiagnosticCollection('petitparser')`) rather than cluttering TreeViews, and are automatically deduplicated against diagnostics emitted by the Dart Analysis Server (`petitparser_tools`).
@@ -290,32 +288,31 @@ Splitting **Railroad** (`railroadPanel.ts`) and **Dependencies** (`dependenciesP
 - **Railroad Webview:** Minimal toolbar with **All productions**, **Pin**, and **Export SVG**, plus bidirectional click-to-jump on non-terminal boxes (`data-rule`) and combinator expressions (`data-origin-id`).
 - **Dependencies Webview:** Minimal toolbar with **Layout** (`Layered`, `Stress`, `Tree`, `Radial`), **Focus** (`All productions`, `±1 hop`, `±2 hops`), **Pin**, and **Exports** (`Export SVG`, `Export DOT`, `Export Mermaid`), with Tarjan SCC cycle highlighting and click-to-jump navigation.
 
-### 5.3 Dual-Mode Play Webview & Two-Level Parser Debugger (`playPanel.ts`)
+### 5.3 Dual-Mode Run Webview & Two-Level Parser Debugger (`runPanel.ts`)
 
 1. **Static Mode (Default, Safe in Untrusted Workspaces):**
-   Executes the symbolically evaluated `Parser` graph inside `petitparser_ide_server`'s cancelable worker `Isolate` (`worker_isolate.dart`) with explicit transparency banners for any `OpaqueParser` nodes or `skippedActionKinds` (`.where`, `.map`, `.callCC`, `.optionalWith`).
-2. **Opt-In Live Dart Mode (`live_dart_runner.dart` & `live_dart_eligibility.dart`):**
-   Strictly gated behind **both** VS Code Workspace Trust and explicit user opt-in (`petitparser.play.allowLiveDart` or per-session consent).
-   - Performs upfront static `ClassElement` eligibility checks—detecting private classes, non-zero-arg/abstract/generic constructors (offering a one-click **Configure Factory...** Quick Pick backed by `petitparser.liveDart.factories`), and `package:flutter` / `dart:ui` imports cleanly before spawning Dart.
+   Executes the symbolically evaluated `Parser` graph inside `petitparser_ide_server`'s cancelable worker `Isolate` (`worker_isolate.dart`) with `OpaqueParser` and `skippedActionKinds` (`.where`, `.map`, `.callCC`, `.optionalWith`) details surfaced in the **Static** button tooltip.
+2. **Opt-In Live Mode (`live_runner.dart` & `live_eligibility.dart`):**
+   Strictly gated behind **both** VS Code Workspace Trust and explicit user opt-in (`petitparser.run.allowLive` or per-session consent).
+   - Performs upfront static `ClassElement` eligibility checks—detecting private classes, non-zero-arg/abstract/generic constructors (offering a one-click **Configure Factory...** Quick Pick backed by `petitparser.live.factories`), and `package:flutter` / `dart:ui` imports cleanly before spawning Dart.
    - Runs a warm resident harness in `.dart_tool/petitparser_ide/` keyed by `(packageRoot, libraryUri, contentHash)` for `< 5 ms` warm re-runs, capturing real Dart AST object trees (`valueTree`), `print()` output, and live `Analyzer(liveParser)` reflection, while surfacing a **Save & Refresh** reminder whenever Dart buffers have unsaved edits.
-3. **Six Lazy-Rendered Diagnostic Tabs & Generate Sample:**
-   **Result**, **Trace**, **Diagnose**, **Profile**, **Backtrack & Heatmap**, and **Progress Chart**, plus one-click **Generate Sample** powered by min-depth DP synthesis.
+3. **Six Lazy-Rendered Diagnostic Tabs & Synchronized Input Backdrop:**
+   **Result** (full-height **Text** / **Tree** views + matched/trailing/failure input backdrop), **Debug** (time-travel scrubber + responsive Progress chart + active step input backdrop), **Trace** (compact square status icons + single-line ellipsized `$a:$b · $c µs → $r` rows), **Diagnose** (middle-ellipsized production stack with full tooltip), **Profile** (sortable metrics + `@container` responsive stacked bar chart), and **Backtrack** (hotspots + input heatmap backdrop).
 4. **Two-Level Parser Debugger:**
-   - **Level 1 — Grammar-Level Time-Travel Debugger (Static & Live Dart Mode):** Step forward/backward (`Alt+Left` / `Alt+Right`), drag the step scrubber, click any Trace row, or scrub along the Progress SVG chart. Synchronizes input cursor + matched/failed range + backtrack heatmap overlay, active production call stack, value/failure preview, and live `.dart` editor decorations via `ParserOriginMap`, with production breakpoints (`Break on production`, `Prev BP`, `Next BP`), **Farthest Failure**, **Worst Cliff**, and configurable event cap (`petitparser.play.maxDebugSteps`, default `20000`).
-   - **Level 2 — Native Dart Breakpoint Debugging (`Debug in Dart`):** Reuses `LiveDartEligibilityChecker`, Workspace Trust + opt-in gating, and `petitparser.liveDart.factories` to generate an auto-pruned `.dart_tool/petitparser_ide/debug_<hash>.dart` harness (`live_dart_debug_harness.dart`) and invokes `vscode.debug.startDebugging` with a `dart` launch configuration so native `Dart-Code` breakpoints fire inside `.map()`, `.where()`, and `parseOn()`.
+   - **Level 1 — Grammar-Level Time-Travel Debugger (Static & Live Mode):** Step forward/backward (`Alt+Left` / `Alt+Right`), drag the step scrubber, click any Trace row, or scrub along the Progress SVG chart. Synchronizes input cursor + matched/failed range directly in the shared input box, active production call stack, value/failure preview, and live `.dart` editor decorations via `ParserOriginMap`, with **Farthest Failure**, **Worst Cliff**, and configurable event cap (`petitparser.run.maxDebugSteps`, default `20000`).
+   - **Level 2 — Native Dart Breakpoint Debugging (`Debug in Dart`):** Reuses `LiveEligibilityChecker`, Workspace Trust + opt-in gating, and `petitparser.live.factories` to generate an auto-pruned `.dart_tool/petitparser_ide/debug_<hash>.dart` harness (`live_debug_harness.dart`) and invokes `vscode.debug.startDebugging` with a `dart` launch configuration so native `Dart-Code` breakpoints fire inside `.map()`, `.where()`, and `parseOn()`.
 
 ### 5.4 MCP Server (`bin/petitparser_mcp_server.dart` & `mcpProvider.ts`)
 
-VS Code lazily registers `petitparser_mcp_server` via `vscode.lm.registerMcpServerDefinitionProvider` (enabled by default in read-only Static Mode via `petitparser.mcp.enabled`; `--allow-live-dart` is only passed when both Workspace Trust and `petitparser.mcp.allowLiveDart` are enabled). Standalone MCP hosts can also invoke `petitparser_mcp_server` directly over stdio.
+VS Code lazily registers `petitparser_mcp_server` via `vscode.lm.registerMcpServerDefinitionProvider` (enabled by default in read-only Static Mode via `petitparser.mcp.enabled`; `--allow-live` is only passed when both Workspace Trust and `petitparser.mcp.allowLive` are enabled). Standalone MCP hosts can also invoke `petitparser_mcp_server` directly over stdio.
 
-Exposed tools (6):
+Exposed tools (5):
 
 - `petitparser_discover_parsers` — Discovers grammars, mixins, implicit variable/function productions, standalone/inline parsers, clusters, SCCs, and recommendations.
-- `petitparser_inspect_grammar` — Lists grammars, productions, nullability, cycles, macros, and `OpaqueParser`/skipped-action fidelity.
+- `petitparser_inspect_grammar` — Lists grammars, productions, nullability, cycles, parametrized productions, and `OpaqueParser`/skipped-action fidelity.
 - `petitparser_rule_sets` — Returns `FIRST`/`FOLLOW` consumers, callers, callees, call-site spans, and properties for a production.
 - `petitparser_dependency_graph` — Returns production dependency graph (`json`, `svg`, `dot`, `mermaid`, or `all`) with optional focus hops and layout.
-- `petitparser_run_sample` — Executes Static Mode (or opt-in Live Dart Mode when `--allow-live-dart` is enabled) returning result, trace, farthest-failure diagnosis, profile, backtrack hotspots, and progress metrics.
-- `petitparser_generate_samples` — Synthesizes verified valid inputs via min-depth DP.
+- `petitparser_run` — Executes Static Mode (or opt-in Live Mode when `--allow-live` is enabled) returning result, trace, farthest-failure diagnosis, profile, backtrack hotspots, and progress metrics.
 
 ### 5.5 Universal VSIX Bundling & Resource Lifecycle (`bundle-server.mjs` & `sdkResolver.ts`)
 
@@ -349,7 +346,7 @@ Both the VS Code onboarding manager (`onboardingCore.ts` / `onboarding.ts`) and 
 
 The full analysis pipeline is audited against all **24 real-world grammar configurations across 17 language families** from `dart-petitparser-examples` (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `workbench` PEG/ABNF/ANTLR, `markdown`, `dart`, `python`):
 
-- **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, Static Mode Play, and Sample Generation.
+- **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, and Static Mode Run.
 - **0 false-positive warnings** and **0 false-positive fatal errors** across all 24 configurations.
 - Full cross-library async evaluation resolves **0/245 opaque productions** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
-- Strict Dart ↔ TypeScript contract tests (`vscode/test/server_integration.test.ts`) verify every JSON-RPC and MCP payload schema, cached `.dill` snapshot compilation/pruning, Live Dart eligibility and execution, Level 1 & Level 2 debugger harnesses, and read-only VSIX execution with spaces in paths.
+- Strict Dart ↔ TypeScript contract tests (`vscode/test/server_integration.test.ts`) verify every JSON-RPC and MCP payload schema, cached `.dill` snapshot compilation/pruning, Live Mode eligibility and execution, Level 1 & Level 2 debugger harnesses, and read-only VSIX execution with spaces in paths.

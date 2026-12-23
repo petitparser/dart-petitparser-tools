@@ -49,7 +49,7 @@ final class WorkerTimeoutException implements Exception {
 }
 
 /// Manages a reusable warm worker [Isolate] for CPU-intensive static tasks
-/// (Static Mode Play execution and sample generation) that can be
+/// (Static Mode execution) that can be
 /// **immediately killed and respawned** on `$/cancelRequest` or wall-clock
 /// timeout without blocking the main JSON-RPC / MCP isolate.
 final class CancelableWorkerPool {
@@ -70,58 +70,31 @@ final class CancelableWorkerPool {
   /// verifying warm reuse and kill-and-respawn behavior in tests).
   int get spawnCount => _spawnCount;
 
-  /// Runs a Static Mode Play pass on [grammar] inside the worker isolate.
-  Future<StaticPlayResult> runGrammarPlay({
+  /// Runs a Static Mode pass on [grammar] inside the worker isolate.
+  Future<StaticRunResult> runGrammar({
     required EvaluatedGrammar grammar,
     required String input,
     String? ruleName,
-    StaticPlayConfig config = const StaticPlayConfig(),
+    StaticRunConfig config = const StaticRunConfig(),
     Duration? timeout,
     CancellationToken? cancelToken,
-  }) => execute<StaticPlayResult>(
-    _buildGrammarPlayJob(grammar, input, ruleName: ruleName, config: config),
+  }) => execute<StaticRunResult>(
+    _buildGrammarRunJob(grammar, input, ruleName: ruleName, config: config),
     timeout: timeout,
     cancelToken: cancelToken,
   );
 
-  /// Runs a Static Mode Play pass on a standalone [Parser] inside the
-  /// worker isolate.
-  Future<StaticPlayResult> runStandalonePlay({
+  /// Runs a Static Mode pass on a standalone [Parser] inside the worker
+  /// isolate.
+  Future<StaticRunResult> runStandalone({
     required EvaluatedStandaloneParser standalone,
     required ParserOriginMap origins,
     required String input,
-    StaticPlayConfig config = const StaticPlayConfig(),
+    StaticRunConfig config = const StaticRunConfig(),
     Duration? timeout,
     CancellationToken? cancelToken,
-  }) => execute<StaticPlayResult>(
-    _buildStandalonePlayJob(standalone, origins, input, config: config),
-    timeout: timeout,
-    cancelToken: cancelToken,
-  );
-
-  /// Synthesizes verified samples for [grammar] (or [ruleName]) inside the
-  /// worker isolate.
-  Future<SampleGenerationResult> runGrammarSampleGeneration({
-    required EvaluatedGrammar grammar,
-    String? ruleName,
-    SampleGenerationConfig config = const SampleGenerationConfig(),
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) => execute<SampleGenerationResult>(
-    _buildGrammarSampleJob(grammar, ruleName: ruleName, config: config),
-    timeout: timeout,
-    cancelToken: cancelToken,
-  );
-
-  /// Synthesizes verified samples for a standalone [Parser] inside the worker
-  /// isolate.
-  Future<SampleGenerationResult> runStandaloneSampleGeneration({
-    required EvaluatedStandaloneParser standalone,
-    SampleGenerationConfig config = const SampleGenerationConfig(),
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) => execute<SampleGenerationResult>(
-    _buildStandaloneSampleJob(standalone, config: config),
+  }) => execute<StaticRunResult>(
+    _buildStandaloneRunJob(standalone, origins, input, config: config),
     timeout: timeout,
     cancelToken: cancelToken,
   );
@@ -425,14 +398,14 @@ void _workerEntryPoint(SendPort handshakePort) {
   });
 }
 
-StaticPlayResult Function() _buildGrammarPlayJob(
+StaticRunResult Function() _buildGrammarRunJob(
   EvaluatedGrammar grammar,
   String input, {
   String? ruleName,
-  required StaticPlayConfig config,
+  required StaticRunConfig config,
 }) => () {
   grammar.origins.rehashAfterIsolateTransfer();
-  return StaticPlayRunner.runGrammar(
+  return StaticRunner.runGrammar(
     grammar,
     input,
     ruleName: ruleName,
@@ -440,34 +413,17 @@ StaticPlayResult Function() _buildGrammarPlayJob(
   );
 };
 
-StaticPlayResult Function() _buildStandalonePlayJob(
+StaticRunResult Function() _buildStandaloneRunJob(
   EvaluatedStandaloneParser standalone,
   ParserOriginMap origins,
   String input, {
-  required StaticPlayConfig config,
+  required StaticRunConfig config,
 }) => () {
   origins.rehashAfterIsolateTransfer();
-  return StaticPlayRunner.runStandalone(
+  return StaticRunner.runStandalone(
     standalone,
     input,
     origins: origins,
     config: config,
   );
 };
-
-SampleGenerationResult Function() _buildGrammarSampleJob(
-  EvaluatedGrammar grammar, {
-  String? ruleName,
-  required SampleGenerationConfig config,
-}) =>
-    () => SampleGenerator.generateForGrammar(
-      grammar,
-      ruleName: ruleName,
-      config: config,
-    );
-
-SampleGenerationResult Function() _buildStandaloneSampleJob(
-  EvaluatedStandaloneParser standalone, {
-  required SampleGenerationConfig config,
-}) =>
-    () => SampleGenerator.generateForStandalone(standalone, config: config);

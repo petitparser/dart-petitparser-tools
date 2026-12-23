@@ -42,17 +42,17 @@ export class PetitParserMcpProvider implements vscode.Disposable {
     );
   }
 
-  private getMcpArgs(): { args: string[]; liveDartEnabled: boolean } {
-    const allowLiveDart =
+  private getMcpArgs(): { args: string[]; liveEnabled: boolean } {
+    const allowLive =
       vscode.workspace.isTrusted &&
       vscode.workspace
         .getConfiguration('petitparser.mcp')
-        .get<boolean>('allowLiveDart', false);
+        .get<boolean>('allowLive', false);
     const args = ['--idle-timeout=0'];
-    if (allowLiveDart) {
-      args.push('--allow-live-dart');
+    if (allowLive) {
+      args.push('--allow-live');
     }
-    return { args, liveDartEnabled: allowLiveDart };
+    return { args, liveEnabled: allowLive };
   }
 
   private registerIfSupported(): void {
@@ -90,15 +90,15 @@ export class PetitParserMcpProvider implements vscode.Disposable {
             // Do not compile a snapshot eagerly when VS Code merely lists
             // available MCP servers; reuse an existing snapshot if present and
             // defer compilation to `resolveMcpServerDefinition` when started.
-            const { args, liveDartEnabled } = this.getMcpArgs();
+            const { args, liveEnabled } = this.getMcpArgs();
             const spec = await this.serverClient.resolveLaunchSpec(
               'petitparser_mcp_server',
               args,
               { allowCompile: false },
             );
             const def = new vscode.McpStdioServerDefinition(
-              liveDartEnabled
-                ? 'PetitParser Tools (Live Dart Enabled)'
+              liveEnabled
+                ? 'PetitParser Tools (Live Enabled)'
                 : 'PetitParser Static Analysis',
               spec.command,
               spec.args,

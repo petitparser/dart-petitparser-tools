@@ -8,9 +8,9 @@ import '../static_analysis/static_analysis.dart';
 import 'workspace_manager.dart';
 
 /// Resolved static eligibility and build-plan metadata for running a target in
-/// Live Dart Mode without executing any user Dart code upfront.
-final class LiveDartEligibilityResult {
-  const LiveDartEligibilityResult({
+/// Live Mode without executing any user Dart code upfront.
+final class LiveEligibilityResult {
+  const LiveEligibilityResult({
     required this.eligible,
     required this.targetKind,
     required this.targetLabel,
@@ -35,7 +35,7 @@ final class LiveDartEligibilityResult {
     this.watchedFiles = const [],
   });
 
-  /// Whether Live Dart Mode can compile and execute this target.
+  /// Whether Live Mode can compile and execute this target.
   final bool eligible;
 
   /// Machine-readable ineligibility reason when [eligible] is `false`.
@@ -56,7 +56,7 @@ final class LiveDartEligibilityResult {
   final String libraryImportUri;
 
   /// Canonical key for configuring a custom factory in
-  /// `petitparser.liveDart.factories` (e.g. `package:my_pkg/calc.dart#CalcGrammar`).
+  /// `petitparser.live.factories` (e.g. `package:my_pkg/calc.dart#CalcGrammar`).
   final String factoryKey;
 
   /// Matched custom factory expression, if one was supplied via settings or RPC.
@@ -133,12 +133,12 @@ final class LiveDartEligibilityResult {
 }
 
 /// Performs purely static `LibraryElement` / `ClassElement` eligibility checks
-/// for Live Dart Mode without ever executing user code.
-abstract final class LiveDartEligibilityChecker {
+/// for Live Mode without ever executing user code.
+abstract final class LiveEligibilityChecker {
   /// Inspects [bundle] and determines whether the selected grammar/rule or
-  /// standalone parser can be compiled and executed by the warm Live Dart
+  /// standalone parser can be compiled and executed by the warm Live
   /// runner.
-  static LiveDartEligibilityResult check({
+  static LiveEligibilityResult check({
     required ResolvedGrammarBundle bundle,
     required WorkspaceAnalysisManager workspace,
     String? grammarName,
@@ -225,7 +225,7 @@ abstract final class LiveDartEligibilityChecker {
     );
   }
 
-  static LiveDartEligibilityResult _checkGrammar({
+  static LiveEligibilityResult _checkGrammar({
     required ResolvedGrammarBundle bundle,
     required String libraryPath,
     required String importUri,
@@ -273,7 +273,7 @@ abstract final class LiveDartEligibilityChecker {
       if (envFailure != null) return envFailure;
 
       if (matchedFactory != null) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
           targetLabel: grammarName ?? p.basename(libraryPath),
@@ -293,7 +293,7 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
 
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'target_not_found',
         message:
@@ -359,7 +359,7 @@ abstract final class LiveDartEligibilityChecker {
         );
         if (envFailure != null) return envFailure;
 
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
           targetLabel: fallbackSymbol,
@@ -379,7 +379,7 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
 
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'target_not_found',
         message:
@@ -467,14 +467,14 @@ abstract final class LiveDartEligibilityChecker {
             key.name,
     ];
 
-    // 1. Validate rule selection upfront (parameterized / missing / private).
+    // 1. Validate rule selection upfront (parametrized / missing / private).
     if (ruleName != null) {
       final analysis = bundle.ruleAnalyses[grammar]!;
       final lookup = analysis.lookupByName(ruleName);
-      if (lookup is RuleLookupParameterized) {
-        return LiveDartEligibilityResult(
+      if (lookup is RuleLookupParametrized) {
+        return LiveEligibilityResult(
           eligible: false,
-          reasonKind: 'parameterized_rule',
+          reasonKind: 'parametrized_production',
           message: lookup.message,
           targetKind: 'grammar',
           targetLabel: targetLabel,
@@ -490,7 +490,7 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
       if (lookup is RuleLookupNotFound) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
           reasonKind: 'target_not_found',
           message: lookup.message,
@@ -508,12 +508,12 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
       if (ruleName.startsWith('_')) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
           reasonKind: 'private_rule',
           message:
               "Private production '$ruleName' on '${grammar.name}' cannot be "
-              'invoked by the external Live Dart runner. Select a public '
+              'invoked by the external Live runner. Select a public '
               'production (such as start) or stay in Static Mode.',
           targetKind: 'grammar',
           targetLabel: targetLabel,
@@ -531,13 +531,13 @@ abstract final class LiveDartEligibilityChecker {
       if (classElement != null &&
           !publicRuleNames.contains(ruleName) &&
           !publicFieldRuleNames.contains(ruleName)) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
           reasonKind: 'auxiliary_rule',
           message:
               "Production '$ruleName' is an external or non-member helper "
               "referenced by '${grammar.name}' and cannot be invoked directly "
-              "on '${grammar.name}' in Live Dart Mode. Select a public "
+              "on '${grammar.name}' in Live Mode. Select a public "
               "production on '${grammar.name}' or stay in Static Mode.",
           targetKind: 'grammar',
           targetLabel: targetLabel,
@@ -577,7 +577,7 @@ abstract final class LiveDartEligibilityChecker {
 
     // 3. If a custom factory expression was configured, allow it directly!
     if (matchedFactory != null) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
         targetLabel: targetLabel,
@@ -603,13 +603,13 @@ abstract final class LiveDartEligibilityChecker {
 
     // 4. Static ClassElement / Mixin eligibility checks.
     if (grammar.isMixin) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'mixin',
         message:
             "Mixin '${grammar.name}' cannot be instantiated directly in Live "
             'Dart Mode. Select a concrete GrammarDefinition subclass or '
-            'configure petitparser.liveDart.factories.',
+            'configure petitparser.live.factories.',
         targetKind: 'grammar',
         targetLabel: targetLabel,
         libraryImportUri: importUri,
@@ -624,13 +624,13 @@ abstract final class LiveDartEligibilityChecker {
     }
 
     if (grammar.name.startsWith('_')) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'private_class',
         message:
             "Private class '${grammar.name}' cannot be imported by the Live "
             'Dart runner — make it public, expose a public top-level factory '
-            'in petitparser.liveDart.factories, or stay in Static Mode.',
+            'in petitparser.live.factories, or stay in Static Mode.',
         targetKind: 'grammar',
         targetLabel: targetLabel,
         libraryImportUri: importUri,
@@ -647,7 +647,7 @@ abstract final class LiveDartEligibilityChecker {
     if (classElement != null) {
       final ctorCheck = _inspectClassInstantiation(classElement);
       if (!ctorCheck.canAutoInstantiate) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
           reasonKind: ctorCheck.reasonKind,
           message: ctorCheck.message,
@@ -664,12 +664,12 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
     } else if (grammar.isAbstract) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'abstract_class',
         message:
             "Abstract class '${grammar.name}' cannot be instantiated "
-            'automatically. Configure a factory in petitparser.liveDart.factories '
+            'automatically. Configure a factory in petitparser.live.factories '
             'or select a concrete subclass.',
         targetKind: 'grammar',
         targetLabel: targetLabel,
@@ -684,7 +684,7 @@ abstract final class LiveDartEligibilityChecker {
       );
     }
 
-    return LiveDartEligibilityResult(
+    return LiveEligibilityResult(
       eligible: true,
       targetKind: 'grammar',
       targetLabel: targetLabel,
@@ -707,7 +707,7 @@ abstract final class LiveDartEligibilityChecker {
     );
   }
 
-  static LiveDartEligibilityResult _checkImplicitGrammar({
+  static LiveEligibilityResult _checkImplicitGrammar({
     required ResolvedGrammarBundle bundle,
     required EvaluatedGrammar grammar,
     required String libraryPath,
@@ -762,7 +762,7 @@ abstract final class LiveDartEligibilityChecker {
     if (envFailure != null) return envFailure;
 
     if (matchedFactory != null) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
         targetLabel: resolvedRule,
@@ -783,12 +783,12 @@ abstract final class LiveDartEligibilityChecker {
     }
 
     if (resolvedRule.startsWith('_')) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'private_declaration',
         message:
             "Production '$resolvedRule' is library-private and cannot be "
-            'imported by the Live Dart harness. Select a public production '
+            'imported by the Live harness. Select a public production '
             'or stay in Static Mode.',
         targetKind: 'standalone',
         targetLabel: resolvedRule,
@@ -808,7 +808,7 @@ abstract final class LiveDartEligibilityChecker {
     // library unprefixed via `import '$escapedUri' hide main;`).
     for (final v in bundle.libraryElement.topLevelVariables) {
       if (v.name == resolvedRule) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'standalone',
           targetLabel: resolvedRule,
@@ -829,7 +829,7 @@ abstract final class LiveDartEligibilityChecker {
     }
     for (final g in bundle.libraryElement.getters) {
       if (g.name == resolvedRule) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'standalone',
           targetLabel: resolvedRule,
@@ -850,7 +850,7 @@ abstract final class LiveDartEligibilityChecker {
     }
     for (final fn in bundle.libraryElement.topLevelFunctions) {
       if (fn.name == resolvedRule) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'standalone',
           targetLabel: resolvedRule,
@@ -877,7 +877,7 @@ abstract final class LiveDartEligibilityChecker {
         for (final field in ownerClass.fields) {
           if (field.isStatic && field.name == resolvedRule) {
             final expr = '${grammar.name}.$resolvedRule';
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: true,
               targetKind: 'standalone',
               targetLabel: expr,
@@ -899,7 +899,7 @@ abstract final class LiveDartEligibilityChecker {
         for (final getter in ownerClass.getters) {
           if (getter.isStatic && getter.name == resolvedRule) {
             final expr = '${grammar.name}.$resolvedRule';
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: true,
               targetKind: 'standalone',
               targetLabel: expr,
@@ -923,7 +923,7 @@ abstract final class LiveDartEligibilityChecker {
               method.name == resolvedRule &&
               method.formalParameters.every((p) => p.isOptional)) {
             final expr = '${grammar.name}.$resolvedRule()';
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: true,
               targetKind: 'standalone',
               targetLabel: '${grammar.name}.$resolvedRule',
@@ -950,7 +950,7 @@ abstract final class LiveDartEligibilityChecker {
             bundle.libraryElement,
           )) {
             final expr = '${grammar.name}().$resolvedRule()';
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: true,
               targetKind: 'standalone',
               targetLabel: '${grammar.name}.$resolvedRule',
@@ -974,7 +974,7 @@ abstract final class LiveDartEligibilityChecker {
             bundle.libraryElement,
           )) {
             final expr = '${grammar.name}().$resolvedRule';
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: true,
               targetKind: 'standalone',
               targetLabel: '${grammar.name}.$resolvedRule',
@@ -996,12 +996,12 @@ abstract final class LiveDartEligibilityChecker {
       }
     }
 
-    return LiveDartEligibilityResult(
+    return LiveEligibilityResult(
       eligible: false,
       reasonKind: 'target_not_found',
       message:
           "Production '$resolvedRule' could not be resolved as a public "
-          'top-level declaration for Live Dart Mode.',
+          'top-level declaration for Live Mode.',
       targetKind: 'standalone',
       targetLabel: resolvedRule,
       libraryImportUri: importUri,
@@ -1016,7 +1016,7 @@ abstract final class LiveDartEligibilityChecker {
     );
   }
 
-  static LiveDartEligibilityResult _checkStandalone({
+  static LiveEligibilityResult _checkStandalone({
     required ResolvedGrammarBundle bundle,
     required String libraryPath,
     required String importUri,
@@ -1077,7 +1077,7 @@ abstract final class LiveDartEligibilityChecker {
       if (envFailure != null) return envFailure;
 
       if (matchedFactory != null) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
           targetLabel: requested,
@@ -1097,20 +1097,20 @@ abstract final class LiveDartEligibilityChecker {
         );
       }
 
-      // Check if parserName refers to a parameterized top-level function
+      // Check if parserName refers to a parametrized top-level function
       // skipped by SymbolicParserEvaluator.
       if (parserName != null) {
         for (final fn in bundle.libraryElement.topLevelFunctions) {
           if (fn.name == parserName &&
               fn.formalParameters.any((p) => p.isRequired)) {
             final stub = _formatCallStub(parserName, fn.formalParameters);
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: false,
-              reasonKind: 'parameterized_function',
+              reasonKind: 'parametrized_function',
               message:
                   "Function '$parserName' requires parameters and cannot be "
                   'invoked automatically. Configure a factory in '
-                  'petitparser.liveDart.factories (e.g. $stub).',
+                  'petitparser.live.factories (e.g. $stub).',
               targetKind: 'standalone',
               targetLabel: parserName,
               libraryImportUri: importUri,
@@ -1126,7 +1126,7 @@ abstract final class LiveDartEligibilityChecker {
         }
       }
 
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'target_not_found',
         message:
@@ -1175,7 +1175,7 @@ abstract final class LiveDartEligibilityChecker {
     if (envFailure != null) return envFailure;
 
     if (matchedFactory != null) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
         targetLabel: qualifiedName,
@@ -1198,13 +1198,13 @@ abstract final class LiveDartEligibilityChecker {
     if (standalone.kind == StandaloneParserKind.localVariable ||
         standalone.kind == StandaloneParserKind.inlineInvocation ||
         standalone.kind == StandaloneParserKind.grammarBuildCall) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'inline_parser',
         message:
             "Inline/local parser '$qualifiedName' cannot be imported by the "
-            'Live Dart runner. Extract it to a public top-level declaration, '
-            'configure petitparser.liveDart.factories, or stay in Static Mode.',
+            'Live runner. Extract it to a public top-level declaration, '
+            'configure petitparser.live.factories, or stay in Static Mode.',
         targetKind: 'standalone',
         targetLabel: qualifiedName,
         libraryImportUri: importUri,
@@ -1220,13 +1220,13 @@ abstract final class LiveDartEligibilityChecker {
 
     if (standalone.name.startsWith('_') ||
         (standalone.enclosingName?.startsWith('_') ?? false)) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'private_parser',
         message:
             "Private parser '$qualifiedName' cannot be imported by the Live "
             'Dart runner — make it public, expose a public factory in '
-            'petitparser.liveDart.factories, or stay in Static Mode.',
+            'petitparser.live.factories, or stay in Static Mode.',
         targetKind: 'standalone',
         targetLabel: qualifiedName,
         libraryImportUri: importUri,
@@ -1241,7 +1241,7 @@ abstract final class LiveDartEligibilityChecker {
     }
 
     if (standalone.kind == StandaloneParserKind.topLevelVariable) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: true,
         targetKind: 'standalone',
         targetLabel: qualifiedName,
@@ -1264,7 +1264,7 @@ abstract final class LiveDartEligibilityChecker {
       // Check getter vs zero-arg function via LibraryElement.
       for (final getter in bundle.libraryElement.getters) {
         if (getter.name == standalone.name) {
-          return LiveDartEligibilityResult(
+          return LiveEligibilityResult(
             eligible: true,
             targetKind: 'standalone',
             targetLabel: qualifiedName,
@@ -1290,13 +1290,13 @@ abstract final class LiveDartEligibilityChecker {
           );
           if (hasRequiredParams) {
             final stub = _formatCallStub(standalone.name, fn.formalParameters);
-            return LiveDartEligibilityResult(
+            return LiveEligibilityResult(
               eligible: false,
-              reasonKind: 'parameterized_function',
+              reasonKind: 'parametrized_function',
               message:
                   "Function '${standalone.name}' requires parameters and "
                   'cannot be invoked automatically. Configure a factory in '
-                  'petitparser.liveDart.factories (e.g. $stub).',
+                  'petitparser.live.factories (e.g. $stub).',
               targetKind: 'standalone',
               targetLabel: qualifiedName,
               libraryImportUri: importUri,
@@ -1309,7 +1309,7 @@ abstract final class LiveDartEligibilityChecker {
               packageConfigRoot: packageConfigRoot,
             );
           }
-          return LiveDartEligibilityResult(
+          return LiveEligibilityResult(
             eligible: true,
             targetKind: 'standalone',
             targetLabel: qualifiedName,
@@ -1335,12 +1335,12 @@ abstract final class LiveDartEligibilityChecker {
     if (enclosingName != null) {
       final cls = _findClassElement(bundle.libraryElement, enclosingName);
       if (cls == null) {
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
           reasonKind: 'abstract_class',
           message:
               "Enclosing declaration '$enclosingName' cannot be instantiated "
-              'automatically. Configure petitparser.liveDart.factories or stay '
+              'automatically. Configure petitparser.live.factories or stay '
               'in Static Mode.',
           targetKind: 'standalone',
           targetLabel: qualifiedName,
@@ -1387,12 +1387,12 @@ abstract final class LiveDartEligibilityChecker {
           '$receiver.${standalone.name}',
           methodParams,
         );
-        return LiveDartEligibilityResult(
+        return LiveEligibilityResult(
           eligible: false,
-          reasonKind: 'parameterized_function',
+          reasonKind: 'parametrized_function',
           message:
               "Method '$qualifiedName' requires parameters. Configure a "
-              'factory in petitparser.liveDart.factories (e.g. $stub).',
+              'factory in petitparser.live.factories (e.g. $stub).',
           targetKind: 'standalone',
           targetLabel: qualifiedName,
           libraryImportUri: importUri,
@@ -1409,7 +1409,7 @@ abstract final class LiveDartEligibilityChecker {
       if (!isStatic) {
         final ctorCheck = _inspectClassInstantiation(cls);
         if (!ctorCheck.canAutoInstantiate) {
-          return LiveDartEligibilityResult(
+          return LiveEligibilityResult(
             eligible: false,
             reasonKind: ctorCheck.reasonKind,
             message: ctorCheck.message,
@@ -1432,7 +1432,7 @@ abstract final class LiveDartEligibilityChecker {
 
       final receiver = isStatic ? enclosingName : '$enclosingName()';
       final expr = '$receiver.${standalone.name}${isMethodCall ? '()' : ''}';
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: true,
         targetKind: 'standalone',
         targetLabel: qualifiedName,
@@ -1451,7 +1451,7 @@ abstract final class LiveDartEligibilityChecker {
       );
     }
 
-    return LiveDartEligibilityResult(
+    return LiveEligibilityResult(
       eligible: false,
       reasonKind: 'target_not_found',
       message: "Could not determine how to instantiate '$qualifiedName'.",
@@ -1468,7 +1468,7 @@ abstract final class LiveDartEligibilityChecker {
     );
   }
 
-  static LiveDartEligibilityResult? _checkEnvironment({
+  static LiveEligibilityResult? _checkEnvironment({
     required String libraryPath,
     required String importUri,
     required String targetKind,
@@ -1484,7 +1484,7 @@ abstract final class LiveDartEligibilityChecker {
     required List<String> watchedFiles,
   }) {
     if (hasFlutterImport) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'flutter_import',
         message:
@@ -1507,12 +1507,12 @@ abstract final class LiveDartEligibilityChecker {
     }
 
     if (!File(libraryPath).existsSync()) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'unsaved_file',
         message:
-            'Save the Dart file to disk before running in Live Dart Mode '
-            '(Live Dart compiles saved workspace files).',
+            'Save the Dart file to disk before running in Live Mode '
+            '(Live Mode compiles saved workspace files).',
         targetKind: targetKind,
         targetLabel: targetLabel,
         libraryImportUri: importUri,
@@ -1529,12 +1529,12 @@ abstract final class LiveDartEligibilityChecker {
     }
 
     if (packageConfigPath == null || packageConfigRoot == null) {
-      return LiveDartEligibilityResult(
+      return LiveEligibilityResult(
         eligible: false,
         reasonKind: 'missing_package_config',
         message:
             'Could not find .dart_tool/package_config.json for this project. '
-            'Run `dart pub get` before using Live Dart Mode.',
+            'Run `dart pub get` before using Live Mode.',
         targetKind: targetKind,
         targetLabel: targetLabel,
         libraryImportUri: importUri,
@@ -1596,8 +1596,8 @@ abstract final class LiveDartEligibilityChecker {
         reasonKind: 'generic_class',
         message:
             "Generic class '$name<$typeParams>' requires explicit type "
-            'arguments for reliable Live Dart execution. Configure a factory '
-            'in petitparser.liveDart.factories'
+            'arguments for reliable Live execution. Configure a factory '
+            'in petitparser.live.factories'
             '${suggested.isNotEmpty ? ' (e.g. ${suggested.first})' : ''}.',
         suggestedFactories: suggested,
       );
@@ -1610,7 +1610,7 @@ abstract final class LiveDartEligibilityChecker {
         message:
             "${cls.isSealed ? 'Sealed' : 'Abstract'} class '$name' cannot be "
             'instantiated automatically. Select a concrete subclass or '
-            'configure a factory in petitparser.liveDart.factories'
+            'configure a factory in petitparser.live.factories'
             '${suggested.isNotEmpty ? ' (e.g. ${suggested.first})' : ''}.',
         suggestedFactories: suggested,
       );
@@ -1622,7 +1622,7 @@ abstract final class LiveDartEligibilityChecker {
         reasonKind: 'non_zero_arg_constructor',
         message:
             "Class '$name' has no public zero-argument unnamed constructor. "
-            'Configure a factory in petitparser.liveDart.factories'
+            'Configure a factory in petitparser.live.factories'
             '${suggested.isNotEmpty ? ' (e.g. ${suggested.first})' : ''}.',
         suggestedFactories: suggested,
       );

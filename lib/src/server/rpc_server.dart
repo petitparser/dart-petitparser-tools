@@ -6,7 +6,7 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
 import 'idle_monitor.dart';
-import 'live_dart_runner.dart';
+import 'live_runner.dart';
 import 'worker_isolate.dart';
 
 /// Standard LSP/JSON-RPC error code for a cancelled request (`RequestCancelled`).
@@ -16,14 +16,14 @@ const int kRpcRequestCancelledErrorCode = -32800;
 /// timeout.
 const int kRpcRequestTimedOutErrorCode = -32001;
 
-/// JSON-RPC server error code for a Live Dart runner compile or runtime error.
-const int kRpcLiveDartErrorCode = -32002;
+/// JSON-RPC server error code for a Live runner compile or runtime error.
+const int kRpcLiveErrorCode = -32002;
 
 /// Standard JSON-RPC invalid params error code.
 const int kRpcInvalidParamsErrorCode = -32602;
 
 /// Companion IDE JSON-RPC server exposing `petitparser/*` analysis, discovery,
-/// visualization and cancelable Static Mode / Live Dart Play
+/// visualization and cancelable Static / Live runner
 /// endpoints over a [StreamChannel<String>].
 final class PetitParserRpcServer {
   PetitParserRpcServer(
@@ -45,7 +45,7 @@ final class PetitParserRpcServer {
     _registerMethods();
   }
 
-  /// Shared analysis/graph/Play service backing this RPC server.
+  /// Shared analysis/graph/run service backing this RPC server.
   final PetitParserIdeService service;
 
   /// Whether [close] should also dispose [service].
@@ -109,10 +109,7 @@ final class PetitParserRpcServer {
     return StreamChannel<String>(controller.stream, channel.sink);
   }
 
-  static const Set<String> _cancelableMethods = {
-    'petitparser/runPlay',
-    'petitparser/generateSamples',
-  };
+  static const Set<String> _cancelableMethods = {'petitparser/run'};
 
   String _injectRequestIdIfNeeded(String raw) {
     try {
@@ -244,8 +241,8 @@ final class PetitParserRpcServer {
       );
     });
 
-    _registerTracked('petitparser/checkLiveDartEligibility', (map, _) {
-      return service.checkLiveDartEligibility(
+    _registerTracked('petitparser/checkLiveEligibility', (map, _) {
+      return service.checkLiveEligibility(
         filePath: _reqString(map, 'filePath'),
         grammarName: _optString(map, 'grammarName'),
         ruleName: _optString(map, 'ruleName'),
@@ -255,8 +252,8 @@ final class PetitParserRpcServer {
       );
     });
 
-    _registerTracked('petitparser/disposeLiveDartRunners', (map, _) {
-      return service.disposeLiveDartRunners();
+    _registerTracked('petitparser/disposeLiveRunners', (map, _) {
+      return service.disposeLiveRunners();
     });
 
     _registerTracked('petitparser/prepareDebugHarness', (map, _) {
@@ -266,7 +263,7 @@ final class PetitParserRpcServer {
         grammarName: _optString(map, 'grammarName'),
         ruleName: _optString(map, 'ruleName'),
         parserName: _optString(map, 'parserName'),
-        allowLiveDart: _optBool(map, 'allowLiveDart') ?? false,
+        allowLive: _optBool(map, 'allowLive') ?? false,
         factoryExpression: _optString(map, 'factoryExpression'),
         factories: _optStringMap(map, 'factories'),
         optimized: _optBool(map, 'optimized') ?? false,
@@ -279,16 +276,16 @@ final class PetitParserRpcServer {
       );
     });
 
-    _registerTracked('petitparser/runPlay', (map, cancelToken) {
+    _registerTracked('petitparser/run', (map, cancelToken) {
       final timeoutMs = _optInt(map, 'timeoutMs');
-      return service.runPlay(
+      return service.runParser(
         filePath: _reqString(map, 'filePath'),
         input: _reqString(map, 'input'),
         grammarName: _optString(map, 'grammarName'),
         ruleName: _optString(map, 'ruleName'),
         parserName: _optString(map, 'parserName'),
         mode: _optString(map, 'mode') ?? 'static',
-        allowLiveDart: _optBool(map, 'allowLiveDart') ?? false,
+        allowLive: _optBool(map, 'allowLive') ?? false,
         factoryExpression: _optString(map, 'factoryExpression'),
         factories: _optStringMap(map, 'factories'),
         optimized: _optBool(map, 'optimized') ?? false,
@@ -297,24 +294,6 @@ final class PetitParserRpcServer {
         maxTraceNodes: _optInt(map, 'maxTraceNodes') ?? 4000,
         maxProgressPoints: _optInt(map, 'maxProgressPoints') ?? 360,
         maxDebugSteps: _optInt(map, 'maxDebugSteps') ?? 20000,
-        timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
-        cancelToken: cancelToken,
-      );
-    });
-
-    _registerTracked('petitparser/generateSamples', (map, cancelToken) {
-      final timeoutMs = _optInt(map, 'timeoutMs');
-      return service.generateSamples(
-        filePath: _reqString(map, 'filePath'),
-        grammarName: _optString(map, 'grammarName'),
-        ruleName: _optString(map, 'ruleName'),
-        parserName: _optString(map, 'parserName'),
-        count: _optInt(map, 'count') ?? 5,
-        seed: _optInt(map, 'seed') ?? 42,
-        maxDepth: _optInt(map, 'maxDepth') ?? 6,
-        maxRepeat: _optInt(map, 'maxRepeat') ?? 4,
-        maxLookaheadRetries: _optInt(map, 'maxLookaheadRetries') ?? 16,
-        maxVerificationSteps: _optInt(map, 'maxVerificationSteps') ?? 50000,
         timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
         cancelToken: cancelToken,
       );
@@ -353,8 +332,8 @@ final class PetitParserRpcServer {
         throw rpc.RpcException(kRpcRequestCancelledErrorCode, e.message);
       } on WorkerTimeoutException catch (e) {
         throw rpc.RpcException(kRpcRequestTimedOutErrorCode, '$e');
-      } on LiveDartRunnerException catch (e) {
-        throw rpc.RpcException(kRpcLiveDartErrorCode, e.message);
+      } on LiveRunnerException catch (e) {
+        throw rpc.RpcException(kRpcLiveErrorCode, e.message);
       } on ArgumentError catch (e) {
         throw rpc.RpcException(kRpcInvalidParamsErrorCode, '$e');
       } finally {

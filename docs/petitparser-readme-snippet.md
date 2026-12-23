@@ -17,7 +17,7 @@ Add near the Quick Start / Debugging sections of `README.md`:
 ```markdown
 ## 🛠️ IDE & Static Analysis Tooling
 
-[PetitParser Tools](https://github.com/petitparser/dart-petitparser-tools) adds real-time grammar diagnostics, quick fixes, Railroad & Dependency visualizers, an interactive Play & time-travel debugger, and an MCP server — directly on your plain Dart `GrammarDefinition` and `Parser` code.
+[PetitParser Tools](https://github.com/petitparser/dart-petitparser-tools) adds real-time grammar diagnostics, quick fixes, Railroad & Dependency visualizers, an interactive Run & time-travel debugger, and an MCP server — directly on your plain Dart `GrammarDefinition` and `Parser` code.
 
 [![Install in VS Code](https://img.shields.io/badge/VS%20Code-Install%20Extension-007ACC?logo=visualstudiocode&logoColor=white)](vscode:extension/lukas-renggli.petitparser-tools)
 

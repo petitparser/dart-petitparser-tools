@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'live_dart_eligibility.dart';
+import 'live_eligibility.dart';
 
 /// Prepared native Dart debug harness metadata returned to VS Code so it can
 /// invoke `vscode.debug.startDebugging` with a `dart` launch configuration.
@@ -34,7 +34,7 @@ final class PreparedDebugHarness {
 
   /// Full static eligibility payload (carrying `reasonKind`, `factoryKey`,
   /// `suggestedFactories`, etc. when ineligible).
-  final LiveDartEligibilityResult eligibility;
+  final LiveEligibilityResult eligibility;
 
   /// Absolute path to the generated `.dart_tool/petitparser_ide/debug_<hash>.dart`.
   final String? scriptPath;
@@ -64,10 +64,8 @@ final class PreparedDebugHarness {
 /// Manages ephemeral Level 2 native Dart debug harness scripts under
 /// `<packageConfigRoot>/.dart_tool/petitparser_ide/debug_<hash>.dart`,
 /// auto-pruning stale debug scripts on launch and disposal.
-final class LiveDartDebugHarnessManager {
-  LiveDartDebugHarnessManager({
-    this.staleScriptMaxAge = const Duration(hours: 2),
-  });
+final class LiveDebugHarnessManager {
+  LiveDebugHarnessManager({this.staleScriptMaxAge = const Duration(hours: 2)});
 
   /// Age threshold after which untracked `debug_*.dart` scripts left behind by
   /// crashed or prior sessions are automatically pruned on launch.
@@ -84,7 +82,7 @@ final class LiveDartDebugHarnessManager {
   /// pre-loaded with [input], [ruleName], and [optimized], after pruning stale
   /// debug scripts in the same `.dart_tool/petitparser_ide/` directory.
   PreparedDebugHarness prepare({
-    required LiveDartEligibilityResult eligibility,
+    required LiveEligibilityResult eligibility,
     required String input,
     String? grammarName,
     String? ruleName,
@@ -108,7 +106,7 @@ final class LiveDartDebugHarnessManager {
         packageConfigPath == null ||
         instantiationExpr == null ||
         libraryPath == null) {
-      throw StateError('Incomplete Live Dart debug harness build plan.');
+      throw StateError('Incomplete Live debug harness build plan.');
     }
 
     final harnessDir = p.join(
@@ -277,7 +275,7 @@ final class LiveDartDebugHarnessManager {
 }
 
 /// Generates a clean, minimal single-shot Dart debug script pre-loaded with
-/// the target parser/rule and sample [input] so developers can set breakpoints
+/// the target parser/rule and [input] so developers can set breakpoints
 /// directly inside `.map()`, `.where()`, and custom `Parser.parseOn()` code.
 String generateDebugHarnessSource({
   required String importUri,

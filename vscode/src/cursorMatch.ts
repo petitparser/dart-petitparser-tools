@@ -5,7 +5,7 @@ import { InspectGrammarResult, ParserTarget } from './types';
 export interface ActiveRuleMatch {
   grammarName: string;
   ruleName: string;
-  isMacro: boolean;
+  isParametrized: boolean;
 }
 
 /**
@@ -60,7 +60,7 @@ export function findRuleAtPosition(
   interface Candidate {
     grammarName: string;
     ruleName: string;
-    isMacro: boolean;
+    isParametrized: boolean;
     startOffset: number;
     endOffset: number;
     startLine: number;
@@ -83,7 +83,7 @@ export function findRuleAtPosition(
       candidates.push({
         grammarName: grammar.name,
         ruleName: rule.name,
-        isMacro: false,
+        isParametrized: false,
         startOffset: span.offset,
         endOffset: span.offset + span.length,
         startLine: span.line ?? 0,
@@ -94,13 +94,13 @@ export function findRuleAtPosition(
       });
     }
 
-    for (const macro of grammar.parameterizedMacros) {
-      const span = macro.definitionSpan;
+    for (const paramProd of grammar.parametrizedProductions) {
+      const span = paramProd.definitionSpan;
       if (!span || path.resolve(span.filePath) !== normalized) continue;
       candidates.push({
         grammarName: grammar.name,
-        ruleName: macro.name,
-        isMacro: true,
+        ruleName: paramProd.name,
+        isParametrized: true,
         startOffset: span.offset,
         endOffset: span.offset + span.length,
         startLine: span.line ?? 0,
@@ -118,7 +118,7 @@ export function findRuleAtPosition(
       return {
         grammarName: c.grammarName,
         ruleName: c.ruleName,
-        isMacro: c.isMacro,
+        isParametrized: c.isParametrized,
       };
     }
   }
@@ -140,7 +140,7 @@ export function findRuleAtPosition(
     return {
       grammarName: best.grammarName,
       ruleName: best.ruleName,
-      isMacro: best.isMacro,
+      isParametrized: best.isParametrized,
     };
   }
 
@@ -151,7 +151,7 @@ export function findRuleAtPosition(
       return {
         grammarName: lineMatch.grammarName,
         ruleName: lineMatch.ruleName,
-        isMacro: lineMatch.isMacro,
+        isParametrized: lineMatch.isParametrized,
       };
     }
   }
@@ -178,14 +178,14 @@ export function findTargetAtPosition(
     cursorLineOneBased,
   );
   if (prod) {
-    if (!prod.isMacro) {
+    if (!prod.isParametrized) {
       return {
         filePath,
         grammarName: prod.grammarName,
         ruleName: prod.ruleName,
       };
     }
-    // Cursor is inside a parameterized macro of a grammar — keep the enclosing
+    // Cursor is inside a parametrized production of a grammar — keep the enclosing
     // grammar selected rather than falling through to an unrelated standalone.
     return {
       filePath,

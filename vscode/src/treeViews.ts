@@ -11,7 +11,7 @@ import {
   GrammarRuleSummaryPayload,
   InspectGrammarResult,
   looksLikePetitParserDart,
-  ParameterizedMacroPayload,
+  ParametrizedProductionPayload,
   RuleSetsResult,
   SpanPayload,
   StandaloneParserPayload,
@@ -53,10 +53,10 @@ export type ProductionsNode =
       production: GrammarRuleSummaryPayload;
     }
   | {
-      kind: 'macro';
+      kind: 'parametrizedProduction';
       filePath: string;
       grammarName: string;
-      macro: ParameterizedMacroPayload;
+      production: ParametrizedProductionPayload;
     }
   | {
       kind: 'standalone';
@@ -299,17 +299,17 @@ export class ProductionsTreeDataProvider
         };
         return item;
       }
-      case 'macro': {
-        const m = element.macro;
+      case 'parametrizedProduction': {
+        const m = element.production;
         const item = new vscode.TreeItem(
           m.name,
           vscode.TreeItemCollapsibleState.None,
         );
-        item.description = `macro (${m.parameterCount}) · ${m.callSiteCount} call${m.callSiteCount === 1 ? '' : 's'}`;
+        item.description = `parametrized (${m.parameterCount}) · ${m.callSiteCount} call${m.callSiteCount === 1 ? '' : 's'}`;
         item.iconPath = new vscode.ThemeIcon('symbol-function');
-        item.contextValue = 'macro';
+        item.contextValue = 'parametrizedProduction';
         item.command = {
-          title: 'Select Macro',
+          title: 'Select Parametrized Production',
           command: 'petitparser._selectAndRevealProduction',
           arguments: [
             {
@@ -317,7 +317,7 @@ export class ProductionsTreeDataProvider
               grammarName: element.grammarName,
               ruleName: m.name,
               span: m.definitionSpan,
-              isMacro: true,
+              isParametrized: true,
             },
           ],
         };
@@ -384,22 +384,23 @@ export class ProductionsTreeDataProvider
           });
         }
       }
-      const matchingMacros = element.grammar.parameterizedMacros.filter((m) =>
-        this.matchesFilter(m.name, element.grammar.name),
-      );
-      if (matchingMacros.length > 0) {
+      const matchingParametrized =
+        element.grammar.parametrizedProductions.filter((m) =>
+          this.matchesFilter(m.name, element.grammar.name),
+        );
+      if (matchingParametrized.length > 0) {
         nodes.push({
           kind: 'section',
-          id: `macros:${element.filePath}:${element.grammar.name}`,
-          label: 'Parameterized Macros',
-          description: `${matchingMacros.length}`,
+          id: `parametrized:${element.filePath}:${element.grammar.name}`,
+          label: 'Parametrized Productions',
+          description: `${matchingParametrized.length}`,
           icon: 'symbol-method',
           collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-          children: matchingMacros.map((macro) => ({
-            kind: 'macro',
+          children: matchingParametrized.map((production) => ({
+            kind: 'parametrizedProduction',
             filePath: element.filePath,
             grammarName: element.grammar.name,
-            macro,
+            production,
           })),
         });
       }
@@ -438,7 +439,7 @@ export class ProductionsTreeDataProvider
           !this.filterQuery ||
           this.matchesFilter(grammar.name) ||
           grammar.rules.some((r) => this.matchesFilter(r.name, grammar.name)) ||
-          grammar.parameterizedMacros.some((m) =>
+          grammar.parametrizedProductions.some((m) =>
             this.matchesFilter(m.name, grammar.name),
           );
         if (hasMatch) {
@@ -513,7 +514,7 @@ export class ProductionsTreeDataProvider
       }
     }
 
-    // First include evaluated standalone parsers (which support Railroad/Play).
+    // First include evaluated standalone parsers (which support Railroad/Run).
     for (const s of standalones) {
       const displayName = s.enclosingName ? `${s.enclosingName}.${s.name}` : s.name;
       if (!this.matchesFilter(displayName, s.name, s.kind)) continue;
@@ -831,8 +832,8 @@ export class ProductionInspectorTreeDataProvider
         {
           kind: 'property',
           label:
-            res.errorKind === 'parameterized_macro'
-              ? 'Parameterized Macro'
+            res.errorKind === 'parametrized_production'
+              ? 'Parametrized Production'
               : 'Notice',
           value: res.message,
           icon: 'info',
@@ -841,7 +842,7 @@ export class ProductionInspectorTreeDataProvider
       if (res.callSites && res.callSites.length > 0) {
         nodes.push({
           kind: 'group',
-          id: 'macro-callsites',
+          id: 'parametrized-callsites',
           label: 'Call sites',
           description: `${res.callSites.length}`,
           icon: { kind: 'theme', id: 'references' },

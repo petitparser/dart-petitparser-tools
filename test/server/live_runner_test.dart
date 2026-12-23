@@ -16,7 +16,7 @@ Directory _createLivePackage({
   String packageName = 'live_sample_pkg',
   bool includePackageConfig = true,
 }) {
-  final dir = Directory.systemTemp.createTempSync('pp_live_dart_test_');
+  final dir = Directory.systemTemp.createTempSync('pp_live_test_');
   File(p.join(dir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: $packageName
 environment:
@@ -172,9 +172,9 @@ class GenericBoxGrammar<T extends num> extends GrammarDefinition<List<T>> {
 }
 
 /// Non-zero-arg constructor grammar with a named zero-arg constructor suggestion.
-class ParameterizedGrammar extends GrammarDefinition<String> {
-  ParameterizedGrammar(this.prefix, {required this.minDigits});
-  ParameterizedGrammar.standard() : prefix = '#', minDigits = 2;
+class ParametrizedGrammar extends GrammarDefinition<String> {
+  ParametrizedGrammar(this.prefix, {required this.minDigits});
+  ParametrizedGrammar.standard() : prefix = '#', minDigits = 2;
 
   final String prefix;
   final int minDigits;
@@ -281,7 +281,7 @@ String _locateWorkspacePackageConfig() {
 }
 
 void main() {
-  group('LiveDartEligibilityChecker (static ClassElement checks)', () {
+  group('LiveEligibilityChecker (static ClassElement checks)', () {
     late Directory pkgDir;
     late PetitParserIdeService service;
 
@@ -295,11 +295,11 @@ void main() {
       if (pkgDir.existsSync()) pkgDir.deleteSync(recursive: true);
     });
 
-    test('classifies concrete, private, abstract, factory-backed, mixin, generic, parameterized, and rules accurately', () async {
+    test('classifies concrete, private, abstract, factory-backed, mixin, generic, parametrized, and rules accurately', () async {
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
 
       // 1. Concrete zero-arg GrammarDefinition -> eligible.
-      final concrete = await service.checkLiveDartEligibility(
+      final concrete = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
       );
@@ -313,7 +313,7 @@ void main() {
       check(concrete['hasFlutterImport']).equals(false);
 
       // 2. Private class -> ineligible (private_class).
-      final priv = await service.checkLiveDartEligibility(
+      final priv = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: '_SecretGrammar',
       );
@@ -321,14 +321,14 @@ void main() {
       check(priv['reasonKind']).equals('private_class');
 
       // 3. Abstract class -> ineligible (abstract_class), eligible with factory!
-      final abs = await service.checkLiveDartEligibility(
+      final abs = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'BaseGrammar',
       );
       check(abs['eligible']).equals(false);
       check(abs['reasonKind']).equals('abstract_class');
 
-      final absWithFactory = await service.checkLiveDartEligibility(
+      final absWithFactory = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'BaseGrammar',
         factories: {
@@ -340,14 +340,14 @@ void main() {
       check(absWithFactory['targetKind']).equals('factory');
 
       // 4. Abstract class with public unnamed factory constructor -> eligible!
-      final factoryBacked = await service.checkLiveDartEligibility(
+      final factoryBacked = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'FactoryBackedGrammar',
       );
       check(factoryBacked['eligible']).equals(true);
 
       // 5. Mixin -> ineligible (mixin).
-      final mix = await service.checkLiveDartEligibility(
+      final mix = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'SharedRuleMixin',
       );
@@ -355,7 +355,7 @@ void main() {
       check(mix['reasonKind']).equals('mixin');
 
       // 6. Generic class -> ineligible (generic_class) with suggestion, eligible with factory.
-      final gen = await service.checkLiveDartEligibility(
+      final gen = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'GenericBoxGrammar',
       );
@@ -363,7 +363,7 @@ void main() {
       check(gen['reasonKind']).equals('generic_class');
       check(gen['suggestedFactories'] as List).isNotEmpty;
 
-      final genFactory = await service.checkLiveDartEligibility(
+      final genFactory = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'GenericBoxGrammar',
         factoryExpression: 'GenericBoxGrammar<int>()',
@@ -371,17 +371,17 @@ void main() {
       check(genFactory['eligible']).equals(true);
 
       // 7. Non-zero-arg constructor -> ineligible (non_zero_arg_constructor) + suggests .standard().
-      final param = await service.checkLiveDartEligibility(
+      final param = await service.checkLiveEligibility(
         filePath: richFile,
-        grammarName: 'ParameterizedGrammar',
+        grammarName: 'ParametrizedGrammar',
       );
       check(param['eligible']).equals(false);
       check(param['reasonKind']).equals('non_zero_arg_constructor');
       check((param['suggestedFactories'] as List).cast<String>())
-          .contains('ParameterizedGrammar.standard()');
+          .contains('ParametrizedGrammar.standard()');
 
-      // 8. Private rule & parameterized macro rule -> ineligible.
-      final privRule = await service.checkLiveDartEligibility(
+      // 8. Private rule & parametrized production -> ineligible.
+      final privRule = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: '_privateHelper',
@@ -389,41 +389,42 @@ void main() {
       check(privRule['eligible']).equals(false);
       check(privRule['reasonKind']).equals('private_rule');
 
-      final macroRule = await service.checkLiveDartEligibility(
+      final parametrizedProduction = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'spaced',
       );
-      check(macroRule['eligible']).equals(false);
-      check(macroRule['reasonKind']).equals('parameterized_rule');
+      check(parametrizedProduction['eligible']).equals(false);
+      check(parametrizedProduction['reasonKind'])
+          .equals('parametrized_production');
 
       // 9. Standalone parsers: top-level var, getter, zero-arg fn, param fn, private, class fields.
       check(
-        (await service.checkLiveDartEligibility(
+        (await service.checkLiveEligibility(
           filePath: richFile,
           parserName: 'topLevelEven',
         ))['eligible'],
       ).equals(true);
       check(
-        (await service.checkLiveDartEligibility(
+        (await service.checkLiveEligibility(
           filePath: richFile,
           parserName: 'topLevelGetter',
         ))['eligible'],
       ).equals(true);
       check(
-        (await service.checkLiveDartEligibility(
+        (await service.checkLiveEligibility(
           filePath: richFile,
           parserName: 'topLevelZeroArgFn',
         ))['eligible'],
       ).equals(true);
-      final paramFn = await service.checkLiveDartEligibility(
+      final paramFn = await service.checkLiveEligibility(
         filePath: richFile,
         parserName: 'topLevelParamFn',
       );
       check(paramFn['eligible']).equals(false);
-      check(paramFn['reasonKind']).equals('parameterized_function');
+      check(paramFn['reasonKind']).equals('parametrized_function');
 
-      final privStandalone = await service.checkLiveDartEligibility(
+      final privStandalone = await service.checkLiveEligibility(
         filePath: richFile,
         parserName: '_privateStandalone',
       );
@@ -431,13 +432,13 @@ void main() {
       check(privStandalone['reasonKind']).equals('private_parser');
 
       check(
-        (await service.checkLiveDartEligibility(
+        (await service.checkLiveEligibility(
           filePath: richFile,
           parserName: 'ParserHolder.staticField',
         ))['eligible'],
       ).equals(true);
       check(
-        (await service.checkLiveDartEligibility(
+        (await service.checkLiveEligibility(
           filePath: richFile,
           parserName: 'ParserHolder.instanceField',
         ))['eligible'],
@@ -446,7 +447,7 @@ void main() {
 
     test('detects transitive Flutter imports, dirty overlays, and missing package_config.json', () async {
       final flutterFile = p.join(pkgDir.path, 'lib', 'flutter_grammar.dart');
-      final flutterCheck = await service.checkLiveDartEligibility(
+      final flutterCheck = await service.checkLiveEligibility(
         filePath: flutterFile,
         grammarName: 'FlutterGrammar',
       );
@@ -461,7 +462,7 @@ void main() {
         filePath: richFile,
         content: '$originalText\n// unsaved edit\n',
       );
-      final dirtyCheck = await service.checkLiveDartEligibility(
+      final dirtyCheck = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
       );
@@ -475,7 +476,7 @@ void main() {
       final noCfgDir = _createLivePackage(includePackageConfig: false);
       try {
         final noCfgFile = p.join(noCfgDir.path, 'lib', 'rich_grammar.dart');
-        final noCfgCheck = await service.checkLiveDartEligibility(
+        final noCfgCheck = await service.checkLiveEligibility(
           filePath: noCfgFile,
           grammarName: 'RichCalcGrammar',
         );
@@ -487,7 +488,7 @@ void main() {
     });
   });
 
-  group('Warm resident Live Dart runner end-to-end', () {
+  group('Warm resident Live runner end-to-end', () {
     late Directory pkgDir;
     late PetitParserIdeService service;
 
@@ -504,9 +505,9 @@ void main() {
     test('executes real .where(), .map() AST, custom Parser subclass, dynamic keywords, live Analyzer reflection, and reuses warm runner', () async {
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
 
-      // Security gate: mode='live' without allowLiveDart: true MUST fail.
+      // Security gate: mode='live' without allowLive: true MUST fail.
       await check(
-        service.runPlay(
+        service.runParser(
           filePath: richFile,
           grammarName: 'RichCalcGrammar',
           input: '2+4',
@@ -515,7 +516,7 @@ void main() {
       ).throws<ArgumentError>();
 
       // Static Mode skips .where() so odd number '3' succeeds in Static Mode!
-      final staticOdd = await service.runPlay(
+      final staticOdd = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '3',
@@ -525,13 +526,13 @@ void main() {
       check(staticOdd['isSuccess']).equals(true);
       check((staticOdd['skippedActionKinds'] as List)).contains('.where');
 
-      // Live Dart Mode enforces real .where() and rejects odd number '3'!
-      final liveOdd = await service.runPlay(
+      // Live Mode enforces real .where() and rejects odd number '3'!
+      final liveOdd = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '3',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(liveOdd['mode']).equals('live');
       check(liveOdd['warmRunnerReused']).equals(false);
@@ -540,12 +541,12 @@ void main() {
           .contains('even number required');
 
       // Second run reuses the warm resident runner (< cold startup!) and builds real SumExpr AST!
-      final liveEven = await service.runPlay(
+      final liveEven = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '2 + 4 + 6',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(liveEven['mode']).equals('live');
       check(liveEven['warmRunnerReused']).equals(true);
@@ -589,61 +590,61 @@ void main() {
 
       // Switching rules on the SAME warm runner (no restart!):
       // 1) Dynamic keyword set in `identifier`
-      final kwFail = await service.runPlay(
+      final kwFail = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'identifier',
         input: 'while',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(kwFail['warmRunnerReused']).equals(true);
       check(kwFail['isSuccess']).equals(false);
 
-      final idOk = await service.runPlay(
+      final idOk = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'identifier',
         input: 'myVar',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(idOk['warmRunnerReused']).equals(true);
       check(idOk['isSuccess']).equals(true);
       check(idOk['valuePreview']).equals('myVar');
 
       // 2) Custom Parser<T> subclass `BalancedParensParser` in `parens`
-      final parensOk = await service.runPlay(
+      final parensOk = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'parens',
         input: '((a)(b))',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(parensOk['warmRunnerReused']).equals(true);
       check(parensOk['isSuccess']).equals(true);
       check(parensOk['valuePreview']).equals('((a)(b))');
 
-      final parensFail = await service.runPlay(
+      final parensFail = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'parens',
         input: '((a)',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(parensFail['isSuccess']).equals(false);
       check(parensFail['failureMessage'] as String).contains('unclosed');
 
       // 3) Optimized mode preserves labels and executes cleanly.
-      final liveOpt = await service.runPlay(
+      final liveOpt = await service.runParser(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         input: '10+20',
         optimized: true,
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(liveOpt['warmRunnerReused']).equals(true);
       check(liveOpt['optimized']).equals(true);
@@ -652,53 +653,53 @@ void main() {
           .equals('SumExpr(terms: [10, 20], total: 30)');
     });
 
-    test('supports custom factories (parameterized, abstract, generic, standalone) and invalidates runner on disk save', () async {
+    test('supports custom factories (parametrized, abstract, generic, standalone) and invalidates runner on disk save', () async {
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
 
-      // ParameterizedGrammar via factories map (`petitparser.liveDart.factories`).
-      final paramRes = await service.runPlay(
+      // ParametrizedGrammar via factories map (`petitparser.live.factories`).
+      final paramRes = await service.runParser(
         filePath: richFile,
-        grammarName: 'ParameterizedGrammar',
+        grammarName: 'ParametrizedGrammar',
         input: 'ID:1234',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
         factories: {
-          'ParameterizedGrammar': "ParameterizedGrammar('ID:', minDigits: 3)",
+          'ParametrizedGrammar': "ParametrizedGrammar('ID:', minDigits: 3)",
         },
       );
       check(paramRes['isSuccess']).equals(true);
       check(paramRes['valuePreview']).equals('ID:1234');
 
       // Abstract BaseGrammar via ConcreteSubGrammar() factory.
-      final absRes = await service.runPlay(
+      final absRes = await service.runParser(
         filePath: richFile,
         grammarName: 'BaseGrammar',
         input: 'hello',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
         factoryExpression: 'ConcreteSubGrammar()',
       );
       check(absRes['isSuccess']).equals(true);
       check(absRes['valuePreview']).equals('hello');
 
       // Standalone parser `topLevelEven` (enforces .where()).
-      final standaloneOk = await service.runPlay(
+      final standaloneOk = await service.runParser(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '42',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(standaloneOk['isSuccess']).equals(true);
       check(standaloneOk['valueType']).equals('int');
       check(standaloneOk['valuePreview']).equals('42');
 
-      final standaloneFail = await service.runPlay(
+      final standaloneFail = await service.runParser(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '41',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(standaloneFail['warmRunnerReused']).equals(true);
       check(standaloneFail['isSuccess']).equals(false);
@@ -709,12 +710,12 @@ void main() {
           .replaceFirst("message: 'must be even'", "message: 'EVEN_ONLY_V2'");
       File(richFile).writeAsStringSync(updatedContent);
 
-      final afterSave = await service.runPlay(
+      final afterSave = await service.runParser(
         filePath: richFile,
         parserName: 'topLevelEven',
         input: '41',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(afterSave['warmRunnerReused']).equals(false);
       check(afterSave['isSuccess']).equals(false);
@@ -725,12 +726,12 @@ void main() {
       final unsafeFile = p.join(pkgDir.path, 'lib', 'unsafe_grammar.dart');
 
       // 1. Fatal left recursion blocked in live Stage 1 before .parse().
-      final lr = await service.runPlay(
+      final lr = await service.runParser(
         filePath: unsafeFile,
         grammarName: 'LeftRecGrammar',
         input: 'aaa',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(lr['isSuccess']).equals(false);
       check(lr['fatalErrors'] as List).isNotEmpty;
@@ -738,57 +739,57 @@ void main() {
           .equals('left_recursion');
 
       // 2. Fatal nullable repeater blocked in live Stage 1.
-      final nr = await service.runPlay(
+      final nr = await service.runParser(
         filePath: unsafeFile,
         grammarName: 'NullableRepeatGrammar',
         input: 'aaa',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(nr['isSuccess']).equals(false);
       check(((nr['fatalErrors'] as List).first as Map)['kind'])
           .equals('nullable_repeater');
 
       // 3. Throwing user .map() returns structured runtimeError AND keeps warm runner alive!
-      final thrown1 = await service.runPlay(
+      final thrown1 = await service.runParser(
         filePath: unsafeFile,
         grammarName: 'ThrowingMapGrammar',
         input: '!',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(thrown1['isSuccess']).equals(false);
       check(thrown1['runtimeError'] as String).contains('boom from user map');
 
-      final thrown2 = await service.runPlay(
+      final thrown2 = await service.runParser(
         filePath: unsafeFile,
         grammarName: 'ThrowingMapGrammar',
         input: '?',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(thrown2['warmRunnerReused']).equals(true);
       check(thrown2['isSuccess']).equals(false);
 
       // 4. Infinite loop inside user .map() is killed by wall-clock timeout!
       await check(
-        service.runPlay(
+        service.runParser(
           filePath: unsafeFile,
           grammarName: 'InfiniteMapGrammar',
           input: '!',
           mode: 'live',
-          allowLiveDart: true,
+          allowLive: true,
           timeout: const Duration(milliseconds: 1500),
         ),
       ).throws<WorkerTimeoutException>();
 
       // 5. Pool recovers cleanly and subsequent runs succeed.
-      final recovered = await service.runPlay(
+      final recovered = await service.runParser(
         filePath: unsafeFile,
         grammarName: 'InfiniteMapGrammar',
         input: 'safe-non-match',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(recovered['isSuccess']).equals(false);
     });
@@ -850,26 +851,26 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
 
       // 1. TypedMapGrammar: nested labels + exact originSpan + concurrent cold boot coalescing.
       final concurrent = await Future.wait([
-        service.runPlay(
+        service.runParser(
           filePath: edgeFile,
           grammarName: 'TypedMapGrammar',
           input: '21',
           mode: 'live',
-          allowLiveDart: true,
+          allowLive: true,
         ),
-        service.runPlay(
+        service.runParser(
           filePath: edgeFile,
           grammarName: 'TypedMapGrammar',
           input: '10',
           mode: 'live',
-          allowLiveDart: true,
+          allowLive: true,
         ),
       ]);
       check(concurrent[0]['isSuccess']).equals(true);
       check(concurrent[0]['valuePreview']).equals('BoxV1(42)');
       check(concurrent[1]['isSuccess']).equals(true);
       check(concurrent[1]['valuePreview']).equals('BoxV1(20)');
-      check(service.liveDartPool.activeRunnerCount).equals(1);
+      check(service.livePool.activeRunnerCount).equals(1);
 
       final traceNames = <String>[];
       void collectTraceNames(List<Object?> nodes) {
@@ -890,11 +891,11 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       check(firstSpan['label']).equals('TypedMapGrammar.start');
 
       // 2. Default grammarName: null reuses the same warm runner as explicit TypedMapGrammar.
-      final defaultReuse = await service.runPlay(
+      final defaultReuse = await service.runParser(
         filePath: edgeFile,
         input: '5',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(defaultReuse['warmRunnerReused']).equals(true);
       check(defaultReuse['valuePreview']).equals('BoxV1(10)');
@@ -903,23 +904,23 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       File(helperFile).writeAsStringSync(
         File(helperFile).readAsStringSync().replaceFirst('BoxV1', 'BoxV2'),
       );
-      final afterHelperEdit = await service.runPlay(
+      final afterHelperEdit = await service.runParser(
         filePath: edgeFile,
         grammarName: 'TypedMapGrammar',
         input: '5',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(afterHelperEdit['warmRunnerReused']).equals(false);
       check(afterHelperEdit['valuePreview']).equals('BoxV2(10)');
 
       // 4. ChainedRefGrammar keeps start invoked once and preserves expr + term labels.
-      final chained = await service.runPlay(
+      final chained = await service.runParser(
         filePath: edgeFile,
         grammarName: 'ChainedRefGrammar',
         input: '1+2+3',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(chained['isSuccess']).equals(true);
       final chainedProf = (chained['profile'] as List)
@@ -933,35 +934,35 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       ).equals(1);
 
       // 5. CustomBuildGrammar executes overridden build().
-      final customBuild = await service.runPlay(
+      final customBuild = await service.runParser(
         filePath: edgeFile,
         grammarName: 'CustomBuildGrammar',
         input: 'abc',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(customBuild['isSuccess']).equals(true);
       check(customBuild['valuePreview']).equals('WRAPPED:abc');
 
       // 6. ExpressionBuilder grammar executes with proper precedence.
-      final ebRes = await service.runPlay(
+      final ebRes = await service.runParser(
         filePath: edgeFile,
         grammarName: 'ExprBuilderGrammar',
         input: '2 + 3 * 4',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(ebRes['isSuccess']).equals(true);
       check(ebRes['valuePreview']).equals('14');
 
       // 7. GenericBoxGrammar<int>() executes via factoryExpression.
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
-      final genRes = await service.runPlay(
+      final genRes = await service.runParser(
         filePath: richFile,
         grammarName: 'GenericBoxGrammar',
         input: '123',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
         factoryExpression: 'GenericBoxGrammar<int>()',
       );
       check(genRes['isSuccess']).equals(true);
@@ -983,16 +984,14 @@ void main() {
   print(ExampleGrammar().build().parse('123'));
 }
 ''');
-      final exElig = await service.checkLiveDartEligibility(
-        filePath: exampleFile,
-      );
+      final exElig = await service.checkLiveEligibility(filePath: exampleFile);
       check(exElig['eligible']).equals(true);
       check(exElig['factoryKey']).equals('example/calc.dart#ExampleGrammar');
-      final exRun = await service.runPlay(
+      final exRun = await service.runParser(
         filePath: exampleFile,
         input: '777',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(exRun['isSuccess']).equals(true);
       check(exRun['valuePreview']).equals('777');
@@ -1013,18 +1012,18 @@ class SplitGrammar extends GrammarDefinition<String> {
 part of 'split_grammar.dart';
 Parser<String> _makeGreeting() => string('hi_v1');
 ''');
-      final splitV1 = await service.runPlay(
+      final splitV1 = await service.runParser(
         filePath: splitMain,
         input: 'hi_v1',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(splitV1['isSuccess']).equals(true);
       await service.setOverlay(
         filePath: splitPart,
         content: "part of 'split_grammar.dart';\nParser<String> _makeGreeting() => string('hi_v2');\n",
       );
-      final splitDirty = await service.checkLiveDartEligibility(
+      final splitDirty = await service.checkLiveEligibility(
         filePath: splitMain,
       );
       check(splitDirty['hasUnsavedChanges']).equals(true);
@@ -1032,11 +1031,11 @@ Parser<String> _makeGreeting() => string('hi_v1');
       File(splitPart).writeAsStringSync(
         "part of 'split_grammar.dart';\nParser<String> _makeGreeting() => string('hi_v2');\n",
       );
-      final splitV2 = await service.runPlay(
+      final splitV2 = await service.runParser(
         filePath: splitMain,
         input: 'hi_v2',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(splitV2['warmRunnerReused']).equals(false);
       check(splitV2['isSuccess']).equals(true);
@@ -1047,17 +1046,17 @@ Parser<String> _makeGreeting() => string('hi_v1');
 import 'package:petitparser/petitparser.dart';
 Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end();
 ''');
-      final factoryOnlyElig = await service.checkLiveDartEligibility(
+      final factoryOnlyElig = await service.checkLiveEligibility(
         filePath: factoryOnlyFile,
         factoryExpression: "buildDynamic('X')",
       );
       check(factoryOnlyElig['eligible']).equals(true);
       check(factoryOnlyElig['targetKind']).equals('factory');
-      final factoryOnlyRun = await service.runPlay(
+      final factoryOnlyRun = await service.runParser(
         filePath: factoryOnlyFile,
         input: 'X5',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
         factoryExpression: "buildDynamic('X')",
       );
       check(factoryOnlyRun['isSuccess']).equals(true);
@@ -1065,7 +1064,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
     });
   });
 
-  group('RPC & MCP Live Dart gating (--allow-live-dart)', () {
+  group('RPC & MCP Live gating (--allow-live)', () {
     late Directory pkgDir;
 
     setUp(() {
@@ -1076,7 +1075,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
       if (pkgDir.existsSync()) pkgDir.deleteSync(recursive: true);
     });
 
-    test('JSON-RPC exposes checkLiveDartEligibility, liveDartMode capability, and enforces allowLiveDart', () async {
+    test('JSON-RPC exposes checkLiveEligibility, liveMode capability, and enforces allowLive', () async {
       final clientToServer = StreamController<String>();
       final serverToClient = StreamController<String>();
       final server = PetitParserRpcServer(
@@ -1093,21 +1092,20 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
         final ping = await client.sendRequest(
           'petitparser/ping',
         ) as Map<String, Object?>;
-        check(ping['protocolVersion']).equals(3);
-        check((ping['capabilities'] as List))
-            .contains('checkLiveDartEligibility');
-        check((ping['capabilities'] as List)).contains('liveDartMode');
+        check(ping['protocolVersion']).equals(4);
+        check((ping['capabilities'] as List)).contains('checkLiveEligibility');
+        check((ping['capabilities'] as List)).contains('liveMode');
 
         final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
         final elig = await client.sendRequest(
-          'petitparser/checkLiveDartEligibility',
+          'petitparser/checkLiveEligibility',
           {'filePath': richFile, 'grammarName': 'RichCalcGrammar'},
         ) as Map<String, Object?>;
         check(elig['eligible']).equals(true);
 
-        // Live mode rejected when allowLiveDart is omitted/false.
+        // Live mode rejected when allowLive is omitted/false.
         await check(
-          client.sendRequest('petitparser/runPlay', {
+          client.sendRequest('petitparser/run', {
             'filePath': richFile,
             'grammarName': 'RichCalcGrammar',
             'input': '2+4',
@@ -1115,13 +1113,13 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
           }),
         ).throws<rpc.RpcException>();
 
-        // Live mode succeeds when allowLiveDart: true.
-        final live = await client.sendRequest('petitparser/runPlay', {
+        // Live mode succeeds when allowLive: true.
+        final live = await client.sendRequest('petitparser/run', {
           'filePath': richFile,
           'grammarName': 'RichCalcGrammar',
           'input': '2+4',
           'mode': 'live',
-          'allowLiveDart': true,
+          'allowLive': true,
         }) as Map<String, Object?>;
         check(live['mode']).equals('live');
         check(live['isSuccess']).equals(true);
@@ -1129,18 +1127,18 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
 
         // Dispose runners RPC works cleanly.
         final disposed = await client.sendRequest(
-          'petitparser/disposeLiveDartRunners',
+          'petitparser/disposeLiveRunners',
         ) as Map<String, Object?>;
         check(disposed['ok']).equals(true);
 
-        // Cancel an infinite Live Dart loop via $/cancelRequest -> -32800!
+        // Cancel an infinite Live loop via $/cancelRequest -> -32800!
         final unsafeFile = p.join(pkgDir.path, 'lib', 'unsafe_grammar.dart');
-        final cancelPending = client.sendRequest('petitparser/runPlay', {
+        final cancelPending = client.sendRequest('petitparser/run', {
           'filePath': unsafeFile,
           'grammarName': 'InfiniteMapGrammar',
           'input': '!',
           'mode': 'live',
-          'allowLiveDart': true,
+          'allowLive': true,
           'timeoutMs': 15000,
         });
         await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -1160,10 +1158,10 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
       }
     });
 
-    test('PetitParserMcpServer rejects mode="live" by default and allows it only when allowLiveDart is true', () async {
+    test('PetitParserMcpServer rejects mode="live" by default and allows it only when allowLive is true', () async {
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
 
-      // 1. Default MCP server (allowLiveDart: false) rejects mode="live".
+      // 1. Default MCP server (allowLive: false) rejects mode="live".
       {
         final c2s = StreamController<String>();
         final s2c = StreamController<String>();
@@ -1188,7 +1186,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
 
           final blocked = await conn.callTool(
             CallToolRequest(
-              name: 'petitparser_run_sample',
+              name: 'petitparser_run',
               arguments: {
                 'filePath': richFile,
                 'grammarName': 'RichCalcGrammar',
@@ -1199,20 +1197,20 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
           );
           check(blocked.isError).equals(true);
           check((blocked.content.first as TextContent).text)
-              .contains('--allow-live-dart');
+              .contains('--allow-live');
         } finally {
           await conn.shutdown();
           await mcpServer.shutdown();
         }
       }
 
-      // 2. Opt-in MCP server (allowLiveDart: true) executes mode="live"!
+      // 2. Opt-in MCP server (allowLive: true) executes mode="live"!
       {
         final c2s = StreamController<String>();
         final s2c = StreamController<String>();
         final mcpServer = PetitParserMcpServer.fromStreamChannel(
           StreamChannel(c2s.stream, s2c.sink),
-          allowLiveDart: true,
+          allowLive: true,
         );
         final mcpClient = MCPClient(
           Implementation(name: 'test-client', version: '0.1.0'),
@@ -1232,7 +1230,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
 
           final liveRes = await conn.callTool(
             CallToolRequest(
-              name: 'petitparser_run_sample',
+              name: 'petitparser_run',
               arguments: {
                 'filePath': richFile,
                 'grammarName': 'RichCalcGrammar',
@@ -1257,7 +1255,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
       }
     });
 
-    test('runs Live Dart Mode and Debug Harness cleanly on implicit top-level grammars, SeparatedRepeatingParser, bounded repeaters, and public field auxiliary productions', () async {
+    test('runs Live Mode and Debug Harness cleanly on implicit top-level grammars, SeparatedRepeatingParser, bounded repeaters, and public field auxiliary productions', () async {
       final service = PetitParserIdeService();
       addTearDown(service.dispose);
       final uriLikeFile = p.join(pkgDir.path, 'lib', 'implicit_uri.dart');
@@ -1301,14 +1299,14 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
 }
 ''');
 
-      // 1. Implicit top-level grammar (`uri.dart`-style): Live Dart + Debug Harness.
-      final uriLive = await service.runPlay(
+      // 1. Implicit top-level grammar (`uri.dart`-style): Live + Debug Harness.
+      final uriLive = await service.runParser(
         filePath: uriLikeFile,
         grammarName: 'uri',
         ruleName: 'uri',
         input: 'https:/hello',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(uriLive['mode']).equals('live');
       check(uriLive['isSuccess']).equals(true);
@@ -1320,7 +1318,7 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
         grammarName: 'uri',
         ruleName: 'uri',
         input: 'https:/hello',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(uriDebug['eligible']).equals(true);
       final uriDebugSrc = File(uriDebug['scriptPath']! as String)
@@ -1332,39 +1330,39 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
 
       // 2. SeparatedRepeatingParser with nullable delegate + non-nullable
       // separator (`query.dart`) and bounded nullable repeater must NOT be
-      // falsely blocked in Live Dart Mode!
-      final queryLive = await service.runPlay(
+      // falsely blocked in Live Mode!
+      final queryLive = await service.runParser(
         filePath: queryLikeFile,
         grammarName: 'query',
         ruleName: 'query',
         input: 'a=1&b=2',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(queryLive['fatalErrors'] as List).isEmpty;
       check(queryLive['isSuccess']).equals(true);
       check(queryLive['isFullMatch']).equals(true);
 
-      final boundedLive = await service.runPlay(
+      final boundedLive = await service.runParser(
         filePath: queryLikeFile,
         parserName: 'boundedNullable',
         input: 'aa',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(boundedLive['fatalErrors'] as List).isEmpty;
       check(boundedLive['isSuccess']).equals(true);
 
       // 3. Public Parser field promoted to auxiliary production on a
-      // GrammarDefinition (e.g. BibTeXDefinition.type) runs in Live Dart Mode
+      // GrammarDefinition (e.g. BibTeXDefinition.type) runs in Live Mode
       // and generates a targeted Debug Harness (not silently falling back to start).
-      final fieldLive = await service.runPlay(
+      final fieldLive = await service.runParser(
         filePath: fieldAuxFile,
         grammarName: 'FieldAuxGrammar',
         ruleName: 'type',
         input: 'article',
         mode: 'live',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(fieldLive['mode']).equals('live');
       check(fieldLive['isSuccess']).equals(true);
@@ -1376,7 +1374,7 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
         grammarName: 'FieldAuxGrammar',
         ruleName: 'type',
         input: 'article',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(fieldDebug['eligible']).equals(true);
       final fieldDebugSrc = File(fieldDebug['scriptPath']! as String)

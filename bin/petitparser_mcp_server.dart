@@ -15,10 +15,10 @@ Future<void> main(List<String> args) async {
           'shutdown, recommended for long-lived MCP hosts).',
     )
     ..addFlag(
-      'allow-live-dart',
+      'allow-live',
       negatable: false,
       help:
-          'Opt-in flag allowing mode="live" in petitparser_run_sample '
+          'Opt-in flag allowing mode="live" in petitparser_run '
           '(trusted workspaces only; compiles and executes user Dart parsers).',
     )
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show usage.');
@@ -55,7 +55,7 @@ Future<void> main(List<String> args) async {
   final mcpServer = PetitParserMcpServer.fromStreamChannel(
     channel,
     idleTimeout: idleTimeout,
-    allowLiveDart: results.flag('allow-live-dart'),
+    allowLive: results.flag('allow-live'),
   );
   await mcpServer.done;
   await mcpServer.shutdown();

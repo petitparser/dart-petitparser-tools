@@ -379,7 +379,7 @@ export class RailroadPanelManager implements vscode.Disposable {
     if (!grammar) return undefined;
     return (
       grammar.rules.find((r) => r.name === ruleName)?.definitionSpan ??
-      grammar.parameterizedMacros.find((m) => m.name === ruleName)
+      grammar.parametrizedProductions.find((m) => m.name === ruleName)
         ?.definitionSpan
     );
   }

@@ -132,7 +132,7 @@ void main() {
       tempPkg = _createDebugPackage();
       grammarFile = p.join(tempPkg.path, 'lib', 'sample_grammar.dart');
       service = PetitParserIdeService(
-        debugHarnessManager: LiveDartDebugHarnessManager(
+        debugHarnessManager: LiveDebugHarnessManager(
           staleScriptMaxAge: const Duration(milliseconds: 50),
         ),
       );
@@ -145,116 +145,119 @@ void main() {
       }
     });
 
-    test('Level 1 emits deduplicated debugSpans + debugSteps in Static Mode and '
-        'Live Dart Mode with configurable maxDebugSteps', () async {
-      // 1. Static Mode
-      final staticRes = await service.runPlay(
-        filePath: grammarFile,
-        grammarName: 'DebugGrammar',
-        input: '42?',
-        mode: 'static',
-        maxDebugSteps: 20000,
-      );
-      final staticSteps = (staticRes['debugSteps'] as List)
-          .cast<Map<String, Object?>>();
-      final staticSpans = (staticRes['debugSpans'] as List)
-          .cast<Map<String, Object?>>();
-      check(staticRes['debugStepsTruncated']).equals(false);
-      check(staticSteps).isNotEmpty;
-      check(staticSpans).isNotEmpty;
-      check(staticSpans.length).isLessThan(staticSteps.length);
-      for (final step in staticSteps) {
-        final spanId = step['spanId'] as int?;
-        if (spanId != null) {
-          check(spanId).isGreaterOrEqual(0);
-          check(spanId).isLessThan(staticSpans.length);
-          check(staticSpans[spanId]['filePath']).equals(grammarFile);
+    test(
+      'Level 1 emits deduplicated debugSpans + debugSteps in Static Mode and '
+      'Live Mode with configurable maxDebugSteps',
+      () async {
+        // 1. Static Mode
+        final staticRes = await service.runParser(
+          filePath: grammarFile,
+          grammarName: 'DebugGrammar',
+          input: '42?',
+          mode: 'static',
+          maxDebugSteps: 20000,
+        );
+        final staticSteps = (staticRes['debugSteps'] as List)
+            .cast<Map<String, Object?>>();
+        final staticSpans = (staticRes['debugSpans'] as List)
+            .cast<Map<String, Object?>>();
+        check(staticRes['debugStepsTruncated']).equals(false);
+        check(staticSteps).isNotEmpty;
+        check(staticSpans).isNotEmpty;
+        check(staticSpans.length).isLessThan(staticSteps.length);
+        for (final step in staticSteps) {
+          final spanId = step['spanId'] as int?;
+          if (spanId != null) {
+            check(spanId).isGreaterOrEqual(0);
+            check(spanId).isLessThan(staticSpans.length);
+            check(staticSpans[spanId]['filePath']).equals(grammarFile);
+          }
         }
-      }
-      // Backtracking revisit of evenNumber at offset 0.
-      check(
-        staticSteps.any(
-          (s) =>
-              s['label'] == 'evenNumber' &&
-              s['phase'] == 'enter' &&
-              (s['visitCount'] as int) >= 2,
-        ),
-      ).isTrue;
+        // Backtracking revisit of evenNumber at offset 0.
+        check(
+          staticSteps.any(
+            (s) =>
+                s['label'] == 'evenNumber' &&
+                s['phase'] == 'enter' &&
+                (s['visitCount'] as int) >= 2,
+          ),
+        ).isTrue;
 
-      // 2. Live Dart Mode (real .map() AstResult + real .where() predicate)
-      final liveRes = await service.runPlay(
-        filePath: grammarFile,
-        grammarName: 'DebugGrammar',
-        input: '42?',
-        mode: 'live',
-        allowLiveDart: true,
-        maxDebugSteps: 20000,
-      );
-      check(liveRes['isSuccess']).equals(true);
-      check(liveRes['valuePreview']).equals('AstResult(B:42)');
-      final liveSteps = (liveRes['debugSteps'] as List)
-          .cast<Map<String, Object?>>();
-      final liveSpans = (liveRes['debugSpans'] as List)
-          .cast<Map<String, Object?>>();
-      check(liveRes['debugStepsTruncated']).equals(false);
-      check(liveSteps).isNotEmpty;
-      check(liveSpans).isNotEmpty;
-      check(
-        liveSteps.any(
-          (s) =>
-              s['label'] == 'branchB' &&
-              s['phase'] == 'exit' &&
-              s['outcome'] == 'success' &&
-              s['valuePreview'] == 'AstResult(B:42)' &&
-              s['spanId'] != null,
-        ),
-      ).isTrue;
+        // 2. Live Mode (real .map() AstResult + real .where() predicate)
+        final liveRes = await service.runParser(
+          filePath: grammarFile,
+          grammarName: 'DebugGrammar',
+          input: '42?',
+          mode: 'live',
+          allowLive: true,
+          maxDebugSteps: 20000,
+        );
+        check(liveRes['isSuccess']).equals(true);
+        check(liveRes['valuePreview']).equals('AstResult(B:42)');
+        final liveSteps = (liveRes['debugSteps'] as List)
+            .cast<Map<String, Object?>>();
+        final liveSpans = (liveRes['debugSpans'] as List)
+            .cast<Map<String, Object?>>();
+        check(liveRes['debugStepsTruncated']).equals(false);
+        check(liveSteps).isNotEmpty;
+        check(liveSpans).isNotEmpty;
+        check(
+          liveSteps.any(
+            (s) =>
+                s['label'] == 'branchB' &&
+                s['phase'] == 'exit' &&
+                s['outcome'] == 'success' &&
+                s['valuePreview'] == 'AstResult(B:42)' &&
+                s['spanId'] != null,
+          ),
+        ).isTrue;
 
-      // Live Dart Mode respects maxDebugSteps cap!
-      final liveCapped = await service.runPlay(
-        filePath: grammarFile,
-        grammarName: 'DebugGrammar',
-        input: '42?',
-        mode: 'live',
-        allowLiveDart: true,
-        maxDebugSteps: 3,
-      );
-      check((liveCapped['debugSteps'] as List).length).equals(3);
-      check(liveCapped['debugStepsTruncated']).equals(true);
+        // Live Mode respects maxDebugSteps cap!
+        final liveCapped = await service.runParser(
+          filePath: grammarFile,
+          grammarName: 'DebugGrammar',
+          input: '42?',
+          mode: 'live',
+          allowLive: true,
+          maxDebugSteps: 3,
+        );
+        check((liveCapped['debugSteps'] as List).length).equals(3);
+        check(liveCapped['debugStepsTruncated']).equals(true);
 
-      // Live Dart Mode captures runtime exception detail on aborted exit steps.
-      final liveBoom = await service.runPlay(
-        filePath: grammarFile,
-        grammarName: 'ThrowingGrammar',
-        input: '99',
-        mode: 'live',
-        allowLiveDart: true,
-        maxDebugSteps: 100,
-      );
-      check(liveBoom['runtimeError']).isNotNull();
-      final boomSteps = (liveBoom['debugSteps'] as List)
-          .cast<Map<String, Object?>>();
-      check(
-        boomSteps.any(
-          (s) =>
-              s['label'] == 'boom' &&
-              s['phase'] == 'exit' &&
-              s['outcome'] == 'aborted' &&
-              (s['failureMessage'] as String? ?? '').contains('kaboom:99'),
-        ),
-      ).isTrue;
-    });
+        // Live Mode captures runtime exception detail on aborted exit steps.
+        final liveBoom = await service.runParser(
+          filePath: grammarFile,
+          grammarName: 'ThrowingGrammar',
+          input: '99',
+          mode: 'live',
+          allowLive: true,
+          maxDebugSteps: 100,
+        );
+        check(liveBoom['runtimeError']).isNotNull();
+        final boomSteps = (liveBoom['debugSteps'] as List)
+            .cast<Map<String, Object?>>();
+        check(
+          boomSteps.any(
+            (s) =>
+                s['label'] == 'boom' &&
+                s['phase'] == 'exit' &&
+                s['outcome'] == 'aborted' &&
+                (s['failureMessage'] as String? ?? '').contains('kaboom:99'),
+          ),
+        ).isTrue;
+      },
+    );
 
-    test('Level 2 prepareDebugHarness enforces allowLiveDart gate, writes '
+    test('Level 2 prepareDebugHarness enforces allowLive gate, writes '
         'executable .dart_tool/petitparser_ide/debug_<hash>.dart scripts for '
         'grammars, rules, factories, standalones & tricky inputs, and auto-prunes', () async {
-      // Security gate: allowLiveDart: false MUST throw ArgumentError.
+      // Security gate: allowLive: false MUST throw ArgumentError.
       await check(
         service.prepareDebugHarness(
           filePath: grammarFile,
           grammarName: 'DebugGrammar',
           input: '42?',
-          allowLiveDart: false,
+          allowLive: false,
         ),
       ).throws<ArgumentError>();
 
@@ -263,7 +266,7 @@ void main() {
         filePath: grammarFile,
         grammarName: '_PrivateGrammar',
         input: 'x',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(priv['eligible']).equals(false);
       check(priv['scriptPath']).isNull;
@@ -284,7 +287,7 @@ void main() {
         filePath: grammarFile,
         grammarName: 'DebugGrammar',
         input: '42?',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(gramPrepared['eligible']).equals(true);
       final gramScript = gramPrepared['scriptPath'] as String;
@@ -310,7 +313,7 @@ void main() {
         ruleName: 'evenNumber',
         input: '88',
         optimized: true,
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(rulePrepared['eligible']).equals(true);
       final ruleScript = rulePrepared['scriptPath'] as String;
@@ -327,7 +330,7 @@ void main() {
         grammarName: 'ConfiguredGrammar',
         input: trickyInput,
         factories: {'ConfiguredGrammar': "ConfiguredGrammar('TAG:')"},
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(factoryPrepared['eligible']).equals(true);
       final factoryScript = factoryPrepared['scriptPath'] as String;
@@ -344,7 +347,7 @@ void main() {
         filePath: grammarFile,
         parserName: 'standaloneQuoted',
         input: '',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(standalonePrepared['eligible']).equals(true);
       final standaloneScript = standalonePrepared['scriptPath'] as String;
@@ -360,7 +363,7 @@ void main() {
         filePath: grammarFile,
         parserName: 'parser',
         input: '1234',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(shadowParserPrepared['eligible']).equals(true);
       final shadowParserScript = shadowParserPrepared['scriptPath'] as String;
@@ -378,7 +381,7 @@ void main() {
         filePath: grammarFile,
         parserName: 'target',
         input: 'hello',
-        allowLiveDart: true,
+        allowLive: true,
       );
       check(shadowTargetPrepared['eligible']).equals(true);
       final shadowTargetScript = shadowTargetPrepared['scriptPath'] as String;
@@ -446,7 +449,7 @@ void main() {
         check(caps).contains('timeTravelDebugger');
         check(caps).contains('prepareDebugHarness');
 
-        final pg = await rpcClient.sendRequest('petitparser/runPlay', {
+        final pg = await rpcClient.sendRequest('petitparser/run', {
           'filePath': grammarFile,
           'grammarName': 'DebugGrammar',
           'input': '42?',
@@ -461,7 +464,7 @@ void main() {
             'filePath': grammarFile,
             'grammarName': 'DebugGrammar',
             'input': '42?',
-            'allowLiveDart': true,
+            'allowLive': true,
           },
         ) as Map<String, Object?>;
         check(prepared['eligible']).equals(true);

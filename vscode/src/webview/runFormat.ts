@@ -172,6 +172,67 @@ export function formatInputRange(
 }
 
 /**
+ * Formats a compact 1-based input range as `$line:$col` (when zero-width),
+ * `$line:$startCol–$endCol` (same line), or `$startLine:$startCol–$endLine:$endCol`
+ * (multi-line), with exact offsets and full line/column details in the tooltip.
+ */
+export function formatCompactInputRange(
+  startLine: number,
+  startColumn: number,
+  endLine: number,
+  endColumn: number,
+  startOffset?: number,
+  endOffset?: number,
+): FormattedLocation {
+  const sLine = Math.max(1, startLine);
+  const sCol = Math.max(1, startColumn);
+  const eLine = Math.max(1, endLine);
+  const eCol = Math.max(1, endColumn);
+
+  let text: string;
+  if (sLine === eLine && sCol === eCol) {
+    text = `${sLine}:${sCol}`;
+  } else if (sLine === eLine) {
+    text = `${sLine}:${sCol}–${eCol}`;
+  } else {
+    text = `${sLine}:${sCol}–${eLine}:${eCol}`;
+  }
+
+  let tooltip: string;
+  if (startOffset !== undefined && endOffset !== undefined) {
+    const spanLen = Math.max(0, endOffset - startOffset);
+    tooltip =
+      startOffset === endOffset
+        ? `Input offset ${startOffset} (line ${sLine}, column ${sCol})`
+        : `Input offsets ${startOffset}..${endOffset} (${spanLen} ${spanLen === 1 ? 'char' : 'chars'}, line ${sLine}, col ${sCol} – line ${eLine}, col ${eCol})`;
+  } else {
+    tooltip = `Input ${text}`;
+  }
+  return { text, tooltip };
+}
+
+/**
+ * Formats a production call stack for Diagnose tables, middle-ellipsizing
+ * stacks with 3 or more entries as `$first → … → $last` while preserving the
+ * complete stack in the tooltip.
+ */
+export function formatProductionStack(
+  stack: readonly string[],
+): FormattedLocation {
+  if (stack.length === 0) {
+    return { text: '—', tooltip: '' };
+  }
+  const full = stack.join(' → ');
+  if (stack.length <= 2) {
+    return { text: full, tooltip: full };
+  }
+  return {
+    text: `${stack[0]} → … → ${stack[stack.length - 1]}`,
+    tooltip: full,
+  };
+}
+
+/**
  * Formats a microsecond duration for display.
  */
 export function formatMicros(us: number): string {

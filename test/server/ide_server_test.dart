@@ -172,8 +172,8 @@ void main() {
         check(rule['hasOpaque']).equals(false);
       }
 
-      // Static Mode Play runs across all 3 files with zero OpaqueParser!
-      final play1 = await service.runPlay(
+      // Static Mode Run runs across all 3 files with zero OpaqueParser!
+      final play1 = await service.runParser(
         filePath: grammarPath,
         input: '(1 + 2) + foo',
       );
@@ -202,14 +202,14 @@ mixin LexicalTokens on GrammarDefinition {
 ''',
       );
 
-      final playHex = await service.runPlay(
+      final playHex = await service.runParser(
         filePath: grammarPath,
         input: '0xFF + foo',
       );
       check(playHex['isSuccess']).equals(true);
       check(playHex['isFullMatch']).equals(true);
 
-      final playDecimalAfterOverlay = await service.runPlay(
+      final playDecimalAfterOverlay = await service.runParser(
         filePath: grammarPath,
         input: '123',
       );
@@ -217,7 +217,7 @@ mixin LexicalTokens on GrammarDefinition {
 
       // Removing the overlay reverts immediately to disk contents.
       await service.removeOverlay(filePath: lexicalPath);
-      final playDecimalRestored = await service.runPlay(
+      final playDecimalRestored = await service.runParser(
         filePath: grammarPath,
         input: '123',
       );
@@ -265,7 +265,7 @@ mixin LexicalTokens on GrammarDefinition {
         p.absolute(p.join(pkgDir.path, 'lib', 'grammar.dart')),
       );
 
-      // Rule sets: valid rule, parameterized macro, missing rule.
+      // Rule sets: valid rule, parametrized production, missing rule.
       final exprSets = await service.ruleSets(
         filePath: grammarPath,
         ruleName: 'expr',
@@ -274,13 +274,13 @@ mixin LexicalTokens on GrammarDefinition {
       check((exprSets['firstSet'] as List).isNotEmpty).isTrue;
       check((exprSets['callees'] as List).contains('term')).isTrue;
 
-      final macroSets = await service.ruleSets(
+      final parametrizedSets = await service.ruleSets(
         filePath: grammarPath,
         ruleName: 'token',
       );
-      check(macroSets['ok']).equals(false);
-      check(macroSets['errorKind']).equals('parameterized_macro');
-      check(macroSets['parameterCount']).equals(1);
+      check(parametrizedSets['ok']).equals(false);
+      check(parametrizedSets['errorKind']).equals('parametrized_production');
+      check(parametrizedSets['parameterCount']).equals(1);
 
       final missingSets = await service.ruleSets(
         filePath: grammarPath,
@@ -345,23 +345,6 @@ mixin LexicalTokens on GrammarDefinition {
 
       final diags = await service.diagnostics(filePath: grammarPath);
       check(diags['diagnostics']).isA<List<Object?>>();
-
-      // Min-depth DP sample generation via worker isolate.
-      final gen = await service.generateSamples(
-        filePath: grammarPath,
-        count: 4,
-        seed: 7,
-      );
-      check(gen['targetKind']).equals('grammar');
-      check(gen['uninhabited']).equals(false);
-      final genSamples = (gen['samples'] as List).cast<Map<String, Object?>>();
-      check(genSamples.length).isGreaterOrEqual(3);
-      check(genSamples.every((s) => s['verified'] == true)).isTrue;
-
-      // Sample generation on parameterized macro rejects explicitly.
-      await check(
-        service.generateSamples(filePath: grammarPath, ruleName: 'token'),
-      ).throws<ArgumentError>();
     });
 
     test('resolves part / part of files with unsaved overlay edits on the part '
@@ -400,7 +383,7 @@ Object makeParser() {
 }
 ''');
 
-      final res1 = await service.runPlay(filePath: partPath, input: '42');
+      final res1 = await service.runParser(filePath: partPath, input: '42');
       check(res1['isSuccess']).equals(true);
 
       await service.setOverlay(
@@ -413,8 +396,8 @@ mixin PartMixin on GrammarDefinition {
 }
 ''',
       );
-      final res2 = await service.runPlay(filePath: partPath, input: 'abc');
-      final res3 = await service.runPlay(filePath: partPath, input: '42');
+      final res2 = await service.runParser(filePath: partPath, input: 'abc');
+      final res3 = await service.runParser(filePath: partPath, input: '42');
       check(res2['isSuccess']).equals(true);
       check(res3['isSuccess']).equals(false);
 
@@ -627,11 +610,11 @@ mixin PartMixin on GrammarDefinition {
           await client.sendRequest('petitparser/ping') as Map<String, Object?>;
       check(ping['ok']).equals(true);
 
-      final play = await client.sendRequest('petitparser/runPlay', {
+      final run = await client.sendRequest('petitparser/run', {
         'filePath': grammarPath,
         'input': '1 + 2',
       }) as Map<String, Object?>;
-      check(play['isSuccess']).equals(true);
+      check(run['isSuccess']).equals(true);
 
       final discovered = await client.sendRequest(
         'petitparser/discoverParsers',
@@ -724,7 +707,7 @@ class SlowGrammar extends GrammarDefinition {
           jsonEncode({
             'jsonrpc': '2.0',
             'id': 77,
-            'method': 'petitparser/runPlay',
+            'method': 'petitparser/run',
             'params': {
               'filePath': slowPath,
               'input': 'aaaaaaaaaaaaaaaaaaaaaaaaaaa!',
@@ -768,122 +751,111 @@ class SlowGrammar extends GrammarDefinition {
       pkgDir.deleteSync(recursive: true);
     });
 
-    test('exposes all 7 MCP tools over dart_mcp and executes them end-to-end', () async {
-      final pipe = StreamChannelController<String>();
-      final mcpServer = PetitParserMcpServer.fromStreamChannel(pipe.foreign);
-      final mcpClient = MCPClient(
-        Implementation(name: 'test-client', version: '0.1.0'),
-      );
-      final conn = mcpClient.connectServer(pipe.local);
+    test(
+      'exposes all 5 MCP tools over dart_mcp and executes them end-to-end',
+      () async {
+        final pipe = StreamChannelController<String>();
+        final mcpServer = PetitParserMcpServer.fromStreamChannel(pipe.foreign);
+        final mcpClient = MCPClient(
+          Implementation(name: 'test-client', version: '0.1.0'),
+        );
+        final conn = mcpClient.connectServer(pipe.local);
 
-      final initResult = await conn.initialize(
-        InitializeRequest(
-          protocolVersion: ProtocolVersion.latestSupported,
-          capabilities: ClientCapabilities(),
-          clientInfo: mcpClient.implementation,
-        ),
-      );
-      check(initResult.serverInfo.name).equals('petitparser-tools');
-      conn.notifyInitialized();
+        final initResult = await conn.initialize(
+          InitializeRequest(
+            protocolVersion: ProtocolVersion.latestSupported,
+            capabilities: ClientCapabilities(),
+            clientInfo: mcpClient.implementation,
+          ),
+        );
+        check(initResult.serverInfo.name).equals('petitparser-tools');
+        conn.notifyInitialized();
 
-      final toolsResult = await conn.listTools();
-      final toolNames = {for (final t in toolsResult.tools) t.name};
-      check(toolNames).contains('petitparser_discover_parsers');
-      check(toolNames).contains('petitparser_inspect_grammar');
-      check(toolNames).contains('petitparser_rule_sets');
-      check(toolNames).contains('petitparser_dependency_graph');
-      check(toolNames.contains('petitparser_optimizer_diff')).isFalse;
-      check(toolNames).contains('petitparser_run_sample');
-      check(toolNames).contains('petitparser_generate_samples');
-      final runSampleTool = toolsResult.tools.firstWhere(
-        (t) => t.name == 'petitparser_run_sample',
-      );
-      final runSampleProps = runSampleTool.inputSchema.properties;
-      check(runSampleProps).isNotNull();
-      check(runSampleProps!.containsKey('maxDebugSteps')).isTrue;
+        final toolsResult = await conn.listTools();
+        final toolNames = {for (final t in toolsResult.tools) t.name};
+        check(toolNames).contains('petitparser_discover_parsers');
+        check(toolNames).contains('petitparser_inspect_grammar');
+        check(toolNames).contains('petitparser_rule_sets');
+        check(toolNames).contains('petitparser_dependency_graph');
+        check(toolNames.contains('petitparser_optimizer_diff')).isFalse;
+        check(toolNames.contains('petitparser_generate_samples')).isFalse;
+        check(toolNames).contains('petitparser_run');
+        final runTool = toolsResult.tools.firstWhere(
+          (t) => t.name == 'petitparser_run',
+        );
+        final runProps = runTool.inputSchema.properties;
+        check(runProps).isNotNull();
+        check(runProps!.containsKey('maxDebugSteps')).isTrue;
 
-      final grammarPath = p.normalize(
-        p.absolute(p.join(pkgDir.path, 'lib', 'grammar.dart')),
-      );
+        final grammarPath = p.normalize(
+          p.absolute(p.join(pkgDir.path, 'lib', 'grammar.dart')),
+        );
 
-      // Call petitparser_discover_parsers.
-      final discCall = await conn.callTool(
-        CallToolRequest(
-          name: 'petitparser_discover_parsers',
-          arguments: {'directoryPath': pkgDir.path},
-        ),
-      );
-      check(discCall.isError ?? false).isFalse;
-      final discJson = jsonDecode(
-        (discCall.content.first as TextContent).text,
-      ) as Map<String, Object?>;
-      check((discJson['summary'] as Map<String, Object?>)['parserCount'] as int)
-          .isGreaterOrEqual(5);
+        // Call petitparser_discover_parsers.
+        final discCall = await conn.callTool(
+          CallToolRequest(
+            name: 'petitparser_discover_parsers',
+            arguments: {'directoryPath': pkgDir.path},
+          ),
+        );
+        check(discCall.isError ?? false).isFalse;
+        final discJson = jsonDecode(
+          (discCall.content.first as TextContent).text,
+        ) as Map<String, Object?>;
+        check(
+          (discJson['summary'] as Map<String, Object?>)['parserCount'] as int,
+        ).isGreaterOrEqual(5);
 
-      // Call petitparser_run_sample.
-      final runCall = await conn.callTool(
-        CallToolRequest(
-          name: 'petitparser_run_sample',
-          arguments: {'filePath': grammarPath, 'input': '10 + 20'},
-        ),
-      );
-      check(runCall.isError ?? false).isFalse;
-      final runJson = jsonDecode(
-        (runCall.content.first as TextContent).text,
-      ) as Map<String, Object?>;
-      check(runJson['isSuccess']).equals(true);
-      check(runJson['isFullMatch']).equals(true);
-      check(runJson['debugSteps'] as List).isEmpty;
+        // Call petitparser_run.
+        final runCall = await conn.callTool(
+          CallToolRequest(
+            name: 'petitparser_run',
+            arguments: {'filePath': grammarPath, 'input': '10 + 20'},
+          ),
+        );
+        check(runCall.isError ?? false).isFalse;
+        final runJson = jsonDecode(
+          (runCall.content.first as TextContent).text,
+        ) as Map<String, Object?>;
+        check(runJson['isSuccess']).equals(true);
+        check(runJson['isFullMatch']).equals(true);
+        check(runJson['valueTree']).isNotNull();
+        check(runJson['debugSteps'] as List).isEmpty;
 
-      // Opting into maxDebugSteps on MCP petitparser_run_sample returns steps.
-      final runDebugCall = await conn.callTool(
-        CallToolRequest(
-          name: 'petitparser_run_sample',
-          arguments: {
-            'filePath': grammarPath,
-            'input': '10 + 20',
-            'maxDebugSteps': 10,
-          },
-        ),
-      );
-      check(runDebugCall.isError ?? false).isFalse;
-      final runDebugJson = jsonDecode(
-        (runDebugCall.content.first as TextContent).text,
-      ) as Map<String, Object?>;
-      check(runDebugJson['debugSteps'] as List).isNotEmpty;
+        // Opting into maxDebugSteps on MCP petitparser_run returns steps.
+        final runDebugCall = await conn.callTool(
+          CallToolRequest(
+            name: 'petitparser_run',
+            arguments: {
+              'filePath': grammarPath,
+              'input': '10 + 20',
+              'maxDebugSteps': 10,
+            },
+          ),
+        );
+        check(runDebugCall.isError ?? false).isFalse;
+        final runDebugJson = jsonDecode(
+          (runDebugCall.content.first as TextContent).text,
+        ) as Map<String, Object?>;
+        check(runDebugJson['debugSteps'] as List).isNotEmpty;
 
-      // Call petitparser_rule_sets on parameterized macro returns structured
-      // non-crashing response.
-      final setsCall = await conn.callTool(
-        CallToolRequest(
-          name: 'petitparser_rule_sets',
-          arguments: {'filePath': grammarPath, 'ruleName': 'token'},
-        ),
-      );
-      final setsJson = jsonDecode(
-        (setsCall.content.first as TextContent).text,
-      ) as Map<String, Object?>;
-      check(setsJson['errorKind']).equals('parameterized_macro');
+        // Call petitparser_rule_sets on parametrized production returns structured
+        // non-crashing response.
+        final setsCall = await conn.callTool(
+          CallToolRequest(
+            name: 'petitparser_rule_sets',
+            arguments: {'filePath': grammarPath, 'ruleName': 'token'},
+          ),
+        );
+        final setsJson = jsonDecode(
+          (setsCall.content.first as TextContent).text,
+        ) as Map<String, Object?>;
+        check(setsJson['errorKind']).equals('parametrized_production');
 
-      // Call petitparser_generate_samples via MCP.
-      final genCall = await conn.callTool(
-        CallToolRequest(
-          name: 'petitparser_generate_samples',
-          arguments: {'filePath': grammarPath, 'count': 3, 'seed': 11},
-        ),
-      );
-      check(genCall.isError ?? false).isFalse;
-      final genJson = jsonDecode(
-        (genCall.content.first as TextContent).text,
-      ) as Map<String, Object?>;
-      final mcpSamples = (genJson['samples'] as List)
-          .cast<Map<String, Object?>>();
-      check(mcpSamples.length).isGreaterOrEqual(2);
-      check(mcpSamples.every((s) => s['verified'] == true)).isTrue;
-
-      await conn.shutdown();
-      await mcpServer.shutdown();
-    });
+        await conn.shutdown();
+        await mcpServer.shutdown();
+      },
+    );
 
     test('thin executables bin/petitparser_ide_server.dart and '
         'bin/petitparser_mcp_server.dart run over stdio', () async {

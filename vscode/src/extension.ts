@@ -13,7 +13,7 @@ import {
   revealSpan,
 } from './navigation';
 import { OnboardingManager } from './onboarding';
-import { PlayPanelManager } from './playPanel';
+import { RunPanelManager } from './runPanel';
 import { RailroadPanelManager } from './railroadPanel';
 import { PetitParserServerClient } from './serverClient';
 import {
@@ -43,20 +43,20 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   const railroad = new RailroadPanelManager(context, serverClient);
   const dependencies = new DependenciesPanelManager(context, serverClient);
-  const play = new PlayPanelManager(context, serverClient);
+  const runPanel = new RunPanelManager(context, serverClient);
   railroad.syncContextKeys();
   dependencies.syncContextKeys();
-  play.syncContextKeys();
+  runPanel.syncContextKeys();
   const debugLauncher = new PetitParserDebugLauncher(serverClient, {
-    isSessionLiveDartApproved: () => play.isSessionLiveDartApproved,
-    approveSessionLiveDart: () => play.approveSessionLiveDart(),
+    isSessionLiveApproved: () => runPanel.isSessionLiveApproved,
+    approveSessionLive: () => runPanel.approveSessionLive(),
     configureFactory: (target) =>
-      play.configureLiveDartFactory(target, {
-        switchPlayToLive: false,
+      runPanel.configureLiveFactory(target, {
+        switchRunToLive: false,
       }),
   });
 
-  play.setDebugInDartHandler(async (req) => {
+  runPanel.setDebugInDartHandler(async (req) => {
     await debugLauncher.launch({
       target: req.target,
       input: req.input,
@@ -76,8 +76,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (dependencies.isOpen) {
       void dependencies.followSelection(target);
     }
-    if (play.isOpen) {
-      void play.followSelection(target);
+    if (runPanel.isOpen) {
+      void runPanel.followSelection(target);
     }
   });
 
@@ -92,8 +92,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (railroad.isOpen) {
       void railroad.followSelection(target);
     }
-    if (play.isOpen) {
-      void play.followSelection(target);
+    if (runPanel.isOpen) {
+      void runPanel.followSelection(target);
     }
   });
 
@@ -125,7 +125,7 @@ export function activate(context: vscode.ExtensionContext): void {
     productionInspectorView,
     railroad,
     dependencies,
-    play,
+    runPanel,
     debugLauncher,
     mcpProvider,
     vscode.languages.registerCodeLensProvider(
@@ -145,8 +145,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (dependencies.isOpen) {
       void dependencies.followSelection(target);
     }
-    if (play.isOpen) {
-      void play.followSelection(target);
+    if (runPanel.isOpen) {
+      void runPanel.followSelection(target);
     }
   };
 
@@ -192,7 +192,7 @@ export function activate(context: vscode.ExtensionContext): void {
         grammarName: string;
         ruleName: string;
         span?: SpanPayload;
-        isMacro?: boolean;
+        isParametrized?: boolean;
       }) => {
         if (!payload) return;
         if (payload.span) {
@@ -203,7 +203,7 @@ export function activate(context: vscode.ExtensionContext): void {
           grammarName: payload.grammarName,
           ruleName: payload.ruleName,
         });
-        if (!payload.isMacro) {
+        if (!payload.isParametrized) {
           followSelectionInPanels({
             filePath: payload.filePath,
             grammarName: payload.grammarName,
@@ -265,7 +265,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // ---------------------------------------------------------------------------
-  // Railroad, Dependencies, Play, Production Inspector & Discovery commands
+  // Railroad, Dependencies, Run, Production Inspector & Discovery commands
   // ---------------------------------------------------------------------------
 
   context.subscriptions.push(
@@ -296,7 +296,7 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     ),
     vscode.commands.registerCommand(
-      'petitparser.openPlay',
+      'petitparser.openRun',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
         if (!target) {
@@ -305,7 +305,7 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
-        await play.open(target);
+        await runPanel.open(target);
       },
     ),
     vscode.commands.registerCommand(
@@ -318,45 +318,33 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           return;
         }
-        const sameFileAsPlay =
-          Boolean(play.currentFilePath) &&
-          path.resolve(play.currentFilePath) === path.resolve(target.filePath);
+        const sameFileAsRun =
+          Boolean(runPanel.currentFilePath) &&
+          path.resolve(runPanel.currentFilePath) ===
+            path.resolve(target.filePath);
         await debugLauncher.launch({
           target,
           promptForInput: true,
-          defaultInput: sameFileAsPlay ? play.currentInput : '',
+          defaultInput: sameFileAsRun ? runPanel.currentInput : '',
           optimized: false,
         });
       },
     ),
     vscode.commands.registerCommand(
-      'petitparser.generateSample',
+      'petitparser.configureLiveFactory',
       async (arg?: unknown) => {
         const target = resolveCommandTarget(arg, productionsProvider);
-        if (!target) {
-          void vscode.window.showInformationMessage(
-            'Open a Dart file importing package:petitparser first.',
-          );
-          return;
-        }
-        await play.openWithGeneratedSample(target);
+        await runPanel.configureLiveFactory(target ?? undefined);
       },
     ),
     vscode.commands.registerCommand(
-      'petitparser.configureLiveDartFactory',
-      async (arg?: unknown) => {
-        const target = resolveCommandTarget(arg, productionsProvider);
-        await play.configureLiveDartFactory(target ?? undefined);
-      },
-    ),
-    vscode.commands.registerCommand(
-      'petitparser.restartLiveDartRunner',
+      'petitparser.restartLiveRunner',
       async () => {
         if (serverClient.isRunning) {
-          await serverClient.disposeLiveDartRunners();
+          await serverClient.disposeLiveRunners();
         }
         void vscode.window.showInformationMessage(
-          'Warm Live Dart runners stopped; a fresh runner will start on the next Live Dart run.',
+          'Warm Live runners stopped; a fresh runner will start on the next Live run.',
         );
       },
     ),
@@ -453,7 +441,7 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       },
     ),
-    // Editor title toolbar & dropdown commands for Railroad, Dependencies, Play
+    // Editor title toolbar & dropdown commands for Railroad, Dependencies, Run
     vscode.commands.registerCommand('petitparser.railroad.showAllProductions', () =>
       railroad.setAllRules(true),
     ),
@@ -544,11 +532,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('petitparser.dependencies.resetZoom', () => {
       dependencies.resetZoom();
     }),
-    vscode.commands.registerCommand('petitparser.play.pin', () => {
-      play.setPinned(true);
+    vscode.commands.registerCommand('petitparser.run.pin', () => {
+      runPanel.setPinned(true);
     }),
-    vscode.commands.registerCommand('petitparser.play.unpin', async () => {
-      play.setPinned(false);
+    vscode.commands.registerCommand('petitparser.run.unpin', async () => {
+      runPanel.setPinned(false);
       await syncVisibleEditorNow();
     }),
   );
@@ -656,7 +644,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const updateActiveEditorState = async (
     editor: vscode.TextEditor | undefined,
   ): Promise<void> => {
-    // When focus moves to a Webview (Railroad / Dependencies / Play) or Output
+    // When focus moves to a Webview (Railroad / Dependencies / Run) or Output
     // panel, VS Code fires `onDidChangeActiveTextEditor(undefined)`. Preserve
     // the sidebar TreeViews as long as a PetitParser editor remains visible.
     if (!editor) {
@@ -713,8 +701,8 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!isPetitParser) {
         diagnostics.clearForFile(filePath);
       }
-      const watchedByPlay = play.isWatchingFile(filePath);
-      if (!isPetitParser && !watchedByPlay) return;
+      const watchedByRun = runPanel.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByRun) return;
 
       const existingTimer = overlayTimers.get(filePath);
       if (existingTimer) clearTimeout(existingTimer);
@@ -744,7 +732,7 @@ export function activate(context: vscode.ExtensionContext): void {
                   dependencies.refreshIfShowing(filePath),
                 ]);
               }
-              await play.notifyDocumentChanged(filePath);
+              await runPanel.notifyDocumentChanged(filePath);
             } catch {
               // Transient edit errors are ignored until next keystroke.
             }
@@ -762,8 +750,8 @@ export function activate(context: vscode.ExtensionContext): void {
         overlayTimers.delete(filePath);
       }
       const isPetitParser = looksLikePetitParserDart(doc.getText());
-      const watchedByPlay = play.isWatchingFile(filePath);
-      if (!isPetitParser && !watchedByPlay) {
+      const watchedByRun = runPanel.isWatchingFile(filePath);
+      if (!isPetitParser && !watchedByRun) {
         void serverClient.removeOverlay(filePath);
         return;
       }
@@ -785,7 +773,7 @@ export function activate(context: vscode.ExtensionContext): void {
             dependencies.refreshIfShowing(filePath),
           ]);
         }
-        await play.notifyDocumentSaved(filePath);
+        await runPanel.notifyDocumentSaved(filePath);
       });
     }),
 
@@ -819,16 +807,16 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       }
       if (
-        event.affectsConfiguration('petitparser.play') ||
-        event.affectsConfiguration('petitparser.liveDart')
+        event.affectsConfiguration('petitparser.run') ||
+        event.affectsConfiguration('petitparser.live')
       ) {
-        void play.notifyConfigurationChanged();
+        void runPanel.notifyConfigurationChanged();
       }
     }),
 
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       void onboarding.maybePromptForOnboarding();
-      play.notifyWorkspaceTrustChanged();
+      runPanel.notifyWorkspaceTrustChanged();
     }),
 
     {

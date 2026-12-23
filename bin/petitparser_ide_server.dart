@@ -14,7 +14,7 @@ Future<void> main(List<String> args) async {
       help: 'Run in MCP stdio server mode instead of IDE JSON-RPC mode.',
     )
     ..addFlag(
-      'allow-live-dart',
+      'allow-live',
       negatable: false,
       help:
           'Allow mode="live" execution in --mcp mode (trusted workspaces '
@@ -68,7 +68,7 @@ Future<void> main(List<String> args) async {
     final mcpServer = PetitParserMcpServer.fromStreamChannel(
       channel,
       idleTimeout: idleTimeout,
-      allowLiveDart: results.flag('allow-live-dart'),
+      allowLive: results.flag('allow-live'),
     );
     await mcpServer.done;
     await mcpServer.shutdown();

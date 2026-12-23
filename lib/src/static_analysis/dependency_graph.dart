@@ -651,6 +651,181 @@ final class FastLayeredLayout<V> extends GraphLayout<V> {
   }
 }
 
+/// Compact stress-majorization layout tuned for rectangular production labels.
+///
+/// Upstream [StressLayout] scales its step length by `avgExtent + vertexDistance`
+/// multiplied by `sqrt(2 * n) / maxGraphDist`, which inflates distances for wide
+/// rectangular rule nodes and low-diameter grammars. This wrapper preserves the
+/// organic SMACOF geometry, rescales adjacent edge lengths to match the compact
+/// density of [FastLayeredLayout], [TreeLayout], and [RadialLayout], and
+/// resolves remaining box/edge overlaps with clean clearance.
+final class _CompactStressLayout<V> extends GraphLayout<V> {
+  const _CompactStressLayout({
+    this.removeOverlaps = true,
+    this.horizontalGap = 28.0,
+    this.verticalCompression = 0.72,
+    this.overlapPadding = 14.0,
+  });
+
+  final bool removeOverlaps;
+  final double horizontalGap;
+  final double verticalCompression;
+  final double overlapPadding;
+
+  @override
+  LayoutResult<V> layoutComponent(LayoutInput<V> input) {
+    final vertices = input.vertices;
+    if (vertices.isEmpty) return LayoutResult.empty<V>();
+    if (vertices.length == 1) {
+      final v = vertices.single;
+      return LayoutResult<V>(
+        positions: {v: const LayoutPoint(0, 0)},
+        vertexSizes: {v: input.sizeOf(v)},
+      );
+    }
+
+    final raw = StressLayout<V>(vertexDistance: 16.0).layoutComponent(input);
+
+    // Measure raw center-to-center lengths of all connected undirected edges.
+    final indexByVertex = <V, int>{
+      for (var i = 0; i < vertices.length; i++) vertices[i]: i,
+    };
+    final edgeLengths = <double>[];
+    final seenEdges = <(int, int)>{};
+    for (var ui = 0; ui < vertices.length; ui++) {
+      final u = vertices[ui];
+      final pu = raw.positions[u];
+      if (pu == null) continue;
+      for (final v in input.neighboursOf(u)) {
+        final vi = indexByVertex[v];
+        if (vi == null || vi == ui) continue;
+        final pv = raw.positions[v];
+        if (pv == null) continue;
+        final pair = ui < vi ? (ui, vi) : (vi, ui);
+        if (!seenEdges.add(pair)) continue;
+        final dx = pv.x - pu.x;
+        final dy = pv.y - pu.y;
+        final dist = math.sqrt(dx * dx + dy * dy);
+        if (dist > 1e-3) {
+          edgeLengths.add(dist);
+        }
+      }
+    }
+
+    var scaled = raw;
+    if (edgeLengths.isNotEmpty) {
+      edgeLengths.sort();
+      final medianLength = edgeLengths[edgeLengths.length ~/ 2];
+
+      var totalW = 0.0;
+      var totalH = 0.0;
+      for (final v in vertices) {
+        final sz = input.sizeOf(v);
+        totalW += sz.width;
+        totalH += sz.height;
+      }
+      final avgW = totalW / vertices.length;
+      final avgH = totalH / vertices.length;
+      // Target median center-to-center distance matching layered/tree density
+      // for wide horizontal production boxes.
+      final targetLength = math.max(
+        avgW * 0.72 + avgH * 0.28 + horizontalGap,
+        92.0,
+      );
+
+      final scaleX = (targetLength / medianLength).clamp(0.05, 1.0);
+      final scaleY = scaleX * verticalCompression;
+
+      var cx = 0.0;
+      var cy = 0.0;
+      for (final pt in raw.positions.values) {
+        cx += pt.x;
+        cy += pt.y;
+      }
+      cx /= raw.positions.length;
+      cy /= raw.positions.length;
+
+      scaled = raw.transform(
+        (_, pt) =>
+            LayoutPoint(cx + (pt.x - cx) * scaleX, cy + (pt.y - cy) * scaleY),
+      );
+    }
+
+    if (removeOverlaps) {
+      scaled = scaled.removeOverlaps(input, padding: overlapPadding);
+    } else {
+      // Even above the full vertex-edge overlap cutoff, run fast O(N log N)
+      // sweep-line vertex-vertex separation so rescaled large graphs never
+      // stack boxes on top of each other.
+      scaled = _removeVertexOverlaps(scaled, input, padding: overlapPadding);
+    }
+    return scaled;
+  }
+
+  static LayoutResult<V> _removeVertexOverlaps<V>(
+    LayoutResult<V> layout,
+    LayoutInput<V> input, {
+    required double padding,
+    int maxPasses = 120,
+  }) {
+    if (layout.positions.length <= 1) return layout;
+    final vertices = layout.positions.keys.toList();
+    final n = vertices.length;
+    final current = Map<V, LayoutPoint>.of(layout.positions);
+    final sizes = <V, LayoutSize>{for (final v in vertices) v: input.sizeOf(v)};
+    var maxW = 0.0;
+    for (final sz in sizes.values) {
+      if (sz.width > maxW) maxW = sz.width;
+    }
+
+    for (var pass = 0; pass < maxPasses; pass++) {
+      var hadOverlap = false;
+      vertices.sort((a, b) => current[a]!.x.compareTo(current[b]!.x));
+      final snapX = [for (final v in vertices) current[v]!.x];
+      for (var i = 0; i < n; i++) {
+        final u = vertices[i];
+        final szU = sizes[u]!;
+        final maxReachX = (szU.width + maxW) / 2.0 + padding;
+        for (var j = i + 1; j < n; j++) {
+          if (snapX[j] - snapX[i] >= maxReachX) break;
+          final v = vertices[j];
+          final posU = current[u]!;
+          final posV = current[v]!;
+          final szV = sizes[v]!;
+          final minDistX = (szU.width + szV.width) / 2.0 + padding;
+          final dx = posV.x - posU.x;
+          if (dx.abs() >= minDistX) continue;
+          final minDistY = (szU.height + szV.height) / 2.0 + padding;
+          final dy = posV.y - posU.y;
+          if (dy.abs() < minDistY) {
+            hadOverlap = true;
+            final overlapX = minDistX - dx.abs();
+            final overlapY = minDistY - dy.abs();
+            if (overlapX < overlapY) {
+              final shift = overlapX / 2.0 + 0.05;
+              final sign = dx >= 0 ? 1.0 : -1.0;
+              current[u] = posU.translate(-sign * shift, 0);
+              current[v] = posV.translate(sign * shift, 0);
+            } else {
+              final shift = overlapY / 2.0 + 0.05;
+              final sign = dy >= 0 ? 1.0 : -1.0;
+              current[u] = posU.translate(0, -sign * shift);
+              current[v] = posV.translate(0, sign * shift);
+            }
+          }
+        }
+      }
+      if (!hadOverlap) break;
+    }
+
+    return LayoutResult<V>(
+      positions: current,
+      edgeRoutes: layout.edgeRoutes,
+      vertexSizes: layout.vertexSizes,
+    );
+  }
+}
+
 /// Theme-aware SVG renderer for [DependencyGraphModel].
 ///
 /// Zero inline hex colors are emitted anywhere in the SVG — including
@@ -766,12 +941,16 @@ abstract final class DependencyGraphSvgRenderer {
     };
 
     final root = model.focusRuleKey ?? model.startRuleKey;
+    final removeOverlaps =
+        layoutKind != DependencyGraphLayoutKind.layered &&
+        layoutKind != DependencyGraphLayoutKind.stress &&
+        model.nodes.length <= _overlapRemovalCutoff;
     final GraphLayout<RuleKey> strategy = switch (layoutKind) {
       DependencyGraphLayoutKind.layered => FastLayeredLayout<RuleKey>(
         preferredRoot: root,
       ),
-      DependencyGraphLayoutKind.stress => const StressLayout<RuleKey>(
-        vertexDistance: 90.0,
+      DependencyGraphLayoutKind.stress => _CompactStressLayout<RuleKey>(
+        removeOverlaps: model.nodes.length <= _overlapRemovalCutoff,
       ),
       DependencyGraphLayoutKind.tree => TreeLayout<RuleKey>(
         roots: root == null ? null : [root],
@@ -784,10 +963,6 @@ abstract final class DependencyGraphSvgRenderer {
         vertexDistance: 28.0,
       ),
     };
-
-    final removeOverlaps =
-        layoutKind != DependencyGraphLayoutKind.layered &&
-        model.nodes.length <= _overlapRemovalCutoff;
 
     final layoutResult = graph.layout(
       strategy,

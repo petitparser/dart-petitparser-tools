@@ -40,7 +40,7 @@ export interface RpcProcessOptions {
  * with `petitparser_ide_server`.
  *
  * Uses exact UTF-8 byte lengths (`Buffer.byteLength`) for both encoding and
- * decoding so multibyte Unicode source buffers and Play inputs never
+ * decoding so multibyte Unicode source buffers and Run inputs never
  * desync message framing.
  */
 export class JsonRpcProcessClient extends EventEmitter {

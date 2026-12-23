@@ -1,7 +1,7 @@
 import type {
-  PlayBacktrackHotspotPayload,
-  PlayDebugStepPayload,
-  PlayHeatmapSegmentPayload,
+  RunBacktrackHotspotPayload,
+  RunDebugStepPayload,
+  RunHeatmapSegmentPayload,
 } from '../types';
 import { computeHeatmapLevel } from './canvasController';
 
@@ -67,7 +67,7 @@ export function offsetToLineColumn(
  * at that position so repeated clicks inspect every alternative failure stack.
  */
 export function findFarthestFailureStepIndex(
-  steps: readonly PlayDebugStepPayload[],
+  steps: readonly RunDebugStepPayload[],
   currentIndex: number | null,
   farthestFailurePosition?: number,
 ): number | null {
@@ -123,8 +123,8 @@ export function findFarthestFailureStepIndex(
  * to the highest `visitCount > 1` revisit or hotspot offset.
  */
 export function findWorstBacktrackCliff(
-  steps: readonly PlayDebugStepPayload[],
-  hotspots?: readonly PlayBacktrackHotspotPayload[],
+  steps: readonly RunDebugStepPayload[],
+  hotspots?: readonly RunBacktrackHotspotPayload[],
 ): BacktrackCliffMatch | null {
   if (steps.length === 0) return null;
 
@@ -193,48 +193,12 @@ export function findWorstBacktrackCliff(
 }
 
 /**
- * Steps forward or backward from `currentIndex` to the next rule breakpoint
- * entry (`phase === 'enter'`) whose `ruleName` or `label` is in
- * `breakpointProductions`.
- */
-export function findNextBreakpointStepIndex(
-  steps: readonly PlayDebugStepPayload[],
-  currentIndex: number | null,
-  breakpointRules: ReadonlySet<string>,
-  direction: 'forward' | 'backward',
-): number | null {
-  if (steps.length === 0 || breakpointRules.size === 0) return null;
-
-  const matches = (step: PlayDebugStepPayload): boolean => {
-    if (step.phase !== 'enter') return false;
-    return (
-      (step.ruleName !== undefined && breakpointRules.has(step.ruleName)) ||
-      breakpointRules.has(step.label)
-    );
-  };
-
-  if (direction === 'forward') {
-    const start = currentIndex === null ? 0 : currentIndex + 1;
-    for (let i = Math.max(0, start); i < steps.length; i++) {
-      if (matches(steps[i])) return i;
-    }
-    return null;
-  }
-
-  const start = currentIndex === null ? steps.length - 1 : currentIndex - 1;
-  for (let i = Math.min(steps.length - 1, start); i >= 0; i--) {
-    if (matches(steps[i])) return i;
-  }
-  return null;
-}
-
-/**
  * Finds the chronological debug step corresponding to a Trace tree node `id`
  * (preferring its `exit` event so its full matched/failed range and result are
  * visible immediately, falling back to `enter`).
  */
 export function findStepIndexForTraceId(
-  steps: readonly PlayDebugStepPayload[],
+  steps: readonly RunDebugStepPayload[],
   traceId: number,
 ): number | null {
   let enterFallback: number | null = null;
@@ -251,7 +215,7 @@ export function findStepIndexForTraceId(
  * chart) to the nearest index in `steps` via binary search.
  */
 export function findNearestStepIndexForProgressStep(
-  steps: readonly PlayDebugStepPayload[],
+  steps: readonly RunDebugStepPayload[],
   targetParserStep: number,
 ): number | null {
   if (steps.length === 0) return null;
@@ -292,14 +256,34 @@ export function mapProgressXToStep(
 }
 
 /**
- * Combines the sample `input`, backtrack `heatmap`, and current time-travel
+ * Maps a pointer `clientX` inside a `preserveAspectRatio="xMidYMid meet"` SVG
+ * bounding box back to viewBox X coordinates (accurately handling letterboxing
+ * when the container aspect ratio differs from `vbW / vbH`).
+ */
+export function clientXToProgressSvgX(
+  clientX: number,
+  rect: { left: number; width: number; height: number },
+  vbW: number,
+  vbH: number,
+): number {
+  if (rect.width <= 0 || rect.height <= 0 || vbW <= 0 || vbH <= 0) {
+    return 0;
+  }
+  const scale = Math.min(rect.width / vbW, rect.height / vbH);
+  const renderedWidth = vbW * scale;
+  const offsetX = (rect.width - renderedWidth) / 2;
+  return (clientX - rect.left - offsetX) / scale;
+}
+
+/**
+ * Combines the `input`, backtrack `heatmap`, and current time-travel
  * `activeStep` into lossless, non-overlapping character runs carrying heatmap
  * intensity, matched/failed/active range highlighting, and cursor caret placement.
  */
 export function buildSynchronizedInputSegments(
   input: string,
-  heatmap: readonly PlayHeatmapSegmentPayload[],
-  activeStep: PlayDebugStepPayload,
+  heatmap: readonly RunHeatmapSegmentPayload[],
+  activeStep: RunDebugStepPayload,
 ): SynchronizedInputView {
   const len = input.length;
   const cursorOffset = Math.max(0, Math.min(activeStep.position, len));

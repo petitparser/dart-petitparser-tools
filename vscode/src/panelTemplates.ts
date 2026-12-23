@@ -42,15 +42,16 @@ export function buildDependenciesHtml(params: PanelTemplateParams): string {
   });
 }
 
-export function buildPlayHtml(params: PanelTemplateParams): string {
+export function buildRunHtml(params: PanelTemplateParams): string {
   const extraCss = `
 body {
-  overflow-y: auto;
+  overflow: hidden;
 }
 main.pp-main {
-  min-height: 200px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
-header.pp-play-header {
+header.pp-run-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -61,7 +62,7 @@ header.pp-play-header {
   background: var(--pp-panel-bg);
   flex: none;
 }
-.pp-play-header-group {
+.pp-run-header-group {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -146,6 +147,8 @@ header.pp-play-header {
   transform: translateX(13px);
   background: var(--vscode-button-foreground, #ffffff);
 }
+
+/* Shared Input Box with Synchronized Backdrop Highlighting */
 .pp-input-area {
   padding: 6px 12px 7px;
   border-bottom: 1px solid var(--pp-border);
@@ -182,21 +185,125 @@ header.pp-play-header {
   padding-bottom: 0;
   gap: 6px;
 }
-#play-generated,
-#play-history {
-  max-width: 170px;
+#run-history {
+  max-width: 180px;
 }
-#play-input {
-  width: 100%;
-  min-height: 48px;
-  height: 58px;
-  max-height: 160px;
-  resize: vertical;
+.pp-input-editor {
+  position: relative;
+  border: 1px solid var(--vscode-input-border, var(--pp-border));
+  border-radius: 3px;
+  background: var(--vscode-input-background, #ffffff);
+  overflow: hidden;
+}
+.pp-input-editor:focus-within {
+  border-color: var(--pp-accent);
+  outline: 1px solid var(--pp-accent);
+}
+.pp-input-backdrop,
+#run-input {
   font-family: var(--pp-font-mono);
   font-size: 12px;
-  line-height: 1.45;
-  padding: 5px 8px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-indent: 0;
+  tab-size: 2;
+  padding: 6px 8px;
+  margin: 0;
+  border: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
+.pp-input-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: transparent;
+  background: transparent;
+  user-select: none;
+  scrollbar-color: transparent transparent;
+}
+.pp-input-backdrop::-webkit-scrollbar {
+  background: transparent;
+}
+.pp-input-backdrop::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+#run-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  height: 62px;
+  max-height: 180px;
+  resize: vertical;
+  background: transparent;
+  color: var(--vscode-input-foreground, var(--pp-fg));
+  caret-color: var(--vscode-editorCursor-foreground, var(--pp-fg));
+  outline: none;
+}
+.pp-hl-matched {
+  background: color-mix(in srgb, var(--pp-success) 20%, transparent);
+  box-shadow: inset 0 -2px 0 var(--pp-success);
+}
+.pp-hl-trailing {
+  background: color-mix(in srgb, var(--pp-warning) 20%, transparent);
+  box-shadow: inset 0 -2px 0 var(--pp-warning);
+}
+.pp-hl-fail {
+  background: color-mix(in srgb, var(--pp-danger) 28%, transparent);
+  box-shadow: inset 0 -2px 0 var(--pp-danger);
+}
+.pp-hl-fail-eof {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: text-bottom;
+}
+.pp-hl-fail-eof::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: -2px;
+  width: 3px;
+  border-radius: 1px;
+  background: var(--pp-danger);
+}
+.pp-hl-active {
+  background: color-mix(in srgb, var(--pp-accent) 20%, transparent);
+  box-shadow: inset 0 -2px 0 var(--pp-accent);
+}
+.pp-input-caret {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: text-bottom;
+}
+.pp-input-caret::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--pp-accent);
+}
+.pp-heat-1 { background: color-mix(in srgb, var(--pp-warning) 18%, transparent); }
+.pp-heat-2 { background: color-mix(in srgb, var(--pp-warning) 35%, transparent); }
+.pp-heat-3 { background: color-mix(in srgb, var(--pp-danger) 30%, transparent); }
+.pp-heat-4 { background: color-mix(in srgb, var(--pp-danger) 50%, transparent); }
+
+/* Summary Strip & Tablist */
 .pp-summary-strip {
   display: flex;
   align-items: center;
@@ -209,13 +316,13 @@ header.pp-play-header {
   font-size: 12px;
   flex: none;
 }
-.pp-play-tablist {
+.pp-run-tablist {
   background: var(--pp-panel-bg);
   border-bottom: 1px solid var(--pp-border);
   padding: 0 8px;
   flex: none;
 }
-.pp-play-tablist [role="tab"] {
+.pp-run-tablist [role="tab"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -249,31 +356,72 @@ header.pp-play-header {
   gap: 6px;
   flex: none;
 }
-.pp-section-card {
-  border: 1px solid var(--pp-border);
-  border-radius: 5px;
-  padding: 10px 12px;
-  margin-top: 10px;
-  background: var(--pp-panel-bg);
+
+/* Result Tab: Full-Height Value Area (Text & Tree Views) */
+.pp-result-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  overflow: hidden;
 }
-.pp-section-card:first-child {
-  margin-top: 0;
-}
-.pp-section-heading {
+.pp-result-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 0 8px 0;
+  flex-wrap: wrap;
+  flex: none;
+}
+.pp-result-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp-result-value-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  margin: 0;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  background: var(--pp-surface-bg);
+  font-family: var(--pp-font-mono);
   font-size: 12px;
-  font-weight: 600;
-  color: var(--pp-heading-fg);
+  line-height: 1.5;
+}
+pre.pp-result-value-fill {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .pp-result-heading {
-  margin: 0 0 8px 0;
+  margin: 0 0 6px 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--pp-heading-fg);
+}
+.pp-result-details {
+  flex: none;
+  border: 1px solid var(--pp-border);
+  border-radius: 5px;
+  background: var(--pp-panel-bg);
+  padding: 6px 10px;
+  max-height: 45%;
+  overflow: auto;
+}
+.pp-result-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pp-heading-fg);
+  list-style: disclosure-closed;
+}
+.pp-result-details[open] > summary {
+  list-style: disclosure-open;
+  margin-bottom: 6px;
 }
 .pp-slice-box {
   font-family: var(--pp-font-mono);
@@ -283,21 +431,9 @@ header.pp-play-header {
   border: 1px solid var(--pp-border);
   border-radius: 4px;
   background: var(--pp-surface-bg);
-  margin: 6px 0;
+  margin: 4px 0 0;
   font-size: 12px;
   line-height: 1.5;
-}
-.pp-slice-matched {
-  background: color-mix(in srgb, var(--pp-success) 20%, transparent);
-  border-bottom: 2px solid var(--pp-success);
-}
-.pp-slice-trailing {
-  background: color-mix(in srgb, var(--pp-warning) 20%, transparent);
-  border-bottom: 2px dashed var(--pp-warning);
-}
-.pp-slice-fail-pos {
-  background: color-mix(in srgb, var(--pp-danger) 28%, transparent);
-  border-bottom: 2px solid var(--pp-danger);
 }
 .pp-chip-list {
   display: flex;
@@ -316,10 +452,14 @@ header.pp-play-header {
 .pp-ast-key {
   color: var(--pp-accent);
   font-weight: 600;
+  white-space: nowrap;
+  flex: none;
 }
 .pp-ast-type {
   color: var(--pp-muted-fg);
   font-size: 11px;
+  white-space: nowrap;
+  flex: none;
 }
 .pp-muted-label {
   color: var(--pp-muted-fg);
@@ -327,7 +467,7 @@ header.pp-play-header {
   margin-top: 6px;
 }
 
-/* Sub-toolbar (e.g. Trace filter & expand/collapse) */
+/* Sub-toolbar (Trace filter & expand/collapse) */
 .pp-sub-toolbar {
   display: flex;
   align-items: center;
@@ -358,24 +498,30 @@ header.pp-play-header {
   font-variant-numeric: tabular-nums;
 }
 
-/* Clean VS Code-style Tree View (Trace & AST) */
+/* Clean VS Code-style Tree View (Trace & Value Tree) */
 .pp-trace-list {
   list-style: none;
   margin: 0;
   padding-left: 10px;
-  margin-left: 10px;
+  margin-left: 9px;
   border-left: 1px solid var(--pp-grid);
+  min-width: 0;
 }
 .pp-trace-list.pp-trace-root {
   padding-left: 0;
   margin-left: 0;
   border-left: 0;
-  min-width: max-content;
+  width: 100%;
+  min-width: 0;
+}
+.pp-trace-list > li {
+  min-width: 0;
 }
 .pp-trace-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   min-height: 24px;
   padding: 1px 6px 1px 2px;
   border-radius: 3px;
@@ -425,89 +571,72 @@ header.pp-play-header {
   height: 18px;
   flex: none;
 }
-.pp-bp-gutter {
-  position: relative;
+
+/* Compact Custom Square Status Icons (OK / FAIL / ABORT / ENTER) */
+.pp-status-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 14px;
-  height: 18px;
-  min-width: 14px;
-  min-height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
+  height: 14px;
   flex: none;
 }
-.pp-bp-gutter:hover:not(:disabled) {
-  background: transparent;
-}
-.pp-bp-gutter::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--pp-danger);
-  opacity: 0;
-  transform: scale(0.75);
-  transition: opacity 0.12s ease, transform 0.12s ease;
-}
-.pp-trace-row:hover .pp-bp-gutter::before,
-.pp-bp-gutter:focus-visible::before {
-  opacity: 0.32;
-  transform: scale(0.95);
-}
-.pp-bp-gutter:hover::before {
-  opacity: 0.7;
-  transform: scale(1);
-}
-.pp-bp-gutter.pp-bp-active::before {
-  opacity: 1;
-  transform: scale(1);
-}
-.pp-bp-spacer {
-  display: inline-block;
+.pp-status-icon svg {
+  display: block;
   width: 14px;
-  height: 18px;
-  flex: none;
+  height: 14px;
 }
-.pp-status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: var(--pp-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  flex: none;
+.pp-status-icon-ok .pp-si-box {
+  fill: color-mix(in srgb, var(--pp-success) 16%, transparent);
+  stroke: var(--pp-success);
 }
-.pp-status-ok {
-  background: color-mix(in srgb, var(--pp-success) 16%, transparent);
-  color: var(--pp-success);
+.pp-status-icon-ok .pp-si-glyph {
+  stroke: var(--pp-success);
 }
-.pp-status-fail {
-  background: color-mix(in srgb, var(--pp-danger) 16%, transparent);
-  color: var(--pp-danger);
+.pp-status-icon-fail .pp-si-box {
+  fill: color-mix(in srgb, var(--pp-danger) 16%, transparent);
+  stroke: var(--pp-danger);
 }
-.pp-status-warn {
-  background: color-mix(in srgb, var(--pp-warning) 18%, transparent);
-  color: var(--pp-warning);
+.pp-status-icon-fail .pp-si-glyph {
+  stroke: var(--pp-danger);
 }
-.pp-status-enter {
-  background: color-mix(in srgb, var(--pp-accent) 16%, transparent);
-  color: var(--pp-accent);
+.pp-status-icon-warn .pp-si-box {
+  fill: color-mix(in srgb, var(--pp-warning) 18%, transparent);
+  stroke: var(--pp-warning);
 }
+.pp-status-icon-warn .pp-si-glyph {
+  stroke: var(--pp-warning);
+}
+.pp-status-icon-enter .pp-si-box {
+  fill: color-mix(in srgb, var(--pp-accent) 16%, transparent);
+  stroke: var(--pp-accent);
+}
+.pp-status-icon-enter .pp-si-glyph {
+  stroke: var(--pp-accent);
+}
+
 .pp-trace-label {
   font-family: var(--pp-font-mono);
   color: var(--pp-fg);
   white-space: nowrap;
+  flex: none;
 }
 .pp-trace-label-rule {
   font-weight: 600;
+}
+.pp-trace-detail {
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  color: var(--pp-muted-fg);
+  font-variant-numeric: tabular-nums;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-trace-detail-fail {
+  color: var(--pp-danger);
 }
 .pp-trace-meta {
   font-family: var(--pp-font-mono);
@@ -516,75 +645,68 @@ header.pp-play-header {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.pp-trace-val {
-  font-family: var(--pp-font-mono);
-  font-size: 11px;
-  color: var(--pp-muted-fg);
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 260px;
-}
-.pp-trace-fail {
-  font-size: 11px;
-  color: var(--pp-danger);
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 280px;
-}
 .pp-trace-src {
   margin-inline-start: auto;
-  padding-inline-start: 8px;
+  padding-inline-start: 6px;
   flex: none;
 }
 
-/* Backtrack heatmap */
-.pp-backtrack-heat-section {
-  position: sticky;
-  left: 0;
-  padding: 10px 12px 12px;
-  border-bottom: 1px solid var(--pp-border);
-  background: var(--pp-surface-bg);
+/* Diagnose production stack */
+.pp-diag-stack {
+  white-space: nowrap;
 }
-.pp-sub-heading {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--pp-muted-fg);
-  margin-bottom: 6px;
-}
-.pp-heatmap-box {
-  font-family: var(--pp-font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  padding: 8px 10px;
-  border: 1px solid var(--pp-border);
-  border-radius: 4px;
-  background: var(--pp-panel-bg);
-  line-height: 1.6;
-}
-.pp-heat-1 { background: color-mix(in srgb, var(--pp-warning) 18%, transparent); }
-.pp-heat-2 { background: color-mix(in srgb, var(--pp-warning) 35%, transparent); }
-.pp-heat-3 { background: color-mix(in srgb, var(--pp-danger) 30%, transparent); }
-.pp-heat-4 { background: color-mix(in srgb, var(--pp-danger) 50%, transparent); }
 
-/* Debug Tab (Time-Travel Debugger + Integrated Progress Chart) */
+/* Profile Tab Responsive Bar Chart Column */
+#run-content-profile {
+  container-type: inline-size;
+}
+.pp-profile-chart-col {
+  display: none;
+}
+@container (min-width: 620px) {
+  .pp-profile-chart-col {
+    display: table-cell;
+    width: 130px;
+    min-width: 110px;
+  }
+}
+@container (min-width: 800px) {
+  .pp-profile-chart-col {
+    width: 180px;
+  }
+}
+.pp-profile-bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+.pp-bar-track {
+  fill: color-mix(in srgb, var(--pp-fg) 9%, transparent);
+}
+.pp-bar-ok {
+  fill: var(--pp-success);
+}
+.pp-bar-fail {
+  fill: var(--pp-danger);
+}
+.pp-bar-other {
+  fill: var(--pp-warning);
+}
+
+/* Debug Tab (Time-Travel Debugger + Non-Scrolling Progress Chart) */
 .pp-debug-scroll {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .pp-dbg-workspace {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  flex: none;
 }
 .pp-dbg-card {
   border: 1px solid var(--pp-border);
@@ -593,7 +715,12 @@ header.pp-play-header {
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+.pp-dbg-progress-card {
+  flex: 1 1 0;
+  min-height: 80px;
+  overflow: hidden;
 }
 .pp-dbg-row {
   display: flex;
@@ -641,48 +768,6 @@ header.pp-play-header {
   gap: 8px;
   flex-wrap: wrap;
 }
-.pp-dbg-input-box {
-  font-family: var(--pp-font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  padding: 8px 10px;
-  border: 1px solid var(--pp-border);
-  border-radius: 4px;
-  background: var(--pp-surface-bg);
-  max-height: 110px;
-  overflow: auto;
-  line-height: 1.55;
-}
-.pp-dbg-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 1.15em;
-  vertical-align: text-bottom;
-  background: var(--pp-accent);
-  margin: 0 1px 0 -1px;
-  border-radius: 1px;
-}
-.pp-dbg-range-matched {
-  outline: 1px solid var(--pp-success);
-  border-bottom: 2px solid var(--pp-success);
-}
-.pp-dbg-range-matched:not([class*="pp-heat-"]) {
-  background: color-mix(in srgb, var(--pp-success) 22%, transparent);
-}
-.pp-dbg-range-failed {
-  outline: 1px solid var(--pp-danger);
-  border-bottom: 2px solid var(--pp-danger);
-}
-.pp-dbg-range-failed:not([class*="pp-heat-"]) {
-  background: color-mix(in srgb, var(--pp-danger) 24%, transparent);
-}
-.pp-dbg-range-active {
-  border-bottom: 2px solid var(--pp-accent);
-}
-.pp-dbg-range-active:not([class*="pp-heat-"]) {
-  background: color-mix(in srgb, var(--pp-accent) 20%, transparent);
-}
 .pp-dbg-stack {
   display: flex;
   align-items: center;
@@ -693,11 +778,10 @@ header.pp-play-header {
 .pp-dbg-frame {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   font-family: var(--pp-font-mono);
   font-size: 11px;
-  padding: 2px 7px;
-  min-height: 24px;
+  padding: 1px 6px;
+  min-height: 20px;
   border: 1px solid var(--pp-border);
   border-radius: 3px;
   background: var(--pp-surface-bg);
@@ -706,43 +790,6 @@ header.pp-play-header {
 .pp-dbg-frame-top {
   border-color: var(--pp-accent);
   font-weight: 600;
-}
-.pp-dbg-frame-bp {
-  border-color: var(--pp-danger);
-}
-.pp-dbg-frame-bp::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--pp-danger);
-  flex: none;
-}
-.pp-dbg-bp-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--pp-font-mono);
-  font-size: 11px;
-  padding: 1px 7px;
-  min-height: 24px;
-  border: 1px solid var(--pp-danger);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pp-danger) 14%, transparent);
-  color: var(--pp-fg);
-}
-.pp-bp-dot-inline {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--pp-danger);
-  flex: none;
-}
-.pp-bp-chip-x {
-  opacity: 0.7;
-  font-weight: 700;
-  line-height: 1;
 }
 .pp-dbg-fail-text {
   color: var(--pp-danger);
@@ -755,13 +802,20 @@ header.pp-play-header {
   font-size: 12px;
 }
 .pp-progress-wrap {
-  overflow: auto;
-  max-height: 200px;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .pp-progress-wrap svg {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
 }
 .pp-progress-scrubbable {
   cursor: crosshair;
@@ -771,11 +825,20 @@ header.pp-play-header {
   font-size: 11px;
   white-space: nowrap;
 }
+.pp-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pp-heading-fg);
+}
 @media (forced-colors: active) {
   .pp-switch-thumb,
-  .pp-bp-dot-inline,
-  .pp-bp-gutter.pp-bp-active::before,
-  .pp-dbg-frame-bp::before {
+  .pp-input-caret::after,
+  .pp-hl-fail-eof::after {
     background: CanvasText;
     border: 1px solid CanvasText;
   }
@@ -787,154 +850,135 @@ header.pp-play-header {
 `;
 
   const bodyHtml = `
-<header class="pp-play-header">
-  <div class="pp-play-header-group">
+<header class="pp-run-header">
+  <div class="pp-run-header-group">
     <div class="pp-mode-switch" role="radiogroup" aria-label="Execution mode">
-      <button type="button" role="radio" id="play-mode-static" class="pp-mode-btn" aria-checked="true" title="Safe instant Static Mode (no project Dart code execution)">Static</button>
-      <button type="button" role="radio" id="play-mode-live" class="pp-mode-btn" aria-checked="false" title="Live Dart Mode (executes real .map/.where/custom Parser code in a trusted workspace)">Live Dart</button>
+      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Static mode: safe, instant symbolic execution without running project Dart code. Dynamic parsers and .map()/.where() actions are skipped.">Static</button>
+      <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Live mode: compiles and executes your project's real Dart parser (including .map(), .where(), and custom Parser subclasses) in a warm runner. Requires a trusted workspace.">Live</button>
     </div>
-    <span id="play-mode-badge" class="pp-badge" hidden></span>
-    <button type="button" role="switch" id="play-labeled-only" class="pp-switch" aria-checked="true" title="Show only labeled productions in trace, profile, and debug steps">
+    <span id="run-mode-badge" class="pp-badge" hidden></span>
+    <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Show only labeled productions in trace, profile, and debug steps">
       <span class="pp-switch-track" aria-hidden="true"><span class="pp-switch-thumb"></span></span>
       <span>Labeled only</span>
     </button>
   </div>
-  <div class="pp-play-header-group">
-    <button type="button" id="play-run" class="pp-primary" title="Run parser (Ctrl/Cmd+Enter)">Run</button>
-    <button type="button" id="play-debug-dart" title="Launch native Dart breakpoint debugging with the current input">Debug in Dart</button>
+  <div class="pp-run-header-group">
+    <button type="button" id="run-execute" class="pp-primary" title="Run parser (Ctrl/Cmd+Enter)">Run</button>
+    <button type="button" id="run-debug-dart" title="Launch native Dart breakpoint debugging with the current input">Debug in Dart</button>
   </div>
 </header>
 
-<section class="pp-input-area" aria-label="Sample input">
+<section class="pp-input-area" aria-label="Parser input">
   <div class="pp-input-header">
     <div class="pp-input-label-group">
-      <label for="play-input">Input</label>
-      <span id="play-input-meta" class="pp-input-meta">0 chars</span>
+      <label for="run-input">Input</label>
+      <span id="run-input-meta" class="pp-input-meta">0 chars</span>
     </div>
     <div class="pp-toolbar pp-input-toolbar">
-      <button type="button" id="play-generate" title="Generate sample inputs for the current parser">Generate</button>
-      <span class="pp-field" id="play-generated-wrap" hidden>
-        <select id="play-generated" aria-label="Generated samples"></select>
-      </span>
-      <select id="play-history" aria-label="Recent sample inputs" disabled>
+      <select id="run-history" aria-label="Recent inputs" disabled>
         <option value="">History...</option>
       </select>
-      <button type="button" id="play-clear" disabled>Clear</button>
+      <button type="button" id="run-clear" disabled>Clear</button>
     </div>
   </div>
-  <textarea id="play-input" spellcheck="false" placeholder="Type sample input to parse (Ctrl/Cmd+Enter to run)..."></textarea>
+  <div class="pp-input-editor" id="run-input-editor">
+    <div class="pp-input-backdrop" id="run-input-backdrop" aria-hidden="true"></div>
+    <textarea id="run-input" spellcheck="false" placeholder="Type input to parse (Ctrl/Cmd+Enter to run)..."></textarea>
+  </div>
 </section>
 
-<div id="play-live-notice" class="pp-banner pp-banner-warning pp-banner-row" hidden></div>
-<div id="play-transparency" class="pp-banner pp-banner-warning" hidden></div>
-<div id="play-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
-<div id="play-summary" class="pp-summary-strip" aria-live="polite">Ready</div>
+<div id="run-live-notice" class="pp-banner pp-banner-warning pp-banner-row" hidden></div>
+<div id="run-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
+<div id="run-summary" class="pp-summary-strip" aria-live="polite">Ready</div>
 
-<div class="pp-tablist pp-play-tablist" role="tablist" aria-label="Play views" id="play-tablist">
-  <button type="button" role="tab" id="play-tab-result" data-tab="result" aria-selected="true" tabindex="0">Result</button>
-  <button type="button" role="tab" id="play-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1">Debug</button>
-  <button type="button" role="tab" id="play-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1">Trace</button>
-  <button type="button" role="tab" id="play-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1">Diagnose<span id="play-count-diagnose" class="pp-tab-count" hidden></span></button>
-  <button type="button" role="tab" id="play-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1">Profile</button>
-  <button type="button" role="tab" id="play-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1">Backtrack<span id="play-count-backtrack" class="pp-tab-count" hidden></span></button>
+<div class="pp-tablist pp-run-tablist" role="tablist" aria-label="Run views" id="run-tablist">
+  <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0">Result</button>
+  <button type="button" role="tab" id="run-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1">Debug</button>
+  <button type="button" role="tab" id="run-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1">Trace</button>
+  <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1">Profile</button>
+  <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
 </div>
 
-<div id="play-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
+<div id="run-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
 
 <main class="pp-main">
-  <div role="tabpanel" id="play-panel-result" aria-labelledby="play-tab-result" tabindex="0">
-    <div class="pp-panel-scroll" id="play-content-result"></div>
+  <div role="tabpanel" id="run-panel-result" aria-labelledby="run-tab-result" tabindex="0">
+    <div class="pp-result-container" id="run-content-result"></div>
   </div>
 
-  <div role="tabpanel" id="play-panel-debug" aria-labelledby="play-tab-debug" hidden>
-    <div class="pp-panel-scroll pp-debug-scroll" id="play-content-debug">
-      <p id="play-dbg-empty" class="pp-empty">Run a sample input to step through execution.</p>
-      <div id="play-dbg-workspace" class="pp-dbg-workspace" hidden>
+  <div role="tabpanel" id="run-panel-debug" aria-labelledby="run-tab-debug" hidden>
+    <div class="pp-panel-scroll pp-debug-scroll" id="run-content-debug">
+      <p id="run-dbg-empty" class="pp-empty">Run an input to step through execution.</p>
+      <div id="run-dbg-workspace" class="pp-dbg-workspace" hidden>
         <section class="pp-dbg-card" aria-label="Time-travel step controls">
           <div class="pp-dbg-row">
             <div class="pp-dbg-transport">
-              <button type="button" id="play-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
+              <button type="button" id="run-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v9"/><path d="M12.5 3.5 7 8l5.5 4.5z" fill="currentColor"/></svg>
               </button>
-              <button type="button" id="play-dbg-prev" class="pp-icon-btn" title="Step backward (Alt+Left)" aria-label="Step backward">
+              <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Step backward (Alt+Left)" aria-label="Step backward">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 5 8l6 4.5z" fill="currentColor"/></svg>
               </button>
-              <button type="button" id="play-dbg-next" class="pp-icon-btn" title="Step forward (Alt+Right)" aria-label="Step forward">
+              <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Step forward (Alt+Right)" aria-label="Step forward">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5z" fill="currentColor"/></svg>
               </button>
-              <button type="button" id="play-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
+              <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v9"/><path d="M3.5 3.5 9 8l-5.5 4.5z" fill="currentColor"/></svg>
               </button>
             </div>
-            <input type="range" id="play-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
-            <span id="play-dbg-counter" class="pp-dbg-counter">0 steps</span>
+            <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
+            <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
           </div>
           <div class="pp-dbg-row">
-            <button type="button" id="play-dbg-farthest-fail" title="Jump to farthest failure step">Farthest Failure</button>
-            <button type="button" id="play-dbg-worst-cliff" title="Jump to worst backtracking cliff">Worst Cliff</button>
-            <button type="button" id="play-dbg-exit" title="Clear active step and Dart editor highlight" hidden>Clear Highlight</button>
-            <span id="play-dbg-note" class="pp-dbg-note" hidden></span>
+            <button type="button" id="run-dbg-farthest-fail" title="Jump to farthest failure step">Farthest Failure</button>
+            <button type="button" id="run-dbg-worst-cliff" title="Jump to worst backtracking cliff">Worst Cliff</button>
+            <span id="run-dbg-note" class="pp-dbg-note" hidden></span>
           </div>
         </section>
 
-        <section id="play-dbg-inspector" class="pp-dbg-card" aria-label="Active step inspector" hidden>
-          <div id="play-dbg-meta" class="pp-dbg-meta-row"></div>
-          <div id="play-dbg-input" class="pp-dbg-input-box" aria-label="Input cursor, matched or failed range, and backtrack heatmap"></div>
-          <div id="play-dbg-stack" class="pp-dbg-stack" aria-label="Active production call stack"></div>
+        <section id="run-dbg-inspector" class="pp-dbg-card" aria-label="Active step inspector" hidden>
+          <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
+          <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active production call stack"></div>
         </section>
       </div>
 
-      <section id="play-dbg-progress-card" class="pp-dbg-card" aria-label="Progress timeline" hidden>
+      <section id="run-dbg-progress-card" class="pp-dbg-card pp-dbg-progress-card" aria-label="Progress timeline" hidden>
         <div class="pp-section-heading">
           <span>Progress</span>
-          <span id="play-dbg-progress-hint" class="pp-dbg-counter">Click or drag to scrub</span>
+          <span id="run-dbg-progress-hint" class="pp-dbg-counter">Click or drag to scrub</span>
         </div>
-        <div id="play-dbg-progress-wrap" class="pp-progress-wrap"></div>
-      </section>
-
-      <section id="play-dbg-bp-card" class="pp-dbg-card" aria-label="Production breakpoints" hidden>
-        <div class="pp-dbg-row">
-          <span class="pp-field">
-            <label for="play-dbg-bp-production">Breakpoint</label>
-            <select id="play-dbg-bp-production">
-              <option value="">Select production...</option>
-            </select>
-          </span>
-          <button type="button" id="play-dbg-bp-toggle" title="Toggle breakpoint on selected production" disabled>Add</button>
-          <button type="button" id="play-dbg-bp-prev" title="Jump backward to previous production breakpoint" disabled>Prev BP</button>
-          <button type="button" id="play-dbg-bp-next" title="Jump forward to next production breakpoint" disabled>Next BP</button>
-        </div>
-        <div id="play-dbg-bp-list" class="pp-chip-list" hidden></div>
+        <div id="run-dbg-progress-wrap" class="pp-progress-wrap"></div>
       </section>
     </div>
   </div>
 
-  <div role="tabpanel" id="play-panel-trace" aria-labelledby="play-tab-trace" hidden>
-    <div id="play-trace-toolbar" class="pp-sub-toolbar" hidden>
-      <input type="search" id="play-trace-filter" placeholder="Filter productions..." aria-label="Filter trace nodes">
-      <button type="button" id="play-trace-expand">Expand All</button>
-      <button type="button" id="play-trace-collapse">Collapse All</button>
-      <span id="play-trace-count" class="pp-sub-count"></span>
+  <div role="tabpanel" id="run-panel-trace" aria-labelledby="run-tab-trace" hidden>
+    <div id="run-trace-toolbar" class="pp-sub-toolbar" hidden>
+      <input type="search" id="run-trace-filter" placeholder="Filter productions..." aria-label="Filter trace nodes">
+      <button type="button" id="run-trace-expand">Expand All</button>
+      <button type="button" id="run-trace-collapse">Collapse All</button>
+      <span id="run-trace-count" class="pp-sub-count"></span>
     </div>
-    <div class="pp-panel-scroll" id="play-content-trace"></div>
+    <div class="pp-panel-scroll" id="run-content-trace"></div>
   </div>
 
-  <div role="tabpanel" id="play-panel-diagnose" aria-labelledby="play-tab-diagnose" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="play-content-diagnose" role="region" aria-label="Diagnose failures"></div>
+  <div role="tabpanel" id="run-panel-diagnose" aria-labelledby="run-tab-diagnose" hidden>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-diagnose" role="region" aria-label="Diagnose failures"></div>
   </div>
 
-  <div role="tabpanel" id="play-panel-profile" aria-labelledby="play-tab-profile" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="play-content-profile" role="region" aria-label="Production profile"></div>
+  <div role="tabpanel" id="run-panel-profile" aria-labelledby="run-tab-profile" hidden>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-profile" role="region" aria-label="Production profile"></div>
   </div>
 
-  <div role="tabpanel" id="play-panel-backtrack" aria-labelledby="play-tab-backtrack" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="play-content-backtrack" role="region" aria-label="Backtrack hotspots"></div>
+  <div role="tabpanel" id="run-panel-backtrack" aria-labelledby="run-tab-backtrack" hidden>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-backtrack" role="region" aria-label="Backtrack hotspots"></div>
   </div>
 </main>
 `;
 
   return renderWebviewShell({
-    title: 'Play',
+    title: 'Run',
     cspSource: params.cspSource,
     nonce: params.nonce,
     scriptUri: params.scriptUri,

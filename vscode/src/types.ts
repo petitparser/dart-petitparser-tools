@@ -1,4 +1,4 @@
-export const EXPECTED_IDE_PROTOCOL_VERSION = 3;
+export const EXPECTED_IDE_PROTOCOL_VERSION = 4;
 
 export interface PingResult {
   ok: boolean;
@@ -95,7 +95,7 @@ export interface GrammarRuleSummaryPayload {
   definitionSpan?: SpanPayload;
 }
 
-export interface ParameterizedMacroPayload {
+export interface ParametrizedProductionPayload {
   name: string;
   parameterCount: number;
   callSiteCount: number;
@@ -113,7 +113,7 @@ export interface GrammarPayload {
   startRule?: string;
   skippedActionKinds: string[];
   rules: GrammarRuleSummaryPayload[];
-  parameterizedMacros: ParameterizedMacroPayload[];
+  parametrizedProductions: ParametrizedProductionPayload[];
 }
 
 export interface StandaloneParserPayload {
@@ -163,7 +163,7 @@ export interface RuleSetsFoundResult {
 
 export interface RuleSetsErrorResult {
   ok: false;
-  errorKind: 'parameterized_macro' | 'rule_not_found' | string;
+  errorKind: 'parametrized_production' | 'rule_not_found' | string;
   message: string;
   grammarName: string;
   ruleName?: string;
@@ -223,14 +223,14 @@ export interface DependencyGraphResult {
   mermaid?: string;
 }
 
-export interface PlayFatalErrorPayload {
+export interface RunFatalErrorPayload {
   kind: string;
   message: string;
   owningRule?: string;
   span?: SpanPayload;
 }
 
-export interface PlayTraceNodePayload {
+export interface RunTraceNodePayload {
   id: number;
   label: string;
   ruleName?: string;
@@ -243,10 +243,10 @@ export interface PlayTraceNodePayload {
   valuePreview?: string;
   aborted?: boolean;
   originSpan?: SpanPayload;
-  children?: PlayTraceNodePayload[];
+  children?: RunTraceNodePayload[];
 }
 
-export interface PlayDiagnoseEntryPayload {
+export interface RunDiagnoseEntryPayload {
   position: number;
   line: number;
   column: number;
@@ -256,7 +256,7 @@ export interface PlayDiagnoseEntryPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlayProfileEntryPayload {
+export interface RunProfileEntryPayload {
   label: string;
   ruleName?: string;
   invocations: number;
@@ -266,7 +266,7 @@ export interface PlayProfileEntryPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlayBacktrackHotspotPayload {
+export interface RunBacktrackHotspotPayload {
   label: string;
   ruleName?: string;
   redundantVisits: number;
@@ -276,40 +276,40 @@ export interface PlayBacktrackHotspotPayload {
   originSpan?: SpanPayload;
 }
 
-export interface PlayHeatmapSegmentPayload {
+export interface RunHeatmapSegmentPayload {
   start: number;
   end: number;
   intensity: number;
   redundantVisits: number;
 }
 
-export interface PlayProgressPointPayload {
+export interface RunProgressPointPayload {
   step: number;
   position: number;
   isSuccess: boolean;
   ruleLabel: string;
 }
 
-export type PlayDebugStepPhase = 'enter' | 'exit';
+export type RunDebugStepPhase = 'enter' | 'exit';
 
-export type PlayDebugStepOutcome =
+export type RunDebugStepOutcome =
   | 'pending'
   | 'success'
   | 'failure'
   | 'aborted';
 
-export interface PlayDebugStepPayload {
+export interface RunDebugStepPayload {
   index: number;
   step: number;
   traceId?: number;
-  phase: PlayDebugStepPhase;
+  phase: RunDebugStepPhase;
   label: string;
   ruleName?: string;
   isRule: boolean;
   startPosition: number;
   endPosition: number;
   position: number;
-  outcome: PlayDebugStepOutcome;
+  outcome: RunDebugStepOutcome;
   ruleStack: string[];
   visitCount: number;
   durationMicros?: number;
@@ -327,7 +327,7 @@ export interface PrepareDebugHarnessResult {
   libraryPath?: string;
   hasUnsavedChanges: boolean;
   unsavedFiles: string[];
-  eligibility: LiveDartEligibilityResult;
+  eligibility: LiveEligibilityResult;
 }
 
 export interface CleanupDebugHarnessResult {
@@ -335,9 +335,9 @@ export interface CleanupDebugHarnessResult {
   removed: number;
 }
 
-export type PlayMode = 'static' | 'live';
+export type RunMode = 'static' | 'live';
 
-export interface LiveDartEligibilityResult {
+export interface LiveEligibilityResult {
   eligible: boolean;
   reasonKind?: string;
   message?: string;
@@ -354,30 +354,30 @@ export interface LiveDartEligibilityResult {
   packageConfigPath?: string;
 }
 
-export interface LiveDartValueTreeNode {
+export interface RunValueTreeNode {
   key?: string;
   type: string;
   summary: string;
-  children?: LiveDartValueTreeNode[];
+  children?: RunValueTreeNode[];
 }
 
-export interface LiveDartLinterIssue {
+export interface LiveLinterIssue {
   type: 'error' | 'warning' | 'info' | string;
   title: string;
   description: string;
 }
 
-export interface LiveDartReflectionPayload {
+export interface LiveReflectionPayload {
   nodeCount: number;
   isRootNullable: boolean;
   cycleCount: number;
   firstSet: string[];
   followSet: string[];
-  linterIssues: LiveDartLinterIssue[];
+  linterIssues: LiveLinterIssue[];
 }
 
-export interface PlayResult {
-  mode?: PlayMode;
+export interface RunResult {
+  mode?: RunMode;
   targetLabel: string;
   inputLength: number;
   isSuccess: boolean;
@@ -386,7 +386,7 @@ export interface PlayResult {
   trailingLength: number;
   valuePreview?: string;
   valueType?: string;
-  valueTree?: LiveDartValueTreeNode;
+  valueTree?: RunValueTreeNode;
   runtimeError?: string;
   failureMessage?: string;
   failurePosition?: number;
@@ -399,28 +399,33 @@ export interface PlayResult {
   hasOpaque: boolean;
   skippedActionKinds: string[];
   durationMicros?: number;
-  fatalErrors: PlayFatalErrorPayload[];
-  trace: PlayTraceNodePayload[];
+  fatalErrors: RunFatalErrorPayload[];
+  trace: RunTraceNodePayload[];
   traceTruncated: boolean;
   farthestFailurePosition?: number;
-  diagnose: PlayDiagnoseEntryPayload[];
-  profile: PlayProfileEntryPayload[];
-  backtrackHotspots: PlayBacktrackHotspotPayload[];
-  heatmap: PlayHeatmapSegmentPayload[];
-  progress: PlayProgressPointPayload[];
+  diagnose: RunDiagnoseEntryPayload[];
+  profile: RunProfileEntryPayload[];
+  backtrackHotspots: RunBacktrackHotspotPayload[];
+  heatmap: RunHeatmapSegmentPayload[];
+  progress: RunProgressPointPayload[];
   progressSvg: string;
-  debugSteps: PlayDebugStepPayload[];
+  debugSteps: RunDebugStepPayload[];
   debugStepsTruncated: boolean;
   debugSpans: SpanPayload[];
   warmRunnerReused?: boolean;
   hasUnsavedChanges?: boolean;
   unsavedFiles?: string[];
   printedLines?: string[];
-  liveReflection?: LiveDartReflectionPayload;
+  liveReflection?: LiveReflectionPayload;
 }
 
 export interface CodeLensItemPayload {
-  kind: 'grammarClass' | 'grammarMixin' | 'production' | 'macro' | 'standalone';
+  kind:
+    | 'grammarClass'
+    | 'grammarMixin'
+    | 'production'
+    | 'parametrizedProduction'
+    | 'standalone';
   grammarName?: string;
   ruleName?: string;
   parserName?: string;
@@ -441,27 +446,6 @@ export interface CodeLensItemPayload {
 export interface CodeLensResult {
   filePath: string;
   lenses: CodeLensItemPayload[];
-}
-
-export interface GeneratedSamplePayload {
-  text: string;
-  verified: boolean;
-  seed: number;
-  attempts: number;
-  length: number;
-}
-
-export interface GenerateSamplesResult {
-  targetKind: 'grammar' | 'rule' | 'standalone';
-  targetLabel: string;
-  grammarName?: string;
-  ruleName?: string;
-  parserName?: string;
-  hasOpaque: boolean;
-  skippedActionKinds: string[];
-  uninhabited: boolean;
-  reason?: string;
-  samples: GeneratedSamplePayload[];
 }
 
 export interface ParserTarget {

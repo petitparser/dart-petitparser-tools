@@ -1633,7 +1633,7 @@ abstract final class GraphCorrectnessLinter {
       if (group.first is SettableParser) continue;
 
       if (hasRecordedOrigins) {
-        // Deduplicate by exact `AstSpan` so parameterized macro expansions of
+        // Deduplicate by exact `AstSpan` so parametrized production expansions of
         // the exact same source node are never flagged as duplicates of
         // themselves, and skip internal unattributed default nodes (such as
         // implicit `EpsilonParser` inside `SkipParser`).

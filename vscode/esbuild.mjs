@@ -25,7 +25,7 @@ const webviewConfig = {
   entryPoints: {
     railroad: 'src/webview/railroad.ts',
     dependencies: 'src/webview/dependencies.ts',
-    play: 'src/webview/play.ts',
+    run: 'src/webview/run.ts',
   },
   bundle: true,
   platform: 'browser',

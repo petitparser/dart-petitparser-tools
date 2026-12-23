@@ -3,20 +3,20 @@ import 'package:path/path.dart' as p;
 import 'package:petitparser/reflection.dart';
 
 import '../static_analysis/static_analysis.dart';
-import 'live_dart_debug_harness.dart';
-import 'live_dart_eligibility.dart';
-import 'live_dart_runner.dart';
+import 'live_debug_harness.dart';
+import 'live_eligibility.dart';
+import 'live_runner.dart';
 import 'worker_isolate.dart';
 import 'workspace_manager.dart';
 
-/// Shared analysis, parser discovery, visualization, sample generation, and
-/// Static / Live Dart Play service layer used by **both** [PetitParserRpcServer]
+/// Shared analysis, parser discovery, visualization, and
+/// Static / Live runner service layer used by **both** [PetitParserRpcServer]
 /// (VS Code / IDE JSON-RPC) and [PetitParserMcpServer] (AI agent MCP tools).
 final class PetitParserIdeService {
   /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
   /// TypeScript clients can verify wire compatibility with cached or external
   /// IDE server snapshots.
-  static const int protocolVersion = 3;
+  static const int protocolVersion = 4;
 
   /// Capability tokens advertised in `petitparser/ping`.
   static const List<String> capabilities = [
@@ -25,10 +25,9 @@ final class PetitParserIdeService {
     'ruleSets',
     'railroadSvg',
     'dependencyGraph',
-    'runPlay',
-    'generateSamples',
-    'checkLiveDartEligibility',
-    'liveDartMode',
+    'run',
+    'checkLiveEligibility',
+    'liveMode',
     'timeTravelDebugger',
     'prepareDebugHarness',
     'codeLens',
@@ -38,18 +37,17 @@ final class PetitParserIdeService {
   PetitParserIdeService({
     WorkspaceAnalysisManager? workspace,
     CancelableWorkerPool? workerPool,
-    LiveDartRunnerPool? liveDartPool,
-    LiveDartDebugHarnessManager? debugHarnessManager,
+    LiveRunnerPool? livePool,
+    LiveDebugHarnessManager? debugHarnessManager,
   }) : workspace = workspace ?? WorkspaceAnalysisManager(),
        workerPool = workerPool ?? CancelableWorkerPool(),
-       liveDartPool = liveDartPool ?? LiveDartRunnerPool(),
-       debugHarnessManager =
-           debugHarnessManager ?? LiveDartDebugHarnessManager();
+       livePool = livePool ?? LiveRunnerPool(),
+       debugHarnessManager = debugHarnessManager ?? LiveDebugHarnessManager();
 
   final WorkspaceAnalysisManager workspace;
   final CancelableWorkerPool workerPool;
-  final LiveDartRunnerPool liveDartPool;
-  final LiveDartDebugHarnessManager debugHarnessManager;
+  final LiveRunnerPool livePool;
+  final LiveDebugHarnessManager debugHarnessManager;
 
   /// Updates an unsaved in-memory buffer overlay.
   Future<Map<String, Object?>> setOverlay({
@@ -168,7 +166,7 @@ final class PetitParserIdeService {
 
   /// Inspects all grammars (and standalone parsers) in [filePath], returning
   /// rule metadata (nullability, reachability, cycles, left-recursion, opaque,
-  /// parameterized macros, callers/callees, spans) with full cross-library
+  /// parametrized productions, callers/callees, spans) with full cross-library
   /// mixin resolution.
   Future<Map<String, Object?>> inspectGrammar({
     required String filePath,
@@ -218,8 +216,8 @@ final class PetitParserIdeService {
   /// Returns attributed FIRST/FOLLOW sets, nullability, left-recursion cycle
   /// chain, callers, callees, and `refN` call-site spans for [ruleName].
   ///
-  /// Explicitly returns a structured error for parameterized macros or unknown
-  /// rule names rather than silently falling back to `start()`.
+  /// Explicitly returns a structured error for parametrized productions or
+  /// unknown rule names rather than silently falling back to `start()`.
   Future<Map<String, Object?>> ruleSets({
     required String filePath,
     required String ruleName,
@@ -231,7 +229,7 @@ final class PetitParserIdeService {
 
     final lookup = analysis.lookupByName(ruleName);
     switch (lookup) {
-      case RuleLookupParameterized(
+      case RuleLookupParametrized(
         :final key,
         :final parameterCount,
         :final callSiteCount,
@@ -239,7 +237,7 @@ final class PetitParserIdeService {
       ):
         return {
           'ok': false,
-          'errorKind': 'parameterized_macro',
+          'errorKind': 'parametrized_production',
           'message': message,
           'grammarName': grammar.name,
           'ruleName': key.name,
@@ -371,7 +369,7 @@ final class PetitParserIdeService {
       switch (lookup) {
         case RuleLookupFound(:final key):
           resolvedKey = key;
-        case RuleLookupParameterized(:final message):
+        case RuleLookupParametrized(:final message):
           throw ArgumentError.value(ruleName, 'ruleName', message);
         case RuleLookupNotFound(:final message):
           throw ArgumentError.value(ruleName, 'ruleName', message);
@@ -382,7 +380,7 @@ final class PetitParserIdeService {
       resolvedKey = grammar.rules.keys.first;
     } else {
       throw ArgumentError(
-        "Grammar '${grammar.name}' has no non-parameterized productions to render.",
+        "Grammar '${grammar.name}' has no non-parametrized productions to render.",
       );
     }
 
@@ -433,7 +431,7 @@ final class PetitParserIdeService {
       switch (lookup) {
         case RuleLookupFound(:final key):
           model = model.scope(key, hops: maxHops ?? 1);
-        case RuleLookupParameterized(:final message):
+        case RuleLookupParametrized(:final message):
           throw ArgumentError.value(focusRule, 'focusRule', message);
         case RuleLookupNotFound(:final message):
           throw ArgumentError.value(focusRule, 'focusRule', message);
@@ -501,7 +499,7 @@ final class PetitParserIdeService {
 
   /// Purely static `ClassElement` / `LibraryElement` eligibility check for Live
   /// Dart Mode (executes zero user Dart code).
-  Future<Map<String, Object?>> checkLiveDartEligibility({
+  Future<Map<String, Object?>> checkLiveEligibility({
     required String filePath,
     String? grammarName,
     String? ruleName,
@@ -510,7 +508,7 @@ final class PetitParserIdeService {
     Map<String, String>? factories,
   }) async {
     final bundle = await workspace.resolveLibrary(filePath);
-    final eligibility = LiveDartEligibilityChecker.check(
+    final eligibility = LiveEligibilityChecker.check(
       bundle: bundle,
       workspace: workspace,
       grammarName: grammarName,
@@ -522,17 +520,17 @@ final class PetitParserIdeService {
     return eligibility.toJson();
   }
 
-  /// Stops and removes all warm resident Live Dart runners.
-  Future<Map<String, Object?>> disposeLiveDartRunners() async {
-    await liveDartPool.disposeAll();
+  /// Stops and removes all warm resident Live runners.
+  Future<Map<String, Object?>> disposeLiveRunners() async {
+    await livePool.disposeAll();
     return {'ok': true};
   }
 
   /// Generates an ephemeral `.dart_tool/petitparser_ide/debug_<hash>.dart`
   /// harness for native `Dart-Code` breakpoint debugging (`Debug in Dart`),
-  /// reusing [LiveDartEligibilityChecker] and `petitparser.liveDart.factories`.
+  /// reusing [LiveEligibilityChecker] and `petitparser.live.factories`.
   ///
-  /// Requires [allowLiveDart] == `true` (enforced alongside VS Code Workspace
+  /// Requires [allowLive] == `true` (enforced alongside VS Code Workspace
   /// Trust and user opt-in on the client).
   Future<Map<String, Object?>> prepareDebugHarness({
     required String filePath,
@@ -540,19 +538,19 @@ final class PetitParserIdeService {
     String? grammarName,
     String? ruleName,
     String? parserName,
-    bool allowLiveDart = false,
+    bool allowLive = false,
     String? factoryExpression,
     Map<String, String>? factories,
     bool optimized = false,
   }) async {
-    if (!allowLiveDart) {
+    if (!allowLive) {
       throw ArgumentError(
-        'Debug in Dart is disabled. Pass allowLiveDart: true in a trusted '
+        'Debug in Dart is disabled. Pass allowLive: true in a trusted '
         'workspace to generate and execute a Dart debug harness.',
       );
     }
     final bundle = await workspace.resolveLibrary(filePath);
-    final eligibility = LiveDartEligibilityChecker.check(
+    final eligibility = LiveEligibilityChecker.check(
       bundle: bundle,
       workspace: workspace,
       grammarName: grammarName,
@@ -578,17 +576,17 @@ final class PetitParserIdeService {
     return {'ok': true, 'removed': removed};
   }
 
-  /// Executes the fused single-pass Play runner in either safe **Static Mode**
-  /// (default, zero arbitrary user Dart code execution) or opt-in **Live Dart
-  /// Mode** (requiring [allowLiveDart] == `true` in a trusted workspace).
-  Future<Map<String, Object?>> runPlay({
+  /// Executes the fused single-pass runner in either safe **Static Mode**
+  /// (default, zero arbitrary user Dart code execution) or opt-in **Live
+  /// Mode** (requiring [allowLive] == `true` in a trusted workspace).
+  Future<Map<String, Object?>> runParser({
     required String filePath,
     required String input,
     String? grammarName,
     String? ruleName,
     String? parserName,
     String mode = 'static',
-    bool allowLiveDart = false,
+    bool allowLive = false,
     String? factoryExpression,
     Map<String, String>? factories,
     bool optimized = false,
@@ -606,18 +604,18 @@ final class PetitParserIdeService {
       throw ArgumentError.value(
         mode,
         'mode',
-        'Unsupported play mode "$mode". Expected "static" or "live".',
+        'Unsupported run mode "$mode". Expected "static" or "live".',
       );
     }
 
     if (normalizedMode == 'live') {
-      if (!allowLiveDart) {
+      if (!allowLive) {
         throw ArgumentError(
-          'Live Dart Mode is disabled. Pass allowLiveDart: true in a trusted '
+          'Live mode is disabled. Pass allowLive: true in a trusted '
           'workspace to execute project Dart code.',
         );
       }
-      return _runLiveDartPlay(
+      return _runLiveParser(
         filePath: filePath,
         input: input,
         grammarName: grammarName,
@@ -637,7 +635,7 @@ final class PetitParserIdeService {
     }
 
     final bundle = await workspace.resolveLibrary(filePath);
-    final config = StaticPlayConfig(
+    final config = StaticRunConfig(
       maxSteps: maxSteps,
       labeledOnly: labeledOnly,
       optimized: optimized,
@@ -646,12 +644,12 @@ final class PetitParserIdeService {
       maxDebugSteps: effectiveMaxDebugSteps,
     );
 
-    final StaticPlayResult result;
+    final StaticRunResult result;
     if (parserName != null ||
         (bundle.evaluation.grammars.isEmpty &&
             bundle.evaluation.standaloneParsers.isNotEmpty)) {
       final standalone = _selectStandalone(bundle, parserName);
-      result = await workerPool.runStandalonePlay(
+      result = await workerPool.runStandalone(
         standalone: standalone,
         origins: bundle.evaluation.origins,
         input: input,
@@ -661,17 +659,17 @@ final class PetitParserIdeService {
       );
     } else {
       final grammar = _selectGrammar(bundle, grammarName);
-      // Validate production lookup upfront so parameterized/missing errors are
+      // Validate production lookup upfront so parametrized/missing errors are
       // surfaced cleanly with exact structured details.
       if (ruleName != null) {
         final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
-        if (lookup is RuleLookupParameterized) {
+        if (lookup is RuleLookupParametrized) {
           throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
         } else if (lookup is RuleLookupNotFound) {
           throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
         }
       }
-      result = await workerPool.runGrammarPlay(
+      result = await workerPool.runGrammar(
         grammar: grammar,
         input: input,
         ruleName: ruleName,
@@ -681,10 +679,10 @@ final class PetitParserIdeService {
       );
     }
 
-    return _serializePlayResult(result, bundle);
+    return _serializeRunResult(result, bundle);
   }
 
-  Future<Map<String, Object?>> _runLiveDartPlay({
+  Future<Map<String, Object?>> _runLiveParser({
     required String filePath,
     required String input,
     String? grammarName,
@@ -702,7 +700,7 @@ final class PetitParserIdeService {
     CancellationToken? cancelToken,
   }) async {
     final bundle = await workspace.resolveLibrary(filePath);
-    final eligibility = LiveDartEligibilityChecker.check(
+    final eligibility = LiveEligibilityChecker.check(
       bundle: bundle,
       workspace: workspace,
       grammarName: grammarName,
@@ -714,11 +712,11 @@ final class PetitParserIdeService {
     if (!eligibility.eligible) {
       throw ArgumentError(
         eligibility.message ??
-            'Target is not eligible for Live Dart Mode (${eligibility.reasonKind}).',
+            'Target is not eligible for Live Mode (${eligibility.reasonKind}).',
       );
     }
 
-    final output = await liveDartPool.run(
+    final output = await livePool.run(
       eligibility: eligibility,
       input: input,
       grammarName: grammarName,
@@ -776,10 +774,10 @@ final class PetitParserIdeService {
 
     // Render the identical theme-aware Progress SVG chart in Dart.
     final rawProgress = payload['progress'] as List<Object?>? ?? const [];
-    final progressPoints = <PlayProgressPoint>[
+    final progressPoints = <RunProgressPoint>[
       for (final item in rawProgress)
         if (item is Map)
-          PlayProgressPoint(
+          RunProgressPoint(
             step: (item['step'] as num?)?.toInt() ?? 0,
             position: (item['position'] as num?)?.toInt() ?? 0,
             isSuccess: item['isSuccess'] == true,
@@ -915,104 +913,8 @@ final class PetitParserIdeService {
     return debugSpans;
   }
 
-  /// Synthesizes verified sample input strings using min-depth DP directly over
-  /// the evaluated parser graph inside the cancelable worker isolate.
-  Future<Map<String, Object?>> generateSamples({
-    required String filePath,
-    String? grammarName,
-    String? ruleName,
-    String? parserName,
-    int count = 5,
-    int seed = 42,
-    int maxDepth = 6,
-    int maxRepeat = 4,
-    int maxLookaheadRetries = 16,
-    int maxVerificationSteps = 50000,
-    Duration? timeout,
-    CancellationToken? cancelToken,
-  }) async {
-    final bundle = await workspace.resolveLibrary(filePath);
-    final config = SampleGenerationConfig(
-      count: count.clamp(0, 50),
-      seed: seed,
-      maxDepth: maxDepth.clamp(1, 20),
-      maxRepeat: maxRepeat.clamp(0, 20),
-      maxLookaheadRetries: maxLookaheadRetries.clamp(1, 64),
-      maxVerificationSteps: maxVerificationSteps.clamp(100, 200000),
-    );
-
-    final SampleGenerationResult result;
-    final String targetKind;
-    String? resolvedGrammarName;
-    String? resolvedRuleName;
-    String? resolvedParserName;
-
-    if (parserName != null ||
-        (grammarName == null &&
-            ruleName == null &&
-            bundle.evaluation.grammars.isEmpty &&
-            bundle.evaluation.standaloneParsers.isNotEmpty)) {
-      final standalone = _selectStandalone(bundle, parserName);
-      targetKind = 'standalone';
-      resolvedParserName = standalone.enclosingName != null
-          ? '${standalone.enclosingName}.${standalone.name}'
-          : standalone.name;
-      result = await workerPool.runStandaloneSampleGeneration(
-        standalone: standalone,
-        config: config,
-        timeout: timeout,
-        cancelToken: cancelToken,
-      );
-    } else {
-      final grammar = _selectGrammar(bundle, grammarName);
-      resolvedGrammarName = grammar.name;
-      if (ruleName != null) {
-        final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
-        if (lookup is RuleLookupParameterized) {
-          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
-        } else if (lookup is RuleLookupNotFound) {
-          throw ArgumentError.value(ruleName, 'ruleName', lookup.message);
-        }
-        targetKind = 'rule';
-        resolvedRuleName = ruleName;
-      } else {
-        targetKind = 'grammar';
-        resolvedRuleName = grammar.startRuleKey?.name;
-      }
-      result = await workerPool.runGrammarSampleGeneration(
-        grammar: grammar,
-        ruleName: ruleName,
-        config: config,
-        timeout: timeout,
-        cancelToken: cancelToken,
-      );
-    }
-
-    return {
-      'targetKind': targetKind,
-      'targetLabel': result.targetLabel,
-      'grammarName': ?resolvedGrammarName,
-      'ruleName': ?resolvedRuleName,
-      'parserName': ?resolvedParserName,
-      'hasOpaque': result.hasOpaque,
-      'skippedActionKinds': result.skippedActionKinds.toList()..sort(),
-      'uninhabited': result.uninhabited,
-      if (result.reason != null) 'reason': result.reason,
-      'samples': [
-        for (final s in result.samples)
-          {
-            'text': s.text,
-            'verified': s.verified,
-            'seed': s.seed,
-            'attempts': s.attempts,
-            'length': s.length,
-          },
-      ],
-    };
-  }
-
   /// Fast CodeLens metadata for [filePath]: grammars, mixins, individual
-  /// productions with lightweight nullability/cycle/macro/warning badges,
+  /// productions with lightweight nullability/cycle/parametrized/warning badges,
   /// and standalone parsers.
   Future<Map<String, Object?>> codeLens({required String filePath}) async {
     final normalizedPath = p.normalize(p.absolute(filePath));
@@ -1065,12 +967,12 @@ final class PetitParserIdeService {
           'callSiteCount': callSiteCount,
         });
       }
-      for (final entry in grammar.parameterizedRules.entries) {
+      for (final entry in grammar.parametrizedRules.entries) {
         final defSpan = grammar.origins.ruleDefinitions[entry.key];
         if (defSpan == null || defSpan.filePath != normalizedPath) continue;
         final callSiteCount = analysis.callSitesOf(entry.key).length;
         lenses.add({
-          'kind': 'macro',
+          'kind': 'parametrizedProduction',
           'grammarName': grammar.name,
           'ruleName': entry.key.name,
           'parameterCount': entry.value,
@@ -1158,11 +1060,11 @@ final class PetitParserIdeService {
     };
   }
 
-  /// Disposes workspace analysis contexts, worker isolates, warm Live Dart
+  /// Disposes workspace analysis contexts, worker isolates, warm Live
   /// runners, and ephemeral debug harnesses.
   Future<void> dispose() async {
     debugHarnessManager.dispose();
-    await liveDartPool.dispose();
+    await livePool.dispose();
     await workerPool.dispose();
     await workspace.dispose();
   }
@@ -1203,8 +1105,8 @@ final class PetitParserIdeService {
             };
           }(),
       ],
-      'parameterizedMacros': [
-        for (final entry in grammar.parameterizedRules.entries)
+      'parametrizedProductions': [
+        for (final entry in grammar.parametrizedRules.entries)
           {
             'name': entry.key.name,
             'parameterCount': entry.value,
@@ -1218,11 +1120,11 @@ final class PetitParserIdeService {
     };
   }
 
-  Map<String, Object?> _serializePlayResult(
-    StaticPlayResult r,
+  Map<String, Object?> _serializeRunResult(
+    StaticRunResult r,
     ResolvedGrammarBundle bundle,
   ) {
-    Map<String, Object?> serializeTrace(PlayTraceNode node) => {
+    Map<String, Object?> serializeTrace(RunTraceNode node) => {
       'id': node.id,
       'label': node.label,
       if (node.ruleKey != null) 'ruleName': node.ruleKey!.name,
@@ -1249,6 +1151,8 @@ final class PetitParserIdeService {
       'matchedPosition': r.matchedPosition,
       'trailingLength': r.trailingLength,
       if (r.valuePreview != null) 'valuePreview': r.valuePreview,
+      if (r.valueType != null) 'valueType': r.valueType,
+      if (r.valueTree != null) 'valueTree': r.valueTree,
       if (r.failureMessage != null) 'failureMessage': r.failureMessage,
       if (r.failurePosition != null) 'failurePosition': r.failurePosition,
       if (r.failureLine != null) 'failureLine': r.failureLine,
@@ -1336,7 +1240,7 @@ final class PetitParserIdeService {
   }
 
   static Map<String, Object?> _serializeDebugSteps(
-    List<PlayDebugStep> steps,
+    List<RunDebugStep> steps,
     bool truncated,
     ResolvedGrammarBundle bundle,
   ) {

@@ -4,12 +4,12 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'live_dart_eligibility.dart';
+import 'live_eligibility.dart';
 import 'worker_isolate.dart';
 
-/// Exception thrown when a Live Dart harness fails to compile or start.
-final class LiveDartRunnerException implements Exception {
-  LiveDartRunnerException(this.message, {this.stderrOutput});
+/// Exception thrown when a Live harness fails to compile or start.
+final class LiveRunnerException implements Exception {
+  LiveRunnerException(this.message, {this.stderrOutput});
 
   final String message;
   final String? stderrOutput;
@@ -18,9 +18,9 @@ final class LiveDartRunnerException implements Exception {
   String toString() => message;
 }
 
-/// Raw execution result returned by a warm resident Live Dart runner process.
-final class LiveDartRunOutput {
-  const LiveDartRunOutput({
+/// Raw execution result returned by a warm resident Live runner process.
+final class LiveRunOutput {
+  const LiveRunOutput({
     required this.payload,
     required this.warmRunnerReused,
     required this.harnessPath,
@@ -36,12 +36,12 @@ final class LiveDartRunOutput {
   final String harnessPath;
 }
 
-/// Manages warm resident Live Dart runner processes under
+/// Manages warm resident Live runner processes under
 /// `<packageConfigRoot>/.dart_tool/petitparser_ide/`, keyed by target identity
 /// and invalidated whenever any watched Dart file or `package_config.json`
 /// changes on disk.
-final class LiveDartRunnerPool {
-  LiveDartRunnerPool({
+final class LiveRunnerPool {
+  LiveRunnerPool({
     String? dartExecutable,
     this.maxRunners = 3,
     this.runnerIdleTimeout = const Duration(minutes: 5),
@@ -73,11 +73,11 @@ final class LiveDartRunnerPool {
 
   /// Executes [input] against [eligibility] using a warm resident Dart process.
   ///
-  /// Reuses the warm process across sample edits and rule switches as long as
+  /// Reuses the warm process across input edits and rule switches as long as
   /// the saved dependency content hash matches. Immediately kills the process
   /// on wall-clock timeout or [cancelToken] cancellation.
-  Future<LiveDartRunOutput> run({
-    required LiveDartEligibilityResult eligibility,
+  Future<LiveRunOutput> run({
+    required LiveEligibilityResult eligibility,
     required String input,
     String? grammarName,
     String? ruleName,
@@ -91,11 +91,11 @@ final class LiveDartRunnerPool {
     CancellationToken? cancelToken,
   }) async {
     if (_disposed) {
-      throw StateError('LiveDartRunnerPool has been disposed.');
+      throw StateError('LiveRunnerPool has been disposed.');
     }
     if (!eligibility.eligible) {
       throw ArgumentError(
-        eligibility.message ?? 'Target is not eligible for Live Dart Mode.',
+        eligibility.message ?? 'Target is not eligible for Live Mode.',
       );
     }
     final packageConfigRoot = eligibility.packageConfigRoot;
@@ -106,7 +106,7 @@ final class LiveDartRunnerPool {
         packageConfigPath == null ||
         instantiationExpr == null ||
         libraryPath == null) {
-      throw StateError('Incomplete Live Dart build plan.');
+      throw StateError('Incomplete Live build plan.');
     }
 
     if (cancelToken?.isCancelled ?? false) {
@@ -167,7 +167,7 @@ final class LiveDartRunnerPool {
 
     if (entry == null) {
       if (_disposed) {
-        throw StateError('LiveDartRunnerPool has been disposed.');
+        throw StateError('LiveRunnerPool has been disposed.');
       }
       _evictIfNeeded();
       final harnessDir = p.join(
@@ -236,7 +236,7 @@ final class LiveDartRunnerPool {
 
       if (_disposed) {
         await entry.dispose(forceKill: true);
-        throw StateError('LiveDartRunnerPool has been disposed.');
+        throw StateError('LiveRunnerPool has been disposed.');
       }
 
       final superseded = _runners[targetKey];
@@ -261,7 +261,7 @@ final class LiveDartRunnerPool {
         timeout: effectiveTimeout,
         cancelToken: cancelToken,
       );
-      return LiveDartRunOutput(
+      return LiveRunOutput(
         payload: response,
         warmRunnerReused: reused,
         harnessPath: entry.harnessPath,
@@ -445,11 +445,11 @@ final class _WarmRunnerEntry {
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
-          if (!line.startsWith(LiveDartRunnerPool._protocolPrefix)) {
+          if (!line.startsWith(LiveRunnerPool._protocolPrefix)) {
             return;
           }
           final jsonPart = line.substring(
-            LiveDartRunnerPool._protocolPrefix.length,
+            LiveRunnerPool._protocolPrefix.length,
           );
           try {
             final decoded = jsonDecode(jsonPart);
@@ -478,17 +478,17 @@ final class _WarmRunnerEntry {
         entry._alive = false;
         final errText = entry._stderrBuf.toString().trim();
         final message = errText.isNotEmpty
-            ? 'Live Dart runner exited (code $code):\n$errText'
-            : 'Live Dart runner exited unexpectedly (code $code).';
+            ? 'Live runner exited (code $code):\n$errText'
+            : 'Live runner exited unexpectedly (code $code).';
         if (!readyCompleter.isCompleted) {
           readyCompleter.completeError(
-            LiveDartRunnerException(message, stderrOutput: errText),
+            LiveRunnerException(message, stderrOutput: errText),
           );
         }
         for (final completer in entry._pending.values.toList(growable: false)) {
           if (!completer.isCompleted) {
             completer.completeError(
-              LiveDartRunnerException(message, stderrOutput: errText),
+              LiveRunnerException(message, stderrOutput: errText),
             );
           }
         }
@@ -543,7 +543,7 @@ final class _WarmRunnerEntry {
       if (!isAlive) {
         if (!completer.isCompleted) {
           completer.completeError(
-            LiveDartRunnerException('Live Dart runner is no longer running.'),
+            LiveRunnerException('Live runner is no longer running.'),
           );
         }
         return;
@@ -582,8 +582,8 @@ final class _WarmRunnerEntry {
           );
         } else {
           final errMsg =
-              rawResp['error'] as String? ?? 'Live Dart runner returned error.';
-          completer.completeError(LiveDartRunnerException(errMsg));
+              rawResp['error'] as String? ?? 'Live runner returned error.';
+          completer.completeError(LiveRunnerException(errMsg));
         }
       } catch (err, st) {
         if (!completer.isCompleted) {
@@ -617,9 +617,7 @@ final class _WarmRunnerEntry {
 
     for (final c in _pending.values.toList(growable: false)) {
       if (!c.isCompleted) {
-        c.completeError(
-          LiveDartRunnerException('Live Dart runner was disposed.'),
-        );
+        c.completeError(LiveRunnerException('Live runner was disposed.'));
       }
     }
     _pending.clear();
@@ -788,13 +786,13 @@ String _generateHarnessSource({
     buildTargetCode.writeln('      return t.build();');
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln(
-      "    throw StateError('Live Dart target must evaluate to a GrammarDefinition or Parser, got \${t.runtimeType}.');",
+      "    throw StateError('Live target must evaluate to a GrammarDefinition or Parser, got \${t.runtimeType}.');",
     );
     buildTargetCode.writeln('  }');
   }
 
   return '''
-// GENERATED EPHEMERAL LIVE DART RUNNER — DO NOT COMMIT
+// GENERATED EPHEMERAL LIVE RUNNER — DO NOT COMMIT
 // Located under .dart_tool/petitparser_ide/ and managed by petitparser_ide_server.
 // ignore_for_file: unused_import, avoid_print, unnecessary_cast, undefined_hidden_name
 
@@ -808,7 +806,7 @@ import 'package:petitparser/reflection.dart' as _pp_ref;
 
 import $escapedUri hide main;
 
-const String _ppPrefix = '${LiveDartRunnerPool._protocolPrefix}';
+const String _ppPrefix = '${LiveRunnerPool._protocolPrefix}';
 const String _ppTargetBaseName = $escapedBaseName;
 const String? _ppDefaultRuleName = $escapedDefaultRule;
 const bool _ppIsGrammarTarget = $isGrammarTarget;
@@ -1183,7 +1181,7 @@ final class _CompiledLiveTarget {
     } else if (finalResult is _pp.Success) {
       final val = finalResult.value;
       valueType = val.runtimeType.toString();
-      valuePreview = _truncate(_safeToString(val), 2000);
+      valuePreview = _truncate(_safeToString(val), 20000);
       valueTree = _buildValueTree(val);
     } else if (finalResult is _pp.Failure) {
       failureMessage = finalResult.message;
@@ -1926,6 +1924,21 @@ Map<String, Object?> _buildValueTree(Object? value) {
         'summary': _truncate(_safeToString(val), 160),
       };
     }
+    final recordFields = _extractPositionalRecordFields(val);
+    if (recordFields != null) {
+      final children = <Map<String, Object?>>[];
+      for (var i = 0; i < recordFields.length; i++) {
+        if (budget <= 0) break;
+        budget--;
+        children.add(visit(recordFields[i], depth + 1, key: '\\\$\${i + 1}'));
+      }
+      return <String, Object?>{
+        if (key != null) 'key': key,
+        'type': 'Record(\${recordFields.length})',
+        'summary': '(\${recordFields.length} fields)',
+        'children': children,
+      };
+    }
     if (!seen.add(val)) {
       return <String, Object?>{
         if (key != null) 'key': key,
@@ -1944,6 +1957,23 @@ Map<String, Object?> _buildValueTree(Object? value) {
           'children': [
             visit(val.value, depth + 1, key: 'value'),
           ],
+        };
+      }
+      if (val is _pp.SeparatedList<dynamic, dynamic>) {
+        final children = <Map<String, Object?>>[];
+        if (budget > 0) {
+          budget--;
+          children.add(visit(val.elements, depth + 1, key: 'elements'));
+        }
+        if (budget > 0) {
+          budget--;
+          children.add(visit(val.separators, depth + 1, key: 'separators'));
+        }
+        return <String, Object?>{
+          if (key != null) 'key': key,
+          'type': val.runtimeType.toString(),
+          'summary': '(\${val.elements.length} elements, \${val.separators.length} separators)',
+          'children': children,
         };
       }
       if (val is Iterable<dynamic>) {
@@ -1966,7 +1996,9 @@ Map<String, Object?> _buildValueTree(Object? value) {
         return <String, Object?>{
           if (key != null) 'key': key,
           'type': val.runtimeType.toString(),
-          'summary': '\${val is List ? '[\${val.length} items]' : '(\${items.length}\${truncated ? '+' : ''} items)'}',
+          'summary': val is List
+              ? '[\${val.length} items]'
+              : '(\${truncated ? '40+' : '\${items.length}'} items)',
           'children': children,
         };
       }
@@ -2011,6 +2043,46 @@ Map<String, Object?> _buildValueTree(Object? value) {
 
   return visit(value, 0);
 }
+
+List<Object?>? _extractPositionalRecordFields(Object value) => switch (value) {
+  (final a, final b) => [a, b],
+  (final a, final b, final c) => [a, b, c],
+  (final a, final b, final c, final d) => [a, b, c, d],
+  (final a, final b, final c, final d, final e) => [a, b, c, d, e],
+  (final a, final b, final c, final d, final e, final f) => [a, b, c, d, e, f],
+  (final a, final b, final c, final d, final e, final f, final g) => [
+    a,
+    b,
+    c,
+    d,
+    e,
+    f,
+    g,
+  ],
+  (final a, final b, final c, final d, final e, final f, final g, final h) => [
+    a,
+    b,
+    c,
+    d,
+    e,
+    f,
+    g,
+    h,
+  ],
+  (
+    final a,
+    final b,
+    final c,
+    final d,
+    final e,
+    final f,
+    final g,
+    final h,
+    final i,
+  ) =>
+    [a, b, c, d, e, f, g, h, i],
+  _ => null,
+};
 
 String _safeToString(Object? value) {
   try {

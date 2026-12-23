@@ -6,7 +6,7 @@ repository: https://github.com/petitparser/dart-petitparser-tools
 issue_tracker: https://github.com/petitparser/dart-petitparser-tools/issues
 description: >-
   Analyzer plugin, static analysis, Railroad and Dependency visualizers,
-  interactive Play and debugger IDE/MCP server, and CLI for PetitParser.
+  interactive Run and debugger IDE/MCP server, and CLI for PetitParser.
 topics:
   - petitparser
   - parser

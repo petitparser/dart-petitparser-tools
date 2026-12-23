@@ -19,6 +19,12 @@ export function buildCodeLensSpecs(
     const target = { filePath, grammarName: item.grammarName };
     const specs: CodeLensCommandSpec[] = [
       {
+        title: '$(play) Run',
+        command: 'petitparser.openRun',
+        arguments: [target],
+        tooltip: 'Open Run panel for this grammar',
+      },
+      {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
@@ -29,18 +35,6 @@ export function buildCodeLensSpecs(
         command: 'petitparser.openDependencies',
         arguments: [target],
         tooltip: 'Open Dependencies graph for this grammar',
-      },
-      {
-        title: '$(play) Play',
-        command: 'petitparser.openPlay',
-        arguments: [target],
-        tooltip: 'Open Play panel for this grammar',
-      },
-      {
-        title: '$(sparkle) Sample',
-        command: 'petitparser.generateSample',
-        arguments: [target],
-        tooltip: 'Synthesize valid sample inputs for this parser in Play',
       },
     ];
     if (item.kind === 'grammarClass') {
@@ -64,6 +58,18 @@ export function buildCodeLensSpecs(
 
     const result: CodeLensCommandSpec[] = [
       {
+        title: '$(play) Run',
+        command: 'petitparser.openRun',
+        arguments: [target],
+        tooltip: 'Open Run panel for this production',
+      },
+      {
+        title: '$(inspect) Inspect',
+        command: 'petitparser.inspectProduction',
+        arguments: [target],
+        tooltip: 'Inspect this production in the Production Inspector',
+      },
+      {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
@@ -74,24 +80,6 @@ export function buildCodeLensSpecs(
         command: 'petitparser.openDependencies',
         arguments: [target],
         tooltip: 'Open Dependencies graph focused on this production',
-      },
-      {
-        title: '$(play) Play',
-        command: 'petitparser.openPlay',
-        arguments: [target],
-        tooltip: 'Open Play panel for this production',
-      },
-      {
-        title: '$(inspect) Inspect',
-        command: 'petitparser.inspectProduction',
-        arguments: [target],
-        tooltip: 'Inspect this production in the Production Inspector',
-      },
-      {
-        title: '$(sparkle) Sample',
-        command: 'petitparser.generateSample',
-        arguments: [target],
-        tooltip: 'Synthesize valid sample inputs for this production in Play',
       },
       {
         title: '$(debug-alt) Debug',
@@ -141,13 +129,13 @@ export function buildCodeLensSpecs(
     return result;
   }
 
-  if (item.kind === 'macro') {
+  if (item.kind === 'parametrizedProduction') {
     const arity = item.parameterCount ?? 0;
     const inCount = item.incomingCount ?? item.callSiteCount;
     const title =
       inCount !== undefined
-        ? `macro (${arity}) · ${inCount} in`
-        : `macro (${arity})`;
+        ? `parametrized production (${arity}) · ${inCount} in`
+        : `parametrized production (${arity})`;
     return [
       {
         title,
@@ -161,8 +149,8 @@ export function buildCodeLensSpecs(
         ],
         tooltip:
           inCount !== undefined
-            ? `Parameterized production macro (${inCount} call site${inCount === 1 ? '' : 's'})`
-            : 'Parameterized production macro (expanded at call sites)',
+            ? `Parametrized production (${inCount} call site${inCount === 1 ? '' : 's'})`
+            : 'Parametrized production (expanded at call sites)',
       },
     ];
   }
@@ -171,22 +159,16 @@ export function buildCodeLensSpecs(
     const target = { filePath, parserName: item.parserName };
     return [
       {
+        title: '$(play) Run',
+        command: 'petitparser.openRun',
+        arguments: [target],
+        tooltip: 'Open Run panel for this parser',
+      },
+      {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
         tooltip: 'Open Railroad diagram for this parser',
-      },
-      {
-        title: '$(play) Play',
-        command: 'petitparser.openPlay',
-        arguments: [target],
-        tooltip: 'Open Play panel for this parser',
-      },
-      {
-        title: '$(sparkle) Sample',
-        command: 'petitparser.generateSample',
-        arguments: [target],
-        tooltip: 'Synthesize valid sample inputs for this parser in Play',
       },
       {
         title: '$(debug-alt) Debug',

@@ -137,7 +137,7 @@ dependencies:
     });
 
     test('RuleAnalysis provides tiered nullability, FIRST/FOLLOW attribution, '
-        'cycles, and explicit parameterized/missing lookup errors', () async {
+        'cycles, and explicit parametrized/missing lookup errors', () async {
       final units = await _resolveFiles(tempDir, {
         'calc.dart': r'''
 import 'package:petitparser/petitparser.dart';
@@ -167,17 +167,17 @@ class CalcGrammar extends GrammarDefinition<Object?> {
       final grammar = eval.grammars.single;
       final analysis = RuleAnalysis(grammar);
 
-      // Lookup: found, parameterized, not found (never falls back to start!).
+      // Lookup: found, parametrized, not found (never falls back to start!).
       final exprLookup = analysis.lookupByName('expr');
       check(exprLookup).isA<RuleLookupFound>();
       final exprKey = (exprLookup as RuleLookupFound).key;
 
       final tokLookup = analysis.lookupByName('tok');
       check(tokLookup)
-          .isA<RuleLookupParameterized>()
+          .isA<RuleLookupParametrized>()
           .has('parameterCount', (r) => r.parameterCount)
           .equals(1);
-      check((tokLookup as RuleLookupParameterized).callSiteCount).equals(1);
+      check((tokLookup as RuleLookupParametrized).callSiteCount).equals(1);
 
       final missingLookup = analysis.lookupByName('doesNotExist');
       check(missingLookup)
@@ -510,5 +510,169 @@ class SubGrammar extends BaseGrammar {
       check(missing.availableRules.toSet().length)
           .equals(missing.availableRules.length);
     });
+
+    test('Stress layout keeps node spacing compact and overlap-free relative '
+        'to other dependency graph layouts', () {
+      // Build a 12-rule hub-and-chain grammar where naive StressLayout would
+      // blow up edge lengths via `sqrt(2 * n) / maxGraphDist`.
+      final names = [
+        'start',
+        'expression',
+        'statement',
+        'declaration',
+        'assignment',
+        'identifier',
+        'numberLiteral',
+        'stringLiteral',
+        'booleanLiteral',
+        'argumentList',
+        'parameterList',
+        'whitespace',
+      ];
+      final keys = [for (final n in names) RuleKey(name: n)];
+      final nodes = <RuleKey, DependencyGraphNode>{
+        for (var i = 0; i < keys.length; i++)
+          keys[i]: DependencyGraphNode(
+            key: keys[i],
+            isStart: i == 0,
+            isReachable: true,
+            isCyclic: i == 1 || i == 2,
+            isNullable: false,
+            hasOpaque: false,
+          ),
+      };
+      final edges = <DependencyGraphEdge>[
+        for (var i = 1; i <= 5; i++)
+          DependencyGraphEdge(from: keys[0], to: keys[i], isCycleEdge: false),
+        for (var i = 5; i < keys.length; i++)
+          DependencyGraphEdge(from: keys[1], to: keys[i], isCycleEdge: false),
+        DependencyGraphEdge(from: keys[2], to: keys[1], isCycleEdge: true),
+        DependencyGraphEdge(from: keys[1], to: keys[2], isCycleEdge: true),
+      ];
+      final model = DependencyGraphModel(
+        grammarName: 'CompactStressGrammar',
+        nodes: nodes,
+        edges: edges,
+        stronglyConnectedComponents: [
+          {keys[1], keys[2]},
+        ],
+        startRuleKey: keys.first,
+      );
+
+      final layered = model.renderSvg(
+        layoutKind: DependencyGraphLayoutKind.layered,
+      );
+      final stress = model.renderSvg(
+        layoutKind: DependencyGraphLayoutKind.stress,
+      );
+      final radial = model.renderSvg(
+        layoutKind: DependencyGraphLayoutKind.radial,
+      );
+
+      // Parse rendered node `<rect>` bounds directly from the stress SVG.
+      final rectPattern = RegExp(
+        r'<rect class="[^"]+" x="([0-9.\-]+)" y="([0-9.\-]+)" '
+        r'width="([0-9.\-]+)" height="([0-9.\-]+)"',
+      );
+      final rects = [
+        for (final m in rectPattern.allMatches(stress.svg))
+          (
+            x: double.parse(m.group(1)!),
+            y: double.parse(m.group(2)!),
+            w: double.parse(m.group(3)!),
+            h: double.parse(m.group(4)!),
+          ),
+      ];
+      check(rects.length).equals(keys.length);
+
+      // Zero overlapping node boxes.
+      for (var i = 0; i < rects.length; i++) {
+        for (var j = i + 1; j < rects.length; j++) {
+          final a = rects[i];
+          final b = rects[j];
+          final overlapX = a.x < b.x + b.w && a.x + a.w > b.x;
+          final overlapY = a.y < b.y + b.h && a.y + a.h > b.y;
+          check(overlapX && overlapY).isFalse;
+        }
+      }
+
+      // Stress layout bounding area and max dimension stay compact and in the
+      // same ballpark as layered/radial (naive StressLayout exceeded 1200px+).
+      final maxRefDim = [
+        layered.width,
+        layered.height,
+        radial.width,
+        radial.height,
+      ].reduce((a, b) => a > b ? a : b);
+      check(stress.width).isLessThan(maxRefDim * 1.35);
+      check(stress.height).isLessThan(maxRefDim * 1.35);
+      check(stress.width).isLessThan(950);
+      check(stress.height).isLessThan(700);
+    });
+
+    test(
+      'stress layout stays non-overlapping on large (>150 node) grammars',
+      () {
+        // Exceeds FastLayeredLayout.defaultOverlapRemovalCutoff (150) so the
+        // fast sweep-line vertex overlap pass in _CompactStressLayout is exercised.
+        const count = 165;
+        final keys = [for (var i = 0; i < count; i++) RuleKey(name: 'rule_$i')];
+        final nodes = <RuleKey, DependencyGraphNode>{
+          for (var i = 0; i < count; i++)
+            keys[i]: DependencyGraphNode(
+              key: keys[i],
+              isStart: i == 0,
+              isReachable: true,
+              isCyclic: false,
+              isNullable: false,
+              hasOpaque: false,
+            ),
+        };
+        final edges = <DependencyGraphEdge>[
+          for (var i = 1; i < count; i++)
+            DependencyGraphEdge(
+              from: keys[(i - 1) ~/ 3],
+              to: keys[i],
+              isCycleEdge: false,
+            ),
+        ];
+        final model = DependencyGraphModel(
+          grammarName: 'LargeStressGrammar',
+          nodes: nodes,
+          edges: edges,
+          stronglyConnectedComponents: const [],
+          startRuleKey: keys.first,
+        );
+
+        final stress = model.renderSvg(
+          layoutKind: DependencyGraphLayoutKind.stress,
+        );
+        final rectPattern = RegExp(
+          r'<rect class="[^"]+" x="([0-9.\-]+)" y="([0-9.\-]+)" '
+          r'width="([0-9.\-]+)" height="([0-9.\-]+)"',
+        );
+        final rects = [
+          for (final m in rectPattern.allMatches(stress.svg))
+            (
+              x: double.parse(m.group(1)!),
+              y: double.parse(m.group(2)!),
+              w: double.parse(m.group(3)!),
+              h: double.parse(m.group(4)!),
+            ),
+        ];
+        check(rects.length).equals(count);
+
+        // Zero overlapping node boxes even above the 150-node cutoff.
+        for (var i = 0; i < rects.length; i++) {
+          for (var j = i + 1; j < rects.length; j++) {
+            final a = rects[i];
+            final b = rects[j];
+            final overlapX = a.x < b.x + b.w && a.x + a.w > b.x;
+            final overlapY = a.y < b.y + b.h && a.y + a.h > b.y;
+            check(overlapX && overlapY).isFalse;
+          }
+        }
+      },
+    );
   });
 }
