@@ -988,7 +988,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   </div>
   <div class="pp-run-header-group">
     <button type="button" id="run-execute" class="pp-primary" title="Run parser (Ctrl/Cmd+Enter)">Run</button>
-    <button type="button" id="run-debug-dart" title="Launch native Dart breakpoint debugging with the current input">Debug in Dart</button>
+    <button type="button" id="run-debug-dart" title="Debug in Dart with current input">Debug in Dart</button>
   </div>
 </header>
 
@@ -1017,13 +1017,13 @@ table.pp-table tbody tr.pp-row-clickable:hover {
 <div id="run-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
 
 <div class="pp-tablist pp-run-tablist" role="tablist" aria-label="Run views" id="run-tablist">
-  <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0">Result</button>
-  <button type="button" role="tab" id="run-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1">Debug</button>
-  <button type="button" role="tab" id="run-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1">Trace</button>
-  <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
-  <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1">Profile</button>
-  <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
-  <button type="button" role="tab" id="run-tab-progress" data-tab="progress" aria-selected="false" tabindex="-1">Progress</button>
+  <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0" title="Parsed result">Result</button>
+  <button type="button" role="tab" id="run-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1" title="Time-travel debugger">Debug</button>
+  <button type="button" role="tab" id="run-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1" title="Execution trace">Trace</button>
+  <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1" title="Recorded failures">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1" title="Parser call counts and timings">Profile</button>
+  <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1" title="Backtracking hotspots">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-progress" data-tab="progress" aria-selected="false" tabindex="-1" title="Execution progress chart">Progress</button>
 </div>
 
 <div id="run-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
@@ -1083,8 +1083,8 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   <div role="tabpanel" id="run-panel-trace" aria-labelledby="run-tab-trace" hidden>
     <div id="run-trace-toolbar" class="pp-sub-toolbar" hidden>
       <input type="search" id="run-trace-filter" placeholder="Filter parsers..." title="Filter trace by parser name or message" aria-label="Filter trace nodes">
-      <button type="button" id="run-trace-expand" title="Expand all trace nodes">Expand All</button>
-      <button type="button" id="run-trace-collapse" title="Collapse all trace nodes">Collapse All</button>
+      <button type="button" id="run-trace-expand" title="Expand all trace nodes">Expand all</button>
+      <button type="button" id="run-trace-collapse" title="Collapse all trace nodes">Collapse all</button>
       <span id="run-trace-count" class="pp-sub-count"></span>
     </div>
     <div class="pp-panel-scroll" id="run-content-trace"></div>

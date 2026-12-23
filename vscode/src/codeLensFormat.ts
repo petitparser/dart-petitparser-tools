@@ -22,7 +22,7 @@ export function buildCodeLensSpecs(
         title: '$(play) Run',
         command: 'petitparser.openRun',
         arguments: [target],
-        tooltip: 'Open Run panel for this grammar',
+        tooltip: 'Run grammar',
       },
     ];
     if (item.kind === 'grammarClass') {
@@ -30,8 +30,7 @@ export function buildCodeLensSpecs(
         title: '$(debug-alt) Debug',
         command: 'petitparser.debugInDart',
         arguments: [target],
-        tooltip:
-          'Launch native Dart-Code breakpoint debugging for this GrammarDefinition',
+        tooltip: 'Debug grammar in Dart',
       });
     }
     specs.push(
@@ -39,13 +38,13 @@ export function buildCodeLensSpecs(
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
-        tooltip: 'Open Railroad diagram for this grammar',
+        tooltip: 'Show Railroad diagram',
       },
       {
         title: '$(references) Dependencies',
         command: 'petitparser.openDependencies',
         arguments: [target],
-        tooltip: 'Open Dependencies graph for this grammar',
+        tooltip: 'Show Dependencies graph',
       },
     );
     return specs;
@@ -63,32 +62,31 @@ export function buildCodeLensSpecs(
         title: '$(play) Run',
         command: 'petitparser.openRun',
         arguments: [target],
-        tooltip: 'Open Run panel for this parser',
+        tooltip: 'Run parser',
       },
       {
         title: '$(debug-alt) Debug',
         command: 'petitparser.debugInDart',
         arguments: [target],
-        tooltip:
-          'Launch native Dart-Code breakpoint debugging starting at this parser',
+        tooltip: 'Debug parser in Dart',
       },
       {
         title: '$(inspect) Inspect',
         command: 'petitparser.inspectParser',
         arguments: [target],
-        tooltip: 'Inspect this parser in the Parser Inspector',
+        tooltip: 'Inspect parser',
       },
       {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
-        tooltip: 'Open Railroad diagram for this parser',
+        tooltip: 'Show Railroad diagram',
       },
       {
         title: '$(references) Dependencies',
         command: 'petitparser.openDependencies',
         arguments: [target],
-        tooltip: 'Open Dependencies graph focused on this parser',
+        tooltip: 'Show Dependencies graph',
       },
     ];
 
@@ -123,8 +121,8 @@ export function buildCodeLensSpecs(
         arguments: [target],
         tooltip:
           tooltipParts.length > 0
-            ? `${tooltipParts.join(' · ')} — click to inspect`
-            : 'Click to inspect this parser in the Parser Inspector',
+            ? `${tooltipParts.join(' · ')} — Inspect`
+            : 'Inspect parser',
       });
     }
     return result;
@@ -147,7 +145,7 @@ export function buildCodeLensSpecs(
         tooltip:
           inCount !== undefined
             ? `Parametrized parser (${inCount} call site${inCount === 1 ? '' : 's'})`
-            : 'Parametrized parser (expanded at call sites)',
+            : 'Parametrized parser',
       },
     ];
   }
@@ -159,20 +157,19 @@ export function buildCodeLensSpecs(
         title: '$(play) Run',
         command: 'petitparser.openRun',
         arguments: [target],
-        tooltip: 'Open Run panel for this parser',
+        tooltip: 'Run parser',
       },
       {
         title: '$(debug-alt) Debug',
         command: 'petitparser.debugInDart',
         arguments: [target],
-        tooltip:
-          'Launch native Dart-Code breakpoint debugging for this standalone parser',
+        tooltip: 'Debug parser in Dart',
       },
       {
         title: '$(git-branch) Railroad',
         command: 'petitparser.openRailroad',
         arguments: [target],
-        tooltip: 'Open Railroad diagram for this parser',
+        tooltip: 'Show Railroad diagram',
       },
     ];
   }

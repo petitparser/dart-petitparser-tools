@@ -492,7 +492,7 @@ export class OnboardingManager {
   private requireTrustedWorkspace(actionDescription: string): boolean {
     if (vscode.workspace.isTrusted) return true;
     void vscode.window.showWarningMessage(
-      `Workspace Trust is required before ${actionDescription} (because analyzer plugins execute inside the Dart Analysis Server). You can still use Railroad, Dependencies, and Static Mode Run safely without trusting this workspace.`,
+      `Workspace Trust is required before ${actionDescription} (because analyzer plugins execute inside the Dart Analysis Server). You can still use Railroad, Dependencies, and Static mode Run safely without trusting this workspace.`,
     );
     return false;
   }

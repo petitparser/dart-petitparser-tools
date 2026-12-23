@@ -85,7 +85,7 @@
     "viewsWelcome": [
       {
         "view": "petitparser.parsers",
-        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars, parsers, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars and parsers. Recommendations appear in the **Problems** panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
         "view": "petitparser.parserInspector",
@@ -122,30 +122,35 @@
       {
         "command": "petitparser.openRailroad",
         "title": "Show Railroad",
+        "shortTitle": "Railroad",
         "category": "PetitParser",
         "icon": "$(git-branch)"
       },
       {
         "command": "petitparser.openDependencies",
         "title": "Show Dependencies",
+        "shortTitle": "Dependencies",
         "category": "PetitParser",
         "icon": "$(references)"
       },
       {
         "command": "petitparser.openRun",
-        "title": "Open Run",
+        "title": "Run Parser",
+        "shortTitle": "Run",
         "category": "PetitParser",
         "icon": "$(play)"
       },
       {
         "command": "petitparser.debugInDart",
         "title": "Debug in Dart",
+        "shortTitle": "Debug",
         "category": "PetitParser",
         "icon": "$(debug-alt)"
       },
       {
         "command": "petitparser.inspectParser",
         "title": "Inspect Parser",
+        "shortTitle": "Inspect",
         "category": "PetitParser",
         "icon": "$(inspect)"
       },
@@ -741,7 +746,7 @@
         "petitparser.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show inline CodeLens actions and badges (ε, ↻, warnings) above grammar declarations, parsers, and standalone parsers."
+          "description": "Show inline CodeLens actions and badges (ε, ↻, warnings) above grammars and parsers."
         },
         "petitparser.onboarding.promptToEnableAnalyzerPlugin": {
           "type": "boolean",

@@ -704,7 +704,25 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
     assert.equal(specs.length, 1);
     assert.equal(specs[0].title, 'parametrized parser (1)');
     assert.equal(specs[0].command, 'petitparser.inspectParser');
+    assert.equal(specs[0].tooltip, 'Parametrized parser (3 call sites)');
     assert.equal(specs[0].tooltip?.toLowerCase().includes('macro'), false);
+
+    const parserSpecs = buildCodeLensSpecs('/repo/calc.dart', {
+      kind: 'parser',
+      grammarName: 'CalcGrammar',
+      ruleName: 'expr',
+      span: dummySpan,
+    });
+    assert.deepEqual(
+      parserSpecs.map((s) => s.tooltip),
+      [
+        'Run parser',
+        'Debug parser in Dart',
+        'Inspect parser',
+        'Show Railroad diagram',
+        'Show Dependencies graph',
+      ],
+    );
   });
 });
 
@@ -1579,7 +1597,12 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     const pkgPath = path.resolve(__dirname, '..', 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
       contributes: {
-        commands: Array<{ command: string; icon?: string; title: string }>;
+        commands: Array<{
+          command: string;
+          icon?: string;
+          title: string;
+          shortTitle?: string;
+        }>;
         submenus?: Array<{ id: string; label: string }>;
         menus: Record<string, Array<{ command?: string; submenu?: string; when?: string; group?: string }>>;
       };
@@ -1587,6 +1610,16 @@ describe('Run location formatting, sortable table helpers, and package.json edit
 
     const commands = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
     const editorTitle = pkg.contributes.menus['editor/title'] ?? [];
+
+    assert.equal(commands.get('petitparser.openRun')?.title, 'Run Parser');
+    assert.equal(commands.get('petitparser.openRun')?.shortTitle, 'Run');
+    assert.equal(commands.get('petitparser.debugInDart')?.shortTitle, 'Debug');
+    assert.equal(commands.get('petitparser.inspectParser')?.shortTitle, 'Inspect');
+    assert.equal(commands.get('petitparser.openRailroad')?.shortTitle, 'Railroad');
+    assert.equal(
+      commands.get('petitparser.openDependencies')?.shortTitle,
+      'Dependencies',
+    );
 
     // Railroad: all/single icon + Pin/Unpin icon in navigation, export in dropdown
     assert.equal(commands.get('petitparser.railroad.showAllParsers')?.icon, '$(list-flat)');
@@ -1692,6 +1725,16 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       'backtrack',
       'progress',
     ]);
+    // Every tab button carries a minimal tooltip
+    for (const tabId of tabMatches) {
+      assert.ok(
+        new RegExp(`id="run-tab-${tabId}"[^>]*title="[^"]+"`).test(html),
+        `Expected tooltip on #run-tab-${tabId}`,
+      );
+    }
+    assert.ok(html.includes('title="Debug in Dart with current input"'));
+    assert.ok(html.includes('>Expand all</button>'));
+    assert.ok(html.includes('>Collapse all</button>'));
 
     const env = bootWebviewBundle({
       html,
@@ -1974,11 +2017,17 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     });
     const traceContainer = env.byId.get('run-content-trace')!;
     assert.equal(traceContainer.querySelector('[role="tree"]') !== null, true);
-    assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie').length >= 1);
+    const traceTwisties = traceContainer.querySelectorAll('.pp-tree-twistie');
+    assert.ok(traceTwisties.length >= 1);
+    assert.equal(traceTwisties[0].title, 'Collapse');
     assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie-spacer').length >= 1);
     assert.equal(traceContainer.querySelectorAll('.pp-bp-gutter').length, 0);
     assert.ok(traceContainer.querySelectorAll('.pp-status-icon-ok').length >= 2);
     assert.ok(traceContainer.querySelectorAll('.pp-row-actions').length >= 2);
+    assert.equal(
+      traceContainer.querySelector('.pp-trace-row')?.title,
+      'Open in debugger',
+    );
     assert.ok(traceContainer.textContent.includes('1:1–4 · 30 µs'));
     assert.ok(traceContainer.textContent.includes('1:1–2 · 12 µs → 1'));
     assert.equal(traceContainer.textContent.includes('line 1, col'), false);
@@ -1992,6 +2041,13 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const profileTable = profileContainer.querySelector('table')!;
     assert.equal(profileTable.querySelectorAll('.pp-profile-bar').length, 2);
     assert.equal(profileTable.querySelectorAll('.pp-row-actions').length, 2);
+    assert.equal(
+      profileTable.querySelectorAll('.pp-sort-btn')[1].title,
+      'Sort by Calls',
+    );
+    assert.ok(
+      profileTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    );
     assert.equal(
       profileTable.tHead?.rows[0]?.cells[5]?.getAttribute('aria-sort'),
       'descending',
@@ -2019,6 +2075,9 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const diagTable = diagContainer.querySelector('table')!;
     assert.equal(diagTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.ok(diagTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
+    assert.ok(
+      diagTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    );
     const firstStackCell = diagTable.tBodies[0].rows[0].cells[3];
     assert.equal(firstStackCell.textContent, 'start → … → number');
     assert.equal(firstStackCell.title, 'start → expr → term → number');
@@ -2041,7 +2100,12 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(btContainer.querySelector('.pp-heatmap-box'), null);
     const btTable = btContainer.querySelector('table')!;
     assert.equal(btTable.querySelectorAll('.pp-row-actions').length, 2);
+    assert.ok(btTable.textContent.includes('Max at Position'));
+    assert.equal(btTable.textContent.includes('Max @ Offset'), false);
     assert.ok(btTable.tBodies[0].rows[0].className.includes('pp-row-clickable'));
+    assert.ok(
+      btTable.tBodies[0].rows[0].title.startsWith('Open in code editor ('),
+    );
     assert.equal(
       btTable.tHead?.rows[0]?.cells[1]?.getAttribute('aria-sort'),
       'descending',
@@ -2061,6 +2125,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const progressChart = env.byId.get('run-progress-chart')!;
     const progressStep = env.byId.get('run-progress-step')!;
     assert.equal(progressChart.hidden, false);
+    assert.equal(progressChart.title, 'Click or drag to scrub steps');
     assert.equal(env.byId.get('run-progress-empty')?.hidden, true);
     assert.equal(progressStep.hidden, false);
     const progressSvg = progressChart.querySelector('svg')!;
@@ -2202,6 +2267,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       target: env.byId.get('run-tab-progress'),
     });
     assert.equal(env.byId.get('run-progress-chart')?.hidden, false);
+    assert.equal(
+      env.byId.get('run-progress-chart')?.getAttribute('title'),
+      null,
+    );
     assert.equal(
       env.byId
         .get('run-progress-chart')

@@ -2,7 +2,7 @@
 
 This document describes the architecture, invariants, and implementation of **PetitParser Tools**—a unified Dart package (`petitparser_tools`) and aligned **VS Code extension** (`vscode/`) providing real-time static diagnostics, quick fixes, refactoring assists, visualizers, interactive Run, a two-level parser debugger, an onboarding CLI, and an MCP server for [PetitParser](https://github.com/petitparser/dart-petitparser).
 
-Everything operates directly on plain Dart source code—`GrammarDefinition` classes, multi-file `mixin ... on GrammarDefinition` hierarchies, `ExpressionBuilder` blocks, implicit multi-production variable/function parsers, and standalone/inline `Parser` expressions—with **no custom `.peg` DSL** and **zero `pubspec.yaml` dependency conflicts** for consumers.
+Everything operates directly on plain Dart source code—`GrammarDefinition` classes, multi-file `mixin ... on GrammarDefinition` hierarchies, `ExpressionBuilder` blocks, implicit multi-parser variable/function grammars, and standalone/inline `Parser` expressions—with **no custom `.peg` DSL** and **zero `pubspec.yaml` dependency conflicts** for consumers.
 
 ---
 
@@ -174,8 +174,8 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
    - `ruleDefinitions`: `RuleKey -> AstSpan` for declarations
    - `refCallSites`: `RuleKey -> List<AstSpan>` for every `refN(...)` call site
    - `childOrigins`: `(Parser, int) -> AstSpan` for exact branch/element attribution
-5. **Identity-Keyed Production Boundaries & Bucketed `O(N)` Duplicate Detection:**
-   Production wrapper nodes (`LabeledParser`) are tracked by object identity (`Set<LabeledParser>.identity()`) rather than label strings so user `.labeled(...)` calls cannot hijack ownership attribution. `DuplicateParser` and duplicate discovery use an `Expando`-cached shallow structural bucket index (`fast_duplicate.dart`), delivering a **~15–20× speedup** on 200+ production grammars such as `DartGrammarDefinition` with identical results.
+5. **Identity-Keyed Parser Boundaries & Bucketed `O(N)` Duplicate Detection:**
+   Parser wrapper nodes (`LabeledParser`) are tracked by object identity (`Set<LabeledParser>.identity()`) rather than label strings so user `.labeled(...)` calls cannot hijack ownership attribution. `DuplicateParser` and duplicate discovery use an `Expando`-cached shallow structural bucket index (`fast_duplicate.dart`), delivering a **~15–20× speedup** on 200+ parser grammars such as `DartGrammarDefinition` with identical results.
 6. **Parametrized Parser Handling:**
    Parametrized methods (`ref1`..`ref9`) are expanded per `(methodElement, argSignature)` with a recursion cap (`maxParametrizedDepth = 32`). Requesting Run or `RuleAnalysis` directly on a parametrized parser returns an explicit structured `parametrized_parser` error with arity and call-site information rather than silently falling back to `start()`.
 
@@ -186,7 +186,7 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 | **1. Concrete `GrammarDefinition<T>`** | `class JsonDefinition extends GrammarDefinition<Json>` | Root is `start()`; all non-parametrized parsers checked for reachability and `unused_parser`. `ref0`..`ref9` resolve across class + linearized mixins. |
 | **2. `mixin Bar on GrammarDefinition<T>`** | `mixin DartLexicalGrammar on GrammarDefinition<...>` | Each non-parametrized parser is evaluated as a local root; `unused_parser` and `missing_end_on_start` are suppressed. |
 | **3. `ExpressionBuilder<T>` Blocks** | `final b = ExpressionBuilder<num>(); b.group()..left(...); return b.build();` | Tracks multiple builders and `.group()` handles in order, replays onto a real `ExpressionBuilder<Object?>()` with `loopback`, and calls `.build()`. |
-| **4. Implicit Multi-Production Variable/Function Parsers** | `final uri = seq2(_scheme, _authority); final _scheme = ...;` (e.g., `uri.dart`) | Detects top-level `Parser` variables/functions that reference sibling top-level `Parser` productions within the library and synthesizes an implicit grammar grouping (so `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment` get full Railroad, Dependencies, Parser Inspector, and Run support). |
+| **4. Implicit Multi-Parser Variable/Function Grammars** | `final uri = seq2(_scheme, _authority); final _scheme = ...;` (e.g., `uri.dart`) | Detects top-level `Parser` variables/functions that reference sibling top-level `Parser` declarations within the library and synthesizes an implicit grammar grouping (so `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment` get full Railroad, Dependencies, Parser Inspector, and Run support). |
 | **5. Standalone & Inline `Parser` Expressions** | `final p = undefined<int>(); p.set(...); return resolve(p);` | Evaluates top-level, static, and local `Parser` declarations (following `undefined()` → `.set(...)` and `resolve(...)`), plus inline parsers discovered during workspace scans. |
 
 ### 3.3 Cross-Library Mixin Resolution
@@ -194,12 +194,12 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 | Host | Same-File & `part` Mixins | Cross-Library Imported Mixins |
 | :--- | :--- | :--- |
 | **Analyzer Plugin (`lib/main.dart`)** | Full synchronous resolution via `RuleContext.allUnits`. | Resolves method existence & arity from `InterfaceElement`; imported mixin bodies degrade cleanly to `OpaqueParser` (`1–5 ms` cold, `0–2 µs` warm cache hit, 0 false positives). |
-| **IDE / MCP Server (`lib/src/server/`)** | Full resolution via resolved library units. | Full async cross-library resolution via `await session.getResolvedLibrary(...)` (0/245 opaque productions on `DartGrammarDefinition`). |
+| **IDE / MCP Server (`lib/src/server/`)** | Full resolution via resolved library units. | Full async cross-library resolution via `await session.getResolvedLibrary(...)` (0/245 opaque parsers on `DartGrammarDefinition`). |
 
 ### 3.4 Visualization and Run Engines
 
-- **Direct-from-`Parser` Railroad SVG (`railroad_svg.dart`):** Compositional `_Box(width, height, entryY, draw)` layout stopping at identity-tracked `LabeledParser` production boundaries. All colors use CSS custom properties (`var(--pp-*, fallback)`) with namespaced `<marker>` IDs—zero hardcoded inline hex attributes—so standalone exported SVGs stay clean and VS Code Webviews automatically adapt to Light, Dark, and High Contrast themes.
-- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`_FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ production grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All parsers` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
+- **Direct-from-`Parser` Railroad SVG (`railroad_svg.dart`):** Compositional `_Box(width, height, entryY, draw)` layout stopping at identity-tracked `LabeledParser` parser boundaries. All colors use CSS custom properties (`var(--pp-*, fallback)`) with namespaced `<marker>` IDs—zero hardcoded inline hex attributes—so standalone exported SVGs stay clean and VS Code Webviews automatically adapt to Light, Dark, and High Contrast themes.
+- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`_FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ parser grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All parsers` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
 - **Fused Single-Pass Static Run (`static_run.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result with structured `valueTree`, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
 
 ---
@@ -217,7 +217,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `invalid_pattern` | Empty, reversed (`z-a`), ambiguous unescaped `-`, or duplicate character `pattern(...)` strings. |
 | `invalid_repeat_bounds` | Constant `repeat(min, max)` with `min < 0` or `max < min`, non-positive `times(n)`, or invalid separated repeat bounds. |
 | `invalid_pick_or_permute_index` | Out-of-bounds `.pick(i)` or `.permute([...])` indices on statically known sequence lengths (supporting valid negative indices). |
-| `direct_call_in_grammar` | Direct call `foo()` / `foo(arg)` to another production inside a `GrammarDefinition` or mixin instead of `ref0(foo)` / `ref1(foo, arg)`. |
+| `direct_call_in_grammar` | Direct call `foo()` / `foo(arg)` to another parser inside a `GrammarDefinition` or mixin instead of `ref0(foo)` / `ref1(foo, arg)`. |
 | `expression_builder_misuse` | `ExpressionBuilder` missing `primitive(...)`/`wrapper(...)`, empty `group()`, or never finalized with `.build()`. |
 
 #### Tier 2 — Symbolic-Graph Warnings (11)
@@ -234,7 +234,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `nullable_limit` | `NullableLimit` | `lazy(limit)` / `greedy(limit)` where `limit` can match empty input. |
 | `nullable_lookahead` | `NullableLookahead` | `.and()` or `.not()` over a nullable parser. |
 | `unreachable_optional` | `UnreachableOptional` | `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser. |
-| `unused_parser` | Reachability from `start()` | Concrete `GrammarDefinition` production unreachable from `start()` (skipped on mixins and `@override` methods). |
+| `unused_parser` | Reachability from `start()` | Concrete `GrammarDefinition` parser unreachable from `start()` (skipped on mixins and `@override` methods). |
 
 ### 4.2 Opt-In Lint Rules (15 Rules)
 
@@ -246,7 +246,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `prefer_typed_sequence` | 1 | Yes | `[a, b].toSequenceParser()` instead of typed `seq2`..`seq9`. |
 | `avoid_single_char_string` | 1 | Yes | Single-character `string('x')` instead of `char('x')`. |
 | `missing_end_on_start` | 1 | Yes | Concrete `GrammarDefinition.start()` missing `.end()`. |
-| `avoid_dynamic_parser_type` | 1 | — | Raw `Parser` or `Parser<dynamic>` return types on production methods. |
+| `avoid_dynamic_parser_type` | 1 | — | Raw `Parser` or `Parser<dynamic>` return types on parser methods. |
 | `unnecessary_flatten` | 2 | — | `.flatten()` (without `message:`) wrapping a parser that already returns `String`. |
 | `nested_choice` | 2 | — | Nested `ChoiceParser` with compatible `failureJoiner`. |
 | `unmerged_character_choice` | 2 | — | Adjacent `SingleCharacterParser` alternatives mergeable into `anyOf()` / `pattern()`. |
@@ -258,11 +258,11 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 
 ### 4.3 Quick Fixes (18) & Refactoring Assists (24)
 
-- **18 Quick Fixes:** `ReplaceWithStringRepeater`, `AddFlattenMessage`, `WrapWithRef`, `ReplaceRefWithTypedRef`, `ReplaceWithTypedSequence`, `ReplaceStringWithChar`, `AddEndToStart`, `RemoveUnnecessaryFlatten`, `SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `RemoveUnreachableOptional`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`, `DeleteUnusedProduction`, `RemoveNullableLookahead`, `CollapseStringSequence`, and `RemoveRedundantSkipOrTrim`. Safe semantics-preserving fixes support `CorrectionApplicability.acrossSingleFile` ("Fix all in file").
+- **18 Quick Fixes:** `ReplaceWithStringRepeater`, `AddFlattenMessage`, `WrapWithRef`, `ReplaceRefWithTypedRef`, `ReplaceWithTypedSequence`, `ReplaceStringWithChar`, `AddEndToStart`, `RemoveUnnecessaryFlatten`, `SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `RemoveUnreachableOptional`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`, `DeleteUnusedParser`, `RemoveNullableLookahead`, `CollapseStringSequence`, and `RemoveRedundantSkipOrTrim`. Safe semantics-preserving fixes support `CorrectionApplicability.acrossSingleFile` ("Fix all in file").
 - **24 Refactoring Assists:**
   - Style conversions (8): `[...].toSequenceParser()` ↔ `seqN(...)` (with `.map` → `.mapN` upgrade), `a & b` ↔ `seq2(a, b)`, `a | b` ↔ `[a, b].toChoiceParser()`, `.plus().flatten()` ↔ `.plusString()` (and `star`/`times`/`repeat`).
   - Wrap / unwrap combinators (11): `.trim()`, `.flatten()`, `.token()`, `.optional()`, `.star()`, `.plus()`, `.end()`, `.and()`, `.not()`, `.skip(...)`, and unwrap combinator.
-  - Production & branch refactorings (5): Extract expression to production, inline non-recursive production, move choice branch up/down, and scaffold standalone `Parser` into `GrammarDefinition`.
+  - Parser & branch refactorings (5): Extract expression to parser, inline non-recursive parser, move choice branch up/down, and scaffold standalone `Parser` into `GrammarDefinition`.
 
 ---
 
@@ -273,10 +273,10 @@ The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Prob
 ### 5.1 Native VS Code Surfaces
 
 1. **Inline CodeLens (`codeLensProvider.ts` / `codeLensFormat.ts`):**
-   Consistent actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`), incoming/outgoing reference counts (`parametrized parser (N)`), and compact badges (`ε`, `↻`, `N warnings`) above grammar classes, mixins, productions, parametrized parsers, and standalone parsers.
+   Consistent actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`), `parametrized parser (N)` labels, and compact badges (`ε`, `↻`, `N warnings`) above grammars and parsers.
 2. **Activity Bar — Two Native TreeViews (`treeViews.ts`):**
-   - **Parsers:** Lists `GrammarDefinition` classes, mixins, implicit multi-production variable/function parsers (such as `uri.dart`), parametrized parsers, standalone/inline parsers, and workspace scan results (``).
-   - **Parser Inspector (Cursor-Synced):** Updates automatically as the cursor moves across productions to show **Incoming references**, **Outgoing references**, **First consumers** (`>|`), **Following consumers** (`|>`), and **Properties** (nullability, reachability, cycle chain, `OpaqueParser` fidelity) with one-click source jumps.
+   - **Parsers:** Lists `GrammarDefinition` classes, mixins, implicit multi-parser variable/function grammars (such as `uri.dart`), parametrized parsers, and standalone/inline parsers.
+   - **Parser Inspector (Cursor-Synced, Pinnable):** Updates automatically as the cursor moves across parsers to show top-level **Properties** (nullability, reachability, cycle chain, `OpaqueParser` fidelity), followed by four collapsed-by-default groups (**First consumers**, **Following consumers**, **Incoming references**, and **Outgoing references**) with one-click source jumps and a **Pin** toggle.
 3. **Problems-Panel Recommendations (`diagnostics.ts` / `diagnosticSpecs.ts`):**
    Discovery recommendations are published to VS Code's standard **Problems** panel (`DiagnosticCollection('petitparser')`) rather than cluttering TreeViews, and are automatically deduplicated against diagnostics emitted by the Dart Analysis Server (`petitparser_tools`).
 
@@ -284,7 +284,7 @@ The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Prob
 
 Splitting **Railroad** (`railroadPanel.ts`) and **Dependencies** (`dependenciesPanel.ts`) into independent Webviews allows viewing diagrams side-by-side and keeps each toolbar minimal:
 
-- **Shared Canvas & Selection Behavior:** Both panels default to **100% zoom** (with cursor-anchored `Ctrl/Cmd+Wheel` zoom, 4 px drag-to-pan with capture-phase click suppression, click-to-reset `100%`, and strict nonce-based CSP + `--vscode-*` theme bindings). Both **automatically follow editor and sidebar selection** across files, grammars, and productions, with a **Pin** toggle in the toolbar to lock the current target.
+- **Shared Canvas & Selection Behavior:** Both panels default to **100% zoom** (with cursor-anchored `Ctrl/Cmd+Wheel` zoom, 4 px drag-to-pan with capture-phase click suppression, click-to-reset `100%`, and strict nonce-based CSP + `--vscode-*` theme bindings). Both **automatically follow editor and sidebar selection** across files, grammars, and parsers, with a **Pin** toggle in the toolbar to lock the current target.
 - **Railroad Webview:** Minimal toolbar with **All parsers**, **Pin**, and **Export SVG**, plus bidirectional click-to-jump on non-terminal boxes (`data-rule`) and combinator expressions (`data-origin-id`).
 - **Dependencies Webview:** Minimal toolbar with **Layout** (`Layered`, `Stress`, `Tree`, `Radial`), **Focus** (`All parsers`, `±1 hop`, `±2 hops`), **Pin**, and **Exports** (`Export SVG`, `Export DOT`, `Export Mermaid`), with Tarjan SCC cycle highlighting and click-to-jump navigation.
 
@@ -308,10 +308,10 @@ VS Code lazily registers `petitparser_mcp_server` via `vscode.lm.registerMcpServ
 
 Exposed tools (5):
 
-- `petitparser_discover_parsers` — Discovers grammars, mixins, implicit variable/function productions, standalone/inline parsers, clusters, SCCs, and recommendations.
-- `petitparser_inspect_grammar` — Lists grammars, productions, nullability, cycles, parametrized parsers, and `OpaqueParser`/skipped-action fidelity.
-- `petitparser_rule_sets` — Returns `FIRST`/`FOLLOW` consumers, callers, callees, call-site spans, and properties for a production.
-- `petitparser_dependency_graph` — Returns production dependency graph (`json`, `svg`, `dot`, `mermaid`, or `all`) with optional focus hops and layout.
+- `petitparser_discover_parsers` — Discovers grammars, mixins, implicit variable/function parsers, standalone/inline parsers, clusters, SCCs, and recommendations.
+- `petitparser_inspect_grammar` — Lists grammars, parsers, nullability, cycles, parametrized parsers, and `OpaqueParser`/skipped-action fidelity.
+- `petitparser_rule_sets` — Returns `FIRST`/`FOLLOW` consumers, callers, callees, call-site spans, and properties for a parser.
+- `petitparser_dependency_graph` — Returns parser dependency graph (`json`, `svg`, `dot`, `mermaid`, or `all`) with optional focus hops and layout.
 - `petitparser_run` — Executes Static Mode (or opt-in Live Mode when `--allow-live` is enabled) returning result, trace, farthest-failure diagnosis, profile, backtrack hotspots, and progress metrics.
 
 ### 5.5 Universal VSIX Bundling & Resource Lifecycle (`bundle-server.mjs` & `sdkResolver.ts`)
@@ -348,5 +348,5 @@ The full analysis pipeline is audited against all **24 real-world grammar config
 
 - **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, and Static Mode Run.
 - **0 false-positive warnings** and **0 false-positive fatal errors** across all 24 configurations.
-- Full cross-library async evaluation resolves **0/245 opaque productions** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
+- Full cross-library async evaluation resolves **0/245 opaque parsers** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
 - Strict Dart ↔ TypeScript contract tests (`vscode/test/server_integration.test.ts`) verify every JSON-RPC and MCP payload schema, cached `.dill` snapshot compilation/pruning, Live Mode eligibility and execution, Level 1 & Level 2 debugger harnesses, and read-only VSIX execution with spaces in paths.

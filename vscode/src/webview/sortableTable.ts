@@ -106,6 +106,7 @@ export function buildSortableTableHead(
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pp-sort-btn';
+      btn.title = `Sort by ${col.label}`;
       btn.setAttribute('aria-description', 'Sortable');
       btn.setAttribute('commandfor', tableId);
       btn.setAttribute('command', '--sort');

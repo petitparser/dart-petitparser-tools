@@ -335,7 +335,7 @@ export function activate(context: vscode.ExtensionContext): void {
             const doc = await vscode.workspace.openTextDocument(saveUri);
             await vscode.window.showTextDocument(doc);
             void vscode.window.showInformationMessage(
-              `Imported ${result.grammarName} (${result.ruleCount} rules` +
+              `Imported ${result.grammarName} (${result.ruleCount} ${result.ruleCount === 1 ? 'parser' : 'parsers'}` +
                 `${warnings > 0 ? `, ${warnings} warning(s)` : ''}).`,
             );
             return;
@@ -348,7 +348,7 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         await vscode.window.showTextDocument(previewDoc);
         void vscode.window.showInformationMessage(
-          `Previewed ${result.grammarName} (${result.ruleCount} rules` +
+          `Previewed ${result.grammarName} (${result.ruleCount} ${result.ruleCount === 1 ? 'parser' : 'parsers'}` +
             `${warnings > 0 ? `, ${warnings} warning(s)` : ''}). Save inside a Dart package to enable analyzer tools.`,
         );
       },

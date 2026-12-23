@@ -171,7 +171,7 @@ export class ParsersTreeDataProvider
           vscode.TreeItemCollapsibleState.Expanded,
         );
         const kindLabel = g.isImplicit
-          ? 'parser'
+          ? 'implicit grammar'
           : g.isMixin
             ? 'mixin'
             : g.isAbstract
@@ -203,7 +203,7 @@ export class ParsersTreeDataProvider
         if (g.startRule) tooltipParts.push(`start: ${g.startRule}()`);
         if (g.skippedActionKinds.length > 0) {
           tooltipParts.push(
-            `Static Mode skipped actions: ${g.skippedActionKinds.join(', ')}`,
+            `Static mode skipped actions: ${g.skippedActionKinds.join(', ')}`,
           );
         }
         item.tooltip = tooltipParts.join('\n');
@@ -249,6 +249,7 @@ export class ParsersTreeDataProvider
         item.description = `parametrized (${m.parameterCount})`;
         item.iconPath = new vscode.ThemeIcon('symbol-function');
         item.contextValue = 'parametrizedParser';
+        item.tooltip = `${m.name}() — parametrized parser (${m.parameterCount} parameter${m.parameterCount === 1 ? '' : 's'})`;
         item.command = {
           title: 'Select Parametrized Parser',
           command: 'petitparser._selectAndRevealParser',
@@ -692,6 +693,7 @@ export class ParserInspectorTreeDataProvider
         item.description = element.value;
         item.iconPath = new vscode.ThemeIcon(element.icon);
         if (element.span) {
+          item.tooltip = formatSpanTooltip(element.span);
           item.command = {
             title: 'Jump to Source',
             command: 'petitparser._revealSpan',
@@ -710,6 +712,11 @@ export class ParserInspectorTreeDataProvider
         item.iconPath = new vscode.ThemeIcon(
           t.isEpsilon ? 'circle-outline' : 'symbol-string',
         );
+        item.tooltip = t.span
+          ? formatSpanTooltip(t.span)
+          : t.owningRule
+            ? `${t.label} from ${t.owningRule}()`
+            : t.label;
         if (t.span) {
           item.command = {
             title: 'Jump to Consumer',
@@ -729,6 +736,7 @@ export class ParserInspectorTreeDataProvider
             ? 'incoming-references'
             : 'outgoing-references',
         );
+        item.tooltip = `Inspect ${element.ruleName}()`;
         item.command = {
           title: 'Inspect Referenced Parser',
           command: 'petitparser.inspectParser',
@@ -748,6 +756,7 @@ export class ParserInspectorTreeDataProvider
           vscode.TreeItemCollapsibleState.None,
         );
         item.iconPath = new vscode.ThemeIcon('references');
+        item.tooltip = formatSpanTooltip(element.span);
         item.command = {
           title: 'Jump to Call Site',
           command: 'petitparser._revealSpan',
@@ -986,4 +995,12 @@ function formatSpanLocation(span: SpanPayload, index: number): string {
     return `${base}:${span.line}${col}`;
   }
   return `${base} #${index + 1}`;
+}
+
+function formatSpanTooltip(span: SpanPayload): string {
+  if (span.line !== undefined) {
+    const col = span.column !== undefined ? `:${span.column}` : '';
+    return `${span.filePath}:${span.line}${col}`;
+  }
+  return span.filePath;
 }

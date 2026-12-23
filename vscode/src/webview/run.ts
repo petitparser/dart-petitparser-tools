@@ -616,6 +616,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     const trustBtn = document.createElement('button');
     trustBtn.type = 'button';
     trustBtn.textContent = 'Manage Workspace Trust';
+    trustBtn.title = 'Open Workspace Trust settings';
     trustBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'manageWorkspaceTrust' });
     });
@@ -625,6 +626,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     const factoryBtn = document.createElement('button');
     factoryBtn.type = 'button';
     factoryBtn.textContent = 'Configure Factory...';
+    factoryBtn.title = 'Configure a Dart factory for Live mode';
     factoryBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'configureFactory' });
     });
@@ -635,6 +637,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     saveBtn.type = 'button';
     saveBtn.className = 'pp-primary';
     saveBtn.textContent = 'Save & Refresh';
+    saveBtn.title = 'Save modified Dart files and re-run';
     saveBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'saveAndRefresh' });
     });
@@ -1252,8 +1255,10 @@ function buildValueTreeItem(
   const setExpanded = (next: boolean): void => {
     expanded = next;
     if (toggle) {
+      const label = expanded ? 'Collapse' : 'Expand';
       toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
     }
     if (childList) {
       childList.hidden = !expanded;
@@ -1261,11 +1266,13 @@ function buildValueTreeItem(
   };
 
   if (hasChildren) {
+    const label = expanded ? 'Collapse' : 'Expand';
     toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'pp-tree-twistie';
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
     toggle.appendChild(createChevronSvg());
     toggle.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1320,7 +1327,7 @@ function renderLiveReflectionDetails(
   details.className = 'pp-result-details';
 
   const summary = document.createElement('summary');
-  summary.textContent = `Live Parser Analysis (${refl.nodeCount} nodes · ${refl.isRootNullable ? 'nullable ε' : 'non-nullable'} · ${refl.cycleCount} cyclic · ${refl.linterIssues.length} lint${refl.linterIssues.length === 1 ? '' : 's'})`;
+  summary.textContent = `Live Parser Analysis (${refl.nodeCount} nodes · ${refl.isRootNullable ? 'nullable ε' : 'non-nullable'} · ${refl.cycleCount} cyclic · ${refl.linterIssues.length} ${refl.linterIssues.length === 1 ? 'issue' : 'issues'})`;
   details.appendChild(summary);
 
   const renderChips = (labelText: string, items: string[]): void => {
@@ -1350,7 +1357,7 @@ function renderLiveReflectionDetails(
 
   const lintLabel = document.createElement('div');
   lintLabel.className = 'pp-muted-label';
-  lintLabel.textContent = `Linter findings (${refl.linterIssues.length})`;
+  lintLabel.textContent = `Linter issues (${refl.linterIssues.length})`;
   details.appendChild(lintLabel);
 
   if (refl.linterIssues.length === 0) {
@@ -1365,7 +1372,7 @@ function renderLiveReflectionDetails(
     table.className = 'pp-table';
     const caption = document.createElement('caption');
     caption.className = 'visually-hidden';
-    caption.textContent = 'Live linter findings';
+    caption.textContent = 'Live linter issues';
     table.appendChild(caption);
 
     table.appendChild(
@@ -1558,7 +1565,7 @@ function buildTraceItem(
     : 'pp-trace-row pp-trace-row-static';
   row.dataset.traceId = String(node.id);
   if (hasDebugSteps) {
-    row.title = 'Click to inspect this step in the Debug tab';
+    row.title = 'Open in debugger';
   }
 
   const hasChildren = Boolean(node.children && node.children.length > 0);
@@ -1569,8 +1576,10 @@ function buildTraceItem(
   const setExpanded = (next: boolean): void => {
     expanded = next;
     if (toggleBtn) {
+      const label = expanded ? 'Collapse' : 'Expand';
       toggleBtn.setAttribute('aria-expanded', String(expanded));
-      toggleBtn.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+      toggleBtn.setAttribute('aria-label', label);
+      toggleBtn.title = label;
     }
     if (childList) {
       childList.hidden = !expanded;
@@ -1578,11 +1587,13 @@ function buildTraceItem(
   };
 
   if (hasChildren) {
+    const label = expanded ? 'Collapse' : 'Expand';
     toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'pp-tree-twistie';
     toggleBtn.setAttribute('aria-expanded', String(expanded));
-    toggleBtn.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.title = label;
     toggleBtn.appendChild(createChevronSvg());
     toggleBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1741,8 +1752,14 @@ function renderDiagnoseTab(r: RunResult): void {
   const tbody = document.createElement('tbody');
   for (const d of entries) {
     const tr = document.createElement('tr');
+    const codeLoc = d.originSpan
+      ? formatSourceLocation(d.originSpan, currentFileLabels)
+      : null;
     if (d.originSpan) {
       tr.className = 'pp-row-clickable';
+      tr.title = codeLoc
+        ? `Open in code editor (${codeLoc.tooltip})`
+        : 'Open in code editor';
       tr.addEventListener('click', () => {
         vscode.postMessage({ type: 'jumpToSpan', span: d.originSpan });
       });
@@ -1773,9 +1790,6 @@ function renderDiagnoseTab(r: RunResult): void {
 
     const tdActions = document.createElement('td');
     tdActions.className = 'pp-actions-col';
-    const codeLoc = d.originSpan
-      ? formatSourceLocation(d.originSpan, currentFileLabels)
-      : null;
     tdActions.appendChild(
       createRowActionIcons({
         onDebug: hasDebugSteps
@@ -1939,8 +1953,14 @@ function renderProfileTab(r: RunResult): void {
   const tbody = document.createElement('tbody');
   for (const entry of entries) {
     const tr = document.createElement('tr');
+    const codeLoc = entry.originSpan
+      ? formatSourceLocation(entry.originSpan, currentFileLabels)
+      : null;
     if (entry.originSpan) {
       tr.className = 'pp-row-clickable';
+      tr.title = codeLoc
+        ? `Open in code editor (${codeLoc.tooltip})`
+        : 'Open in code editor';
       tr.addEventListener('click', () => {
         vscode.postMessage({ type: 'jumpToSpan', span: entry.originSpan });
       });
@@ -1992,9 +2012,6 @@ function renderProfileTab(r: RunResult): void {
 
     const tdActions = document.createElement('td');
     tdActions.className = 'pp-actions-col';
-    const codeLoc = entry.originSpan
-      ? formatSourceLocation(entry.originSpan, currentFileLabels)
-      : null;
     tdActions.appendChild(
       createRowActionIcons({
         onDebug: hasDebugSteps
@@ -2063,7 +2080,7 @@ function renderBacktrackTab(r: RunResult): void {
     buildSortableTableHead(tableId, [
       { label: 'Parser', type: 'text' },
       { label: 'Redundant Visits', type: 'number', align: 'right' },
-      { label: 'Max @ Offset', type: 'number', align: 'right' },
+      { label: 'Max at Position', type: 'number', align: 'right' },
       { label: 'Worst Position', type: 'number' },
       { label: 'Total Calls', type: 'number', align: 'right' },
       { label: '', type: 'text', sortable: false, className: 'pp-actions-col' },
@@ -2074,8 +2091,14 @@ function renderBacktrackTab(r: RunResult): void {
   const tbody = document.createElement('tbody');
   for (const b of hotspots) {
     const tr = document.createElement('tr');
+    const codeLoc = b.originSpan
+      ? formatSourceLocation(b.originSpan, currentFileLabels)
+      : null;
     if (b.originSpan) {
       tr.className = 'pp-row-clickable';
+      tr.title = codeLoc
+        ? `Open in code editor (${codeLoc.tooltip})`
+        : 'Open in code editor';
       tr.addEventListener('click', () => {
         vscode.postMessage({ type: 'jumpToSpan', span: b.originSpan });
       });
@@ -2113,9 +2136,6 @@ function renderBacktrackTab(r: RunResult): void {
 
     const tdActions = document.createElement('td');
     tdActions.className = 'pp-actions-col';
-    const codeLoc = b.originSpan
-      ? formatSourceLocation(b.originSpan, currentFileLabels)
-      : null;
     tdActions.appendChild(
       createRowActionIcons({
         onDebug: hasDebugSteps
@@ -2165,6 +2185,7 @@ function renderProgressTab(r: RunResult): void {
 
   const fatalErrors = r.fatalErrors ?? [];
   if (fatalErrors.length > 0) {
+    progressChartEl.removeAttribute('title');
     progressChartEl.hidden = true;
     progressStepEl.hidden = true;
     progressEmptyEl.hidden = false;
@@ -2175,6 +2196,7 @@ function renderProgressTab(r: RunResult): void {
 
   const parsed = r.progressSvg ? parseSafeSvgElement(r.progressSvg) : null;
   if (!r.progressSvg || !parsed) {
+    progressChartEl.removeAttribute('title');
     progressChartEl.hidden = true;
     progressStepEl.hidden = true;
     progressEmptyEl.hidden = false;
@@ -2189,7 +2211,10 @@ function renderProgressTab(r: RunResult): void {
       'aria-label',
       'Execution progress chart — click or drag to scrub steps',
     );
+    progressChartEl.title = 'Click or drag to scrub steps';
     wireProgressSvgScrubbing(parsed);
+  } else {
+    progressChartEl.removeAttribute('title');
   }
 
   progressChartEl.appendChild(parsed);
@@ -2865,6 +2890,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     progressCursorLine = null;
     progressCursorDot = null;
     progressChartEl.replaceChildren();
+    progressChartEl.removeAttribute('title');
     progressChartEl.hidden = true;
     progressStepEl.hidden = true;
     progressEmptyEl.hidden = false;
