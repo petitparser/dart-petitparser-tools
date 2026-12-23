@@ -43,7 +43,77 @@ Audited against all **24 real-world grammar configurations across 17 language fa
 
 ## Testing the Latest Code Locally
 
-### 1. Run Automated Dart & VS Code Test Suites
+All commands below assume you start from the **repository root**.
+
+### 1. Test the VS Code Extension Live (Dev Mode)
+
+Build once, then launch an **Extension Development Host** pointed at any Dart project using `petitparser` (for example `../PetitParserExamples`):
+
+```bash
+dart pub get
+npm --prefix vscode ci
+npm --prefix vscode run build
+code --extensionDevelopmentPath="$PWD/vscode" ../PetitParserExamples
+```
+
+*(Or open the `vscode/` folder in VS Code and press **`F5`** using `vscode/.vscode/launch.json`.)*
+
+In dev mode, `sdkResolver.ts` runs `bin/petitparser_ide_server.dart` directly from your repository checkout and rebuilds the cached `.dill` snapshot whenever Dart sources change.
+
+What to try once VS Code opens:
+
+1. Open a grammar file (e.g. `lib/src/json/definition.dart`, `lib/src/uri/uri.dart`, or `lib/src/dart/grammar.dart`).
+2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers & Productions** and **Production Inspector** (`Calling productions`, `Called productions`, `First consumers`, `Following consumers`).
+3. Click CodeLens actions (`Railroad`, `Dependencies`, `Play`, `Inspect`, `Sample`, `Debug in Dart`) above any production.
+4. In **Play**, click **Generate Sample**, switch to **Live Dart** (in a trusted workspace), scrub the time-travel bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
+5. **Edit-and-reload loop:**
+   - After editing TypeScript in `vscode/`: run `npm --prefix vscode run build` and press **`Cmd+R`** / run **`Developer: Reload Window`** in the Extension Development Host.
+   - After editing Dart in `lib/` or `bin/`: run **`PetitParser: Restart IDE Server`** from the Command Palette.
+
+### 2. Test the Exact Packaged `.vsix`
+
+To test the standalone universal `.vsix` artifact users receive from the Marketplace (with the bundled `server/petitparser_tools/` copy):
+
+```bash
+npm --prefix vscode run vscode:prepublish
+npm --prefix vscode run package
+code --install-extension vscode/petitparser-tools-*.vsix --force
+```
+
+Reload VS Code and open any PetitParser project. Remove it later with:
+
+```bash
+code --uninstall-extension lukas-renggli.petitparser-tools
+```
+
+### 3. Test the Analyzer Plugin Live (`dart analyze` & Quick Fixes)
+
+In any Dart 3.14+ project, point its root `analysis_options.yaml` at your local checkout (adjust the relative path as needed):
+
+```yaml
+plugins:
+  petitparser_tools:
+    path: ../PetitParserTools
+    diagnostics:
+      character_repeater: true
+      unoptimized_flatten: true
+```
+
+Then run `dart analyze` in that project (or run **`Dart: Restart Analysis Server`** in VS Code) to exercise live warnings, lints, quick fixes, and assists against your local edits.
+
+### 4. Test the CLI & MCP Server Locally
+
+```bash
+# Run directly from your local checkout
+dart run bin/petitparser_tools.dart doctor --path ../PetitParserExamples
+dart run bin/petitparser_tools.dart init --dry-run --path ../PetitParserExamples
+dart run bin/petitparser_mcp_server.dart --help
+
+# Or globally activate your local checkout to test `petitparser_tools` and `petitparser_mcp_server` on PATH
+dart pub global activate --source path .
+```
+
+### 5. Run All Automated Dart & VS Code Test Suites
 
 ```bash
 # Dart: resolve dependencies, verify formatting, static analysis, tests, and pub.dev metadata
@@ -54,69 +124,13 @@ dart test
 dart pub publish --dry-run
 
 # VS Code extension: install dependencies, typecheck, build production bundle + server stage, and test
-cd vscode
-npm ci
-npm run typecheck
-npm run vscode:prepublish
-npm test
+npm --prefix vscode ci
+npm --prefix vscode run typecheck
+npm --prefix vscode run vscode:prepublish
+npm --prefix vscode test
 ```
 
 > If [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) is checked out as a sibling directory (`../PetitParserExamples`), `dart test` automatically runs the 24-configuration corpus audit (`test/static_analysis/corpus_validation_test.dart`).
-
-### 2. Test the Analyzer Plugin Locally in Any Dart / Flutter Project
-
-Point a project's root `analysis_options.yaml` at your local checkout:
-
-```yaml
-plugins:
-  petitparser_tools:
-    path: ../dart-petitparser-tools
-    diagnostics:
-      character_repeater: true
-      unoptimized_flatten: true
-```
-
-Then run `dart analyze` (or restart the Dart Analysis Server in VS Code via **`Dart: Restart Analysis Server`**) to exercise live diagnostics, quick fixes, and assists against your local edits.
-
-### 3. Test the CLI & MCP Server Locally
-
-```bash
-# Run directly from your local checkout
-dart run bin/petitparser_tools.dart doctor
-dart run bin/petitparser_tools.dart init --dry-run
-dart run bin/petitparser_mcp_server.dart --help
-
-# Or globally activate your local checkout to test `petitparser_tools` and `petitparser_mcp_server` on PATH
-dart pub global activate --source path .
-```
-
-### 4. Test the VS Code Extension Live (Extension Development Host)
-
-```bash
-cd vscode
-npm ci
-npm run build
-```
-
-Then either:
-
-- Open the `vscode/` folder in VS Code and press **`F5`** to launch an **Extension Development Host** window (in development mode, `sdkResolver.ts` runs `bin/petitparser_ide_server.dart` directly from your parent repository checkout and rebuilds the cached `.dill` snapshot whenever Dart sources change), **or**
-- Launch directly from the terminal against any Dart project:
-
-  ```bash
-  code --extensionDevelopmentPath=vscode path/to/your_dart_project
-  ```
-
-### 5. Package and Test a Local `.vsix` Install
-
-To test the universal `.vsix` artifact users receive from the Marketplace (with the bundled `server/petitparser_tools/` copy):
-
-```bash
-cd vscode
-npm run vscode:prepublish
-npx --yes @vscode/vsce package --no-dependencies
-code --install-extension petitparser-tools-*.vsix --force
-```
 
 ## Publishing
 
@@ -168,12 +182,11 @@ git push origin vscode-v0.3.0
 1. Validate, build, test, and package the universal `.vsix`:
 
    ```bash
-   cd vscode
-   npm ci
-   npm run typecheck
-   npm run vscode:prepublish
-   npm test
-   npx --yes @vscode/vsce package --no-dependencies
+   npm --prefix vscode ci
+   npm --prefix vscode run typecheck
+   npm --prefix vscode run vscode:prepublish
+   npm --prefix vscode test
+   npm --prefix vscode run package
    ```
 
 2. Upload `vscode/petitparser-tools-*.vsix` directly in the browser under publisher `lukas-renggli` at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage) (**+ New extension → Visual Studio Code** for the first release, or **... → Update** for subsequent versions).
@@ -181,7 +194,7 @@ git push origin vscode-v0.3.0
 3. *(Optional)* Publish the same `.vsix` to Open VSX:
 
    ```bash
-   npx --yes ovsx publish petitparser-tools-*.vsix -p "$OVSX_PAT"
+   npx --yes ovsx publish vscode/petitparser-tools-*.vsix -p "$OVSX_PAT"
    ```
 
 ## Upstream `petitparser` Notes

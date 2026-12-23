@@ -196,9 +196,423 @@
         "command": "petitparser.restartIdeServer",
         "title": "Restart IDE Server",
         "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.railroad.showAllProductions",
+        "title": "Show All Productions",
+        "category": "PetitParser",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "petitparser.railroad.showSingleProduction",
+        "title": "Show Single Production",
+        "category": "PetitParser",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "petitparser.railroad.pin",
+        "title": "Pin Railroad",
+        "category": "PetitParser",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "petitparser.railroad.unpin",
+        "title": "Unpin Railroad",
+        "category": "PetitParser",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "petitparser.railroad.exportSvg",
+        "title": "Export SVG...",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.railroad.resetZoom",
+        "title": "Reset Zoom (100%)",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.dependencies.pin",
+        "title": "Pin Dependencies",
+        "category": "PetitParser",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "petitparser.dependencies.unpin",
+        "title": "Unpin Dependencies",
+        "category": "PetitParser",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "petitparser.dependencies.layout.layered",
+        "title": "Layered"
+      },
+      {
+        "command": "petitparser.dependencies.layout.layeredActive",
+        "title": "✓ Layered"
+      },
+      {
+        "command": "petitparser.dependencies.layout.stress",
+        "title": "Stress"
+      },
+      {
+        "command": "petitparser.dependencies.layout.stressActive",
+        "title": "✓ Stress"
+      },
+      {
+        "command": "petitparser.dependencies.layout.tree",
+        "title": "Tree"
+      },
+      {
+        "command": "petitparser.dependencies.layout.treeActive",
+        "title": "✓ Tree"
+      },
+      {
+        "command": "petitparser.dependencies.layout.radial",
+        "title": "Radial"
+      },
+      {
+        "command": "petitparser.dependencies.layout.radialActive",
+        "title": "✓ Radial"
+      },
+      {
+        "command": "petitparser.dependencies.focus.all",
+        "title": "All Productions"
+      },
+      {
+        "command": "petitparser.dependencies.focus.allActive",
+        "title": "✓ All Productions"
+      },
+      {
+        "command": "petitparser.dependencies.focus.1",
+        "title": "±1 Hop"
+      },
+      {
+        "command": "petitparser.dependencies.focus.1Active",
+        "title": "✓ ±1 Hop"
+      },
+      {
+        "command": "petitparser.dependencies.focus.2",
+        "title": "±2 Hops"
+      },
+      {
+        "command": "petitparser.dependencies.focus.2Active",
+        "title": "✓ ±2 Hops"
+      },
+      {
+        "command": "petitparser.dependencies.exportSvg",
+        "title": "Export SVG...",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.dependencies.exportDot",
+        "title": "Export DOT...",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.dependencies.exportMermaid",
+        "title": "Export Mermaid...",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.dependencies.resetZoom",
+        "title": "Reset Zoom (100%)",
+        "category": "PetitParser"
+      },
+      {
+        "command": "petitparser.play.pin",
+        "title": "Pin Play",
+        "category": "PetitParser",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "petitparser.play.unpin",
+        "title": "Unpin Play",
+        "category": "PetitParser",
+        "icon": "$(pinned)"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "petitparser.dependencies.layoutMenu",
+        "label": "Layout"
+      },
+      {
+        "id": "petitparser.dependencies.focusMenu",
+        "label": "Focus"
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "petitparser.railroad.showAllProductions",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && !petitparser.railroad.allProductions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.railroad.showSingleProduction",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && petitparser.railroad.allProductions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.railroad.pin",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && !petitparser.railroad.pinned",
+          "group": "navigation@2"
+        },
+        {
+          "command": "petitparser.railroad.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.pinned",
+          "group": "navigation@2"
+        },
+        {
+          "command": "petitparser.railroad.exportSvg",
+          "when": "activeWebviewPanelId == 'petitparser.railroad'",
+          "group": "1_export@1"
+        },
+        {
+          "command": "petitparser.railroad.resetZoom",
+          "when": "activeWebviewPanelId == 'petitparser.railroad'",
+          "group": "2_view@1"
+        },
+        {
+          "command": "petitparser.dependencies.pin",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies' && !petitparser.dependencies.pinned",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.dependencies.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies' && petitparser.dependencies.pinned",
+          "group": "navigation@1"
+        },
+        {
+          "submenu": "petitparser.dependencies.layoutMenu",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "1_options@1"
+        },
+        {
+          "submenu": "petitparser.dependencies.focusMenu",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "1_options@2"
+        },
+        {
+          "command": "petitparser.dependencies.exportSvg",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "2_export@1"
+        },
+        {
+          "command": "petitparser.dependencies.exportDot",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "2_export@2"
+        },
+        {
+          "command": "petitparser.dependencies.exportMermaid",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "2_export@3"
+        },
+        {
+          "command": "petitparser.dependencies.resetZoom",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'",
+          "group": "3_view@1"
+        },
+        {
+          "command": "petitparser.play.pin",
+          "when": "activeWebviewPanelId == 'petitparser.play' && !petitparser.play.pinned",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.play.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.play' && petitparser.play.pinned",
+          "group": "navigation@1"
+        }
+      ],
+      "petitparser.dependencies.layoutMenu": [
+        {
+          "command": "petitparser.dependencies.layout.layered",
+          "when": "petitparser.dependencies.layout != 'layered'",
+          "group": "1_layout@1"
+        },
+        {
+          "command": "petitparser.dependencies.layout.layeredActive",
+          "when": "petitparser.dependencies.layout == 'layered'",
+          "group": "1_layout@1"
+        },
+        {
+          "command": "petitparser.dependencies.layout.stress",
+          "when": "petitparser.dependencies.layout != 'stress'",
+          "group": "1_layout@2"
+        },
+        {
+          "command": "petitparser.dependencies.layout.stressActive",
+          "when": "petitparser.dependencies.layout == 'stress'",
+          "group": "1_layout@2"
+        },
+        {
+          "command": "petitparser.dependencies.layout.tree",
+          "when": "petitparser.dependencies.layout != 'tree'",
+          "group": "1_layout@3"
+        },
+        {
+          "command": "petitparser.dependencies.layout.treeActive",
+          "when": "petitparser.dependencies.layout == 'tree'",
+          "group": "1_layout@3"
+        },
+        {
+          "command": "petitparser.dependencies.layout.radial",
+          "when": "petitparser.dependencies.layout != 'radial'",
+          "group": "1_layout@4"
+        },
+        {
+          "command": "petitparser.dependencies.layout.radialActive",
+          "when": "petitparser.dependencies.layout == 'radial'",
+          "group": "1_layout@4"
+        }
+      ],
+      "petitparser.dependencies.focusMenu": [
+        {
+          "command": "petitparser.dependencies.focus.all",
+          "when": "petitparser.dependencies.hops != 'all'",
+          "group": "1_focus@1"
+        },
+        {
+          "command": "petitparser.dependencies.focus.allActive",
+          "when": "petitparser.dependencies.hops == 'all'",
+          "group": "1_focus@1"
+        },
+        {
+          "command": "petitparser.dependencies.focus.1",
+          "when": "petitparser.dependencies.hops != '1'",
+          "group": "1_focus@2"
+        },
+        {
+          "command": "petitparser.dependencies.focus.1Active",
+          "when": "petitparser.dependencies.hops == '1'",
+          "group": "1_focus@2"
+        },
+        {
+          "command": "petitparser.dependencies.focus.2",
+          "when": "petitparser.dependencies.hops != '2'",
+          "group": "1_focus@3"
+        },
+        {
+          "command": "petitparser.dependencies.focus.2Active",
+          "when": "petitparser.dependencies.hops == '2'",
+          "group": "1_focus@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "petitparser.railroad.showAllProductions",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && !petitparser.railroad.allProductions"
+        },
+        {
+          "command": "petitparser.railroad.showSingleProduction",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && petitparser.railroad.allProductions"
+        },
+        {
+          "command": "petitparser.railroad.pin",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && !petitparser.railroad.pinned"
+        },
+        {
+          "command": "petitparser.railroad.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.pinned"
+        },
+        {
+          "command": "petitparser.railroad.exportSvg",
+          "when": "activeWebviewPanelId == 'petitparser.railroad'"
+        },
+        {
+          "command": "petitparser.railroad.resetZoom",
+          "when": "activeWebviewPanelId == 'petitparser.railroad'"
+        },
+        {
+          "command": "petitparser.dependencies.pin",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies' && !petitparser.dependencies.pinned"
+        },
+        {
+          "command": "petitparser.dependencies.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies' && petitparser.dependencies.pinned"
+        },
+        {
+          "command": "petitparser.dependencies.layout.layered",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.layeredActive",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.stress",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.stressActive",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.tree",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.treeActive",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.radial",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.layout.radialActive",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.all",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.allActive",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.1",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.1Active",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.2",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.focus.2Active",
+          "when": "false"
+        },
+        {
+          "command": "petitparser.dependencies.exportSvg",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'"
+        },
+        {
+          "command": "petitparser.dependencies.exportDot",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'"
+        },
+        {
+          "command": "petitparser.dependencies.exportMermaid",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'"
+        },
+        {
+          "command": "petitparser.dependencies.resetZoom",
+          "when": "activeWebviewPanelId == 'petitparser.dependencies'"
+        },
+        {
+          "command": "petitparser.play.pin",
+          "when": "activeWebviewPanelId == 'petitparser.play' && !petitparser.play.pinned"
+        },
+        {
+          "command": "petitparser.play.unpin",
+          "when": "activeWebviewPanelId == 'petitparser.play' && petitparser.play.pinned"
+        }
+      ],
       "view/title": [
         {
           "command": "petitparser.openRailroad",
@@ -372,7 +786,7 @@
     "typecheck": "tsc --noEmit",
     "bundle:server": "node scripts/bundle-server.mjs",
     "vscode:prepublish": "npm run build -- --production && npm run bundle:server",
-    "package": "vsce package --no-dependencies",
+    "package": "npx --yes @vscode/vsce package --no-dependencies",
     "test": "node esbuild.mjs --tests && node --test dist-test/*.test.cjs",
     "clean": "rm -rf dist dist-test server *.vsix"
   },

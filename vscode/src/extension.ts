@@ -44,6 +44,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const railroad = new RailroadPanelManager(context, serverClient);
   const dependencies = new DependenciesPanelManager(context, serverClient);
   const play = new PlayPanelManager(context, serverClient);
+  railroad.syncContextKeys();
+  dependencies.syncContextKeys();
+  play.syncContextKeys();
   const debugLauncher = new PetitParserDebugLauncher(serverClient, {
     isSessionLiveDartApproved: () => play.isSessionLiveDartApproved,
     approveSessionLiveDart: () => play.approveSessionLiveDart(),
@@ -73,6 +76,9 @@ export function activate(context: vscode.ExtensionContext): void {
     if (dependencies.isOpen) {
       void dependencies.followSelection(target);
     }
+    if (play.isOpen) {
+      void play.followSelection(target);
+    }
   });
 
   dependencies.setOnProductionSelected((target) => {
@@ -85,6 +91,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     if (railroad.isOpen) {
       void railroad.followSelection(target);
+    }
+    if (play.isOpen) {
+      void play.followSelection(target);
     }
   });
 
@@ -135,6 +144,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     if (dependencies.isOpen) {
       void dependencies.followSelection(target);
+    }
+    if (play.isOpen) {
+      void play.followSelection(target);
     }
   };
 
@@ -313,7 +325,7 @@ export function activate(context: vscode.ExtensionContext): void {
           target,
           promptForInput: true,
           defaultInput: sameFileAsPlay ? play.currentInput : '',
-          optimized: sameFileAsPlay ? play.currentOptimized : false,
+          optimized: false,
         });
       },
     ),
@@ -441,6 +453,104 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       },
     ),
+    // Editor title toolbar & dropdown commands for Railroad, Dependencies, Play
+    vscode.commands.registerCommand('petitparser.railroad.showAllProductions', () =>
+      railroad.setAllRules(true),
+    ),
+    vscode.commands.registerCommand('petitparser.railroad.showSingleProduction', () =>
+      railroad.setAllRules(false),
+    ),
+    vscode.commands.registerCommand('petitparser.railroad.pin', () => {
+      railroad.setPinned(true);
+    }),
+    vscode.commands.registerCommand('petitparser.railroad.unpin', async () => {
+      railroad.setPinned(false);
+      await syncVisibleEditorNow();
+    }),
+    vscode.commands.registerCommand('petitparser.railroad.exportSvg', () =>
+      railroad.exportSvg(),
+    ),
+    vscode.commands.registerCommand('petitparser.railroad.resetZoom', () => {
+      railroad.resetZoom();
+    }),
+    vscode.commands.registerCommand('petitparser.dependencies.pin', () => {
+      dependencies.setPinned(true);
+    }),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.unpin',
+      async () => {
+        dependencies.setPinned(false);
+        await syncVisibleEditorNow();
+      },
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.layout.layered', () =>
+      dependencies.setLayout('layered'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.layout.layeredActive',
+      () => dependencies.setLayout('layered'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.layout.stress', () =>
+      dependencies.setLayout('stress'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.layout.stressActive',
+      () => dependencies.setLayout('stress'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.layout.tree', () =>
+      dependencies.setLayout('tree'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.layout.treeActive',
+      () => dependencies.setLayout('tree'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.layout.radial', () =>
+      dependencies.setLayout('radial'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.layout.radialActive',
+      () => dependencies.setLayout('radial'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.focus.all', () =>
+      dependencies.setHops('all'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.focus.allActive',
+      () => dependencies.setHops('all'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.focus.1', () =>
+      dependencies.setHops('1'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.focus.1Active',
+      () => dependencies.setHops('1'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.focus.2', () =>
+      dependencies.setHops('2'),
+    ),
+    vscode.commands.registerCommand(
+      'petitparser.dependencies.focus.2Active',
+      () => dependencies.setHops('2'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.exportSvg', () =>
+      dependencies.exportFormat('svg'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.exportDot', () =>
+      dependencies.exportFormat('dot'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.exportMermaid', () =>
+      dependencies.exportFormat('mermaid'),
+    ),
+    vscode.commands.registerCommand('petitparser.dependencies.resetZoom', () => {
+      dependencies.resetZoom();
+    }),
+    vscode.commands.registerCommand('petitparser.play.pin', () => {
+      play.setPinned(true);
+    }),
+    vscode.commands.registerCommand('petitparser.play.unpin', async () => {
+      play.setPinned(false);
+      await syncVisibleEditorNow();
+    }),
   );
 
   // ---------------------------------------------------------------------------
@@ -472,6 +582,20 @@ export function activate(context: vscode.ExtensionContext): void {
     return vscode.window.visibleTextEditors.find((e) =>
       isPetitParserEditor(e),
     );
+  };
+
+  const syncVisibleEditorNow = async (): Promise<void> => {
+    const ed = findVisiblePetitParserEditor();
+    if (!ed) return;
+    if (
+      !productionsProvider.currentInspect ||
+      !productionsProvider.currentFilePath ||
+      path.resolve(productionsProvider.currentFilePath) !==
+        path.resolve(ed.document.uri.fsPath)
+    ) {
+      await productionsProvider.refreshForEditor(ed);
+    }
+    syncCursorFromEditor(ed);
   };
 
   const syncCursorFromEditor = (editor: vscode.TextEditor): void => {

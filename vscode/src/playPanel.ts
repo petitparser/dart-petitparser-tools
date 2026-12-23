@@ -44,8 +44,8 @@ interface PlayTargetState {
   ruleName?: string;
   parserName?: string;
   mode: PlayMode;
-  optimized: boolean;
   labeledOnly: boolean;
+  pinned: boolean;
   input: string;
 }
 
@@ -54,14 +54,11 @@ type IncomingPlayMessage =
   | {
       type: 'run';
       input: string;
-      grammarName?: string;
-      ruleName?: string;
-      parserName?: string;
       mode?: PlayMode;
-      optimized?: boolean;
       labeledOnly?: boolean;
     }
   | { type: 'setMode'; mode: PlayMode }
+  | { type: 'setLabeledOnly'; labeledOnly: boolean }
   | { type: 'configureFactory' }
   | { type: 'manageWorkspaceTrust' }
   | { type: 'saveAndRefresh' }
@@ -96,8 +93,8 @@ export class PlayPanelManager implements vscode.Disposable {
   private state: PlayTargetState = {
     filePath: '',
     mode: 'static',
-    optimized: false,
     labeledOnly: true,
+    pinned: true,
     input: '',
   };
   private lastInspect: InspectGrammarResult | null = null;
@@ -110,6 +107,7 @@ export class PlayPanelManager implements vscode.Disposable {
   private activeGenerateHandle: RpcRequestHandle<GenerateSamplesResult> | null =
     null;
   private runCounter = 0;
+  private inspectCounter = 0;
   private generateCounter = 0;
   private sampleSeed = 42;
   private webviewReady = false;
@@ -137,16 +135,30 @@ export class PlayPanelManager implements vscode.Disposable {
     return this.state.input;
   }
 
-  get currentOptimized(): boolean {
-    return this.state.optimized;
-  }
-
   get isOpen(): boolean {
     return this.panel !== null;
   }
 
+  get isPinned(): boolean {
+    return this.state.pinned;
+  }
+
   get currentFilePath(): string {
     return this.state.filePath;
+  }
+
+  setPinned(pinned: boolean): void {
+    this.state.pinned = pinned;
+    this.syncContextKeys();
+    this.updateTitle();
+  }
+
+  syncContextKeys(): void {
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.play.pinned',
+      this.state.pinned,
+    );
   }
 
   async open(target: ParserTarget): Promise<void> {
@@ -201,6 +213,11 @@ export class PlayPanelManager implements vscode.Disposable {
         this.webviewReady = false;
         this.pendingGenerateAfterReady = false;
         this.serverClient.decrementActiveViews();
+        this.syncContextKeys();
+      });
+
+      panel.onDidChangeViewState(() => {
+        this.syncContextKeys();
       });
 
       panel.webview.onDidReceiveMessage((msg: IncomingPlayMessage) => {
@@ -227,9 +244,71 @@ export class PlayPanelManager implements vscode.Disposable {
     }
 
     this.updateTitle();
+    this.syncContextKeys();
     if (this.webviewReady) {
       await this.refreshInspectAndRun();
     }
+  }
+
+  /**
+   * Follows editor/sidebar selection automatically across files, grammars,
+   * productions, and standalone parsers when the Play panel is unpinned.
+   */
+  async followSelection(target: ParserTarget): Promise<void> {
+    if (!this.panel || this.state.pinned) return;
+
+    const sameFile =
+      Boolean(this.state.filePath) &&
+      path.resolve(this.state.filePath) === path.resolve(target.filePath);
+
+    if (target.parserName) {
+      if (sameFile && this.state.parserName === target.parserName) {
+        return;
+      }
+      this.lastResult = null;
+      this.lastGenerated = null;
+      this.lastEligibility = null;
+      this.dirtyWatchedFiles.clear();
+      this.state = {
+        ...this.state,
+        filePath: target.filePath,
+        grammarName: undefined,
+        ruleName: undefined,
+        parserName: target.parserName,
+        input: sameFile ? this.state.input : '',
+      };
+      this.updateTitle();
+      await this.refreshInspectAndRun();
+      return;
+    }
+
+    const effectiveRuleName =
+      target.ruleName ??
+      this.lastInspect?.grammars.find((g) => g.name === target.grammarName)
+        ?.startRule;
+    if (
+      sameFile &&
+      !this.state.parserName &&
+      this.state.grammarName === target.grammarName &&
+      this.state.ruleName === effectiveRuleName
+    ) {
+      return;
+    }
+
+    this.lastResult = null;
+    this.lastGenerated = null;
+    this.lastEligibility = null;
+    this.dirtyWatchedFiles.clear();
+    this.state = {
+      ...this.state,
+      filePath: target.filePath,
+      grammarName: target.grammarName,
+      ruleName: target.ruleName,
+      parserName: undefined,
+      input: sameFile ? this.state.input : '',
+    };
+    this.updateTitle();
+    await this.refreshInspectAndRun();
   }
 
   async openWithGeneratedSample(target: ParserTarget): Promise<void> {
@@ -451,51 +530,10 @@ export class PlayPanelManager implements vscode.Disposable {
         break;
       case 'run': {
         this.state.input = msg.input;
-        const prevGrammar = this.state.grammarName;
-        const prevRule = this.state.ruleName;
-        const prevParser = this.state.parserName;
-        if (msg.grammarName !== undefined) {
-          this.state.grammarName = msg.grammarName || undefined;
-          if (msg.grammarName) this.state.parserName = undefined;
-        }
-        if (msg.ruleName !== undefined) {
-          this.state.ruleName = msg.ruleName || undefined;
-        }
-        if (msg.parserName !== undefined) {
-          this.state.parserName = msg.parserName || undefined;
-          if (msg.parserName) {
-            this.state.grammarName = undefined;
-            this.state.ruleName = undefined;
-          }
-        }
-        if (msg.optimized !== undefined) this.state.optimized = msg.optimized;
         if (msg.labeledOnly !== undefined) {
           this.state.labeledOnly = msg.labeledOnly;
         }
-
-        const targetSwitched =
-          this.state.grammarName !== prevGrammar ||
-          this.state.parserName !== prevParser;
-        const ruleSwitched = this.state.ruleName !== prevRule;
-        if (targetSwitched || ruleSwitched) {
-          this.lastGenerated = null;
-          this.lastEligibility = null;
-        }
         this.lastResult = null;
-        if (this.lastInspect) {
-          if (targetSwitched && !msg.ruleName) {
-            this.state.ruleName = undefined;
-          }
-          this.reconcileTargetWithInspect(this.lastInspect);
-          if ((targetSwitched || ruleSwitched) && this.panel) {
-            void this.panel.webview.postMessage({
-              type: 'targets',
-              state: this.state,
-              inspect: this.lastInspect,
-              clearGenerated: true,
-            });
-          }
-        }
         if (msg.mode && msg.mode !== this.state.mode) {
           await this.requestSwitchMode(msg.mode);
         } else {
@@ -503,6 +541,11 @@ export class PlayPanelManager implements vscode.Disposable {
         }
         break;
       }
+      case 'setLabeledOnly':
+        this.state.labeledOnly = msg.labeledOnly;
+        this.lastResult = null;
+        await this.executeRun();
+        break;
       case 'setMode':
         await this.requestSwitchMode(msg.mode);
         break;
@@ -540,7 +583,7 @@ export class PlayPanelManager implements vscode.Disposable {
               parserName: this.state.parserName,
             },
             input: this.state.input,
-            optimized: this.state.optimized,
+            optimized: false,
           });
         }
         break;
@@ -578,17 +621,21 @@ export class PlayPanelManager implements vscode.Disposable {
 
   private async refreshInspectAndRun(): Promise<void> {
     if (!this.panel || !this.state.filePath) return;
+    const inspectId = ++this.inspectCounter;
     void this.panel.webview.postMessage({
       type: 'running',
       mode: this.state.mode,
     });
     try {
       await this.serverClient.syncDirtyDocuments();
+      if (inspectId !== this.inspectCounter || !this.panel) return;
       const inspect = await this.serverClient.inspectGrammar({
         filePath: this.state.filePath,
       });
+      if (inspectId !== this.inspectCounter || !this.panel) return;
       this.lastInspect = inspect;
       this.reconcileTargetWithInspect(inspect);
+      this.updateTitle();
       void this.panel.webview.postMessage({
         type: 'targets',
         state: this.state,
@@ -602,6 +649,7 @@ export class PlayPanelManager implements vscode.Disposable {
         await this.executeRun();
       }
     } catch (err) {
+      if (inspectId !== this.inspectCounter || !this.panel) return;
       this.pendingGenerateAfterReady = false;
       void this.panel.webview.postMessage({
         type: 'error',
@@ -915,7 +963,7 @@ export class PlayPanelManager implements vscode.Disposable {
         mode,
         allowLiveDart: mode === 'live',
         factories,
-        optimized: this.state.optimized,
+        optimized: false,
         labeledOnly: this.state.labeledOnly,
         maxDebugSteps: this.getMaxDebugSteps(),
       });
@@ -979,7 +1027,13 @@ export class PlayPanelManager implements vscode.Disposable {
 
   private updateTitle(): void {
     if (!this.panel) return;
-    const base = path.basename(this.state.filePath || 'Play');
-    this.panel.title = `Play: ${base}`;
+    const label =
+      this.state.parserName ??
+      (this.state.grammarName
+        ? this.state.ruleName
+          ? `${this.state.grammarName}.${this.state.ruleName}`
+          : this.state.grammarName
+        : path.basename(this.state.filePath || 'Play'));
+    this.panel.title = `Play: ${label}`;
   }
 }

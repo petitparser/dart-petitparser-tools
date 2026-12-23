@@ -39,6 +39,18 @@ import {
   shouldStartDrag,
 } from '../src/webview/canvasController';
 import {
+  buildDisambiguatedFileLabels,
+  extractFileBasename,
+  formatInputPosition,
+  formatInputRange,
+  formatMicros,
+  formatSourceLocation,
+} from '../src/webview/playFormat';
+import {
+  compareSortValues,
+  sortRowsByColumn,
+} from '../src/webview/sortableTable';
+import {
   buildSynchronizedInputSegments,
   findFarthestFailureStepIndex,
   findNearestStepIndexForProgressStep,
@@ -1038,6 +1050,7 @@ class MockElement {
   style: Record<string, string> = {};
   dataset: Record<string, string> = {};
   private _attrs = new Map<string, string>();
+  parentNode: MockElement | null = null;
   children: MockElement[] = [];
 
   get attributes(): Array<{ name: string; value: string }> {
@@ -1049,6 +1062,29 @@ class MockElement {
   clientHeight = 600;
   scrollLeft = 0;
   scrollTop = 0;
+
+  get tHead(): MockElement | null {
+    return this.children.find((c) => c.tagName === 'THEAD') ?? null;
+  }
+
+  get tBodies(): MockElement[] {
+    return this.children.filter((c) => c.tagName === 'TBODY');
+  }
+
+  get rows(): MockElement[] {
+    return this.children.filter((c) => c.tagName === 'TR');
+  }
+
+  get cells(): MockElement[] {
+    return this.children.filter(
+      (c) => c.tagName === 'TH' || c.tagName === 'TD',
+    );
+  }
+
+  get cellIndex(): number {
+    if (!this.parentNode) return -1;
+    return this.parentNode.cells.indexOf(this);
+  }
 
   classList = {
     add: (...names: string[]) => {
@@ -1122,18 +1158,33 @@ class MockElement {
   }
 
   appendChild(child: MockElement): MockElement {
+    if (child.parentNode) {
+      const idx = child.parentNode.children.indexOf(child);
+      if (idx !== -1) child.parentNode.children.splice(idx, 1);
+    }
+    child.parentNode = this;
     this.children.push(child);
     return child;
   }
 
   append(...nodes: MockElement[]): void {
-    for (const n of nodes) this.children.push(n);
+    for (const n of nodes) this.appendChild(n);
   }
 
   replaceChildren(...nodes: MockElement[]): void {
+    for (const old of this.children) old.parentNode = null;
     this.children = [];
     this._textContent = '';
-    for (const n of nodes) this.children.push(n);
+    for (const n of nodes) this.appendChild(n);
+  }
+
+  closest(selector: string): MockElement | null {
+    let curr: MockElement | null = this;
+    while (curr) {
+      if (matchesSimpleSelector(curr, selector)) return curr;
+      curr = curr.parentNode;
+    }
+    return null;
   }
 
   addEventListener(type: string, fn: (ev: unknown) => void): void {
@@ -1153,12 +1204,23 @@ class MockElement {
     }
   }
 
-  querySelectorAll(): MockElement[] {
-    return [];
+  querySelectorAll(selector?: string): MockElement[] {
+    if (!selector) return [];
+    const results: MockElement[] = [];
+    const visit = (node: MockElement): void => {
+      for (const child of node.children) {
+        if (matchesSimpleSelector(child, selector)) {
+          results.push(child);
+        }
+        visit(child);
+      }
+    };
+    visit(this);
+    return results;
   }
 
-  querySelector(): MockElement | null {
-    return null;
+  querySelector(selector?: string): MockElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   focus(): void {
@@ -1176,6 +1238,19 @@ class MockElement {
   remove(): void {
     // no-op
   }
+}
+
+function matchesSimpleSelector(el: MockElement, selector: string): boolean {
+  const s = selector.trim();
+  if (s.startsWith('.')) {
+    return el.classList.contains(s.slice(1));
+  }
+  const attrMatch = /^\[([a-zA-Z0-9-]+)(?:="([^"]*)")?\]$/.exec(s);
+  if (attrMatch) {
+    const val = el.getAttribute(attrMatch[1]);
+    return attrMatch[2] !== undefined ? val === attrMatch[2] : val !== null;
+  }
+  return el.tagName === s.toUpperCase();
 }
 
 function bootWebviewBundle(params: {
@@ -1201,6 +1276,10 @@ function bootWebviewBundle(params: {
     if (dataTabMatch) el.setAttribute('data-tab', dataTabMatch[1]);
     const ariaPressedMatch = /\baria-pressed="([^"]+)"/.exec(attrs);
     if (ariaPressedMatch) el.setAttribute('aria-pressed', ariaPressedMatch[1]);
+    const ariaCheckedMatch = /\baria-checked="([^"]+)"/.exec(attrs);
+    if (ariaCheckedMatch) el.setAttribute('aria-checked', ariaCheckedMatch[1]);
+    const roleMatch = /\brole="([^"]+)"/.exec(attrs);
+    if (roleMatch) el.setAttribute('role', roleMatch[1]);
     byId.set(el.id, el);
   }
 
@@ -1287,23 +1366,157 @@ function bootWebviewBundle(params: {
   };
 }
 
+describe('Play location formatting, sortable table helpers, and package.json editor/title menus', () => {
+  it('formats multi-file Dart source spans and input positions clearly without L36 or (#36)', () => {
+    assert.equal(extractFileBasename('/repo/lib/calc_grammar.dart'), 'calc_grammar.dart');
+    assert.equal(extractFileBasename('C:\\repo\\lib\\token_mixin.dart'), 'token_mixin.dart');
+
+    const fullLoc = formatSourceLocation({
+      filePath: '/repo/lib/token_mixin.dart',
+      offset: 120,
+      length: 10,
+      line: 36,
+      column: 5,
+    });
+    assert.equal(fullLoc.text, 'token_mixin.dart:36');
+    assert.equal(fullLoc.tooltip, '/repo/lib/token_mixin.dart:36:5');
+
+    const noLine = formatSourceLocation({
+      filePath: '/repo/lib/calc.dart',
+      offset: 0,
+      length: 5,
+    });
+    assert.equal(noLine.text, 'calc.dart');
+
+    const pos = formatInputPosition(3, 2, 36);
+    assert.equal(pos.text, 'line 3, col 2');
+    assert.equal(pos.tooltip, 'Input offset 36 (line 3, column 2)');
+
+    // Disambiguates colliding basenames across multiple directories
+    const labels = buildDisambiguatedFileLabels([
+      '/repo/lib/sql/grammar.dart',
+      '/repo/lib/expr/grammar.dart',
+      '/repo/lib/shared/tokens.dart',
+    ]);
+    assert.equal(labels.get('/repo/lib/sql/grammar.dart'), 'sql/grammar.dart');
+    assert.equal(labels.get('/repo/lib/expr/grammar.dart'), 'expr/grammar.dart');
+    assert.equal(labels.get('/repo/lib/shared/tokens.dart'), 'tokens.dart');
+    assert.equal(
+      formatSourceLocation(
+        { filePath: '/repo/lib/sql/grammar.dart', offset: 10, length: 4, line: 15, column: 2 },
+        labels,
+      ).text,
+      'sql/grammar.dart:15',
+    );
+
+    // Input ranges format clearly for single-line, multi-line, and zero-width spans
+    assert.equal(formatInputRange(1, 1, 1, 6, 0, 5).text, 'line 1, col 1–6');
+    assert.equal(formatInputRange(1, 3, 2, 4, 2, 12).text, 'line 1, col 3 – line 2, col 4');
+    assert.equal(formatInputRange(2, 5, 2, 5, 10, 10).text, 'line 2, col 5');
+
+    assert.equal(formatMicros(450), '450 µs');
+    assert.equal(formatMicros(1500), '1.50 ms');
+    assert.equal(formatMicros(2_500_000), '2.50 s');
+  });
+
+  it('sorts text with Intl.Collator numeric ordering and numbers accurately while keeping missing values last', () => {
+    assert.ok(compareSortValues('rule2', 'rule10', 'text', 'ascending') < 0);
+    assert.ok(compareSortValues('2', '10', 'number', 'ascending') < 0);
+    assert.ok(compareSortValues('2', '10', 'number', 'descending') > 0);
+    // Missing/empty text sorts to the bottom in BOTH directions
+    assert.ok(compareSortValues('', 'a.dart:1', 'text', 'ascending') > 0);
+    assert.ok(compareSortValues('', 'a.dart:1', 'text', 'descending') > 0);
+    assert.ok(compareSortValues('a.dart:1', '', 'text', 'ascending') < 0);
+    assert.ok(compareSortValues('a.dart:1', '', 'text', 'descending') < 0);
+
+    const rows = [
+      { id: 'a', calls: '10' },
+      { id: 'b', calls: '2' },
+      { id: 'c', calls: '10' },
+    ];
+    const asc = sortRowsByColumn(rows, (r) => r.calls, 'number', 'ascending');
+    assert.deepEqual(asc.map((r) => r.id), ['b', 'a', 'c']);
+    const desc = sortRowsByColumn(rows, (r) => r.calls, 'number', 'descending');
+    assert.deepEqual(desc.map((r) => r.id), ['a', 'c', 'b']);
+  });
+
+  it('contributes standard editor/title icons and dropdown menus for Railroad, Dependencies, and Play', () => {
+    const pkgPath = path.resolve(__dirname, '..', 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+      contributes: {
+        commands: Array<{ command: string; icon?: string; title: string }>;
+        submenus?: Array<{ id: string; label: string }>;
+        menus: Record<string, Array<{ command?: string; submenu?: string; when?: string; group?: string }>>;
+      };
+    };
+
+    const commands = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
+    const editorTitle = pkg.contributes.menus['editor/title'] ?? [];
+
+    // Railroad: all/single icon + pin/unpin icon in navigation, export in dropdown
+    assert.equal(commands.get('petitparser.railroad.showAllProductions')?.icon, '$(list-flat)');
+    assert.equal(commands.get('petitparser.railroad.showSingleProduction')?.icon, '$(list-selection)');
+    assert.equal(commands.get('petitparser.railroad.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.railroad.unpin')?.icon, '$(pinned)');
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.showAllProductions' && m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.pin' && m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.exportSvg' && !m.group?.startsWith('navigation')));
+
+    // Dependencies: pin/unpin in navigation, Layout/Focus submenus & exports in dropdown
+    assert.equal(commands.get('petitparser.dependencies.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.dependencies.unpin')?.icon, '$(pinned)');
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.pin' && m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.submenu === 'petitparser.dependencies.layoutMenu' && !m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.submenu === 'petitparser.dependencies.focusMenu' && !m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.exportSvg' && !m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.exportDot' && !m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.exportMermaid' && !m.group?.startsWith('navigation')));
+
+    // Play: pin/unpin in navigation
+    assert.equal(commands.get('petitparser.play.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.play.unpin')?.icon, '$(pinned)');
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.play.pin' && m.group?.startsWith('navigation')));
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.play.unpin' && m.group?.startsWith('navigation')));
+  });
+});
+
 describe('Compiled Webview bundles execute cleanly against actual panel HTML templates', () => {
   const distWebviewDir = path.resolve(__dirname, '..', 'dist', 'webview');
 
-  it('dist/webview/play.js handles corrupted persisted state, runs parse, renders Full Match, and keeps hidden banners hidden', () => {
+  it('dist/webview/play.js omits title/target/production/optimized, moves debugger+progress into Debug tab, cleans trace, and sorts tables', () => {
     const html = buildPlayHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n1',
       scriptUri: 'https://vscode-webview.local/play.js',
     });
-    // Ensure Save as Unit Test is completely gone from Play HTML!
+    // Removed legacy controls, titles, and bug commentary
     assert.equal(html.includes('Save as Unit Test'), false);
-    assert.equal(html.includes('pg-save-test'), false);
+    assert.equal(html.includes('<h1'), false);
+    assert.equal(html.includes('id="play-target"'), false);
+    assert.equal(html.includes('id="play-production"'), false);
+    assert.equal(html.includes('id="play-optimized"'), false);
+    assert.equal(html.includes('play-tab-progress'), false);
+    assert.equal(html.includes('double-counting'), false);
+    // Sticky header table uses border-collapse: separate and flush scrollports
+    assert.ok(SHARED_WEBVIEW_CSS.includes('border-collapse: separate;'));
+    assert.ok(SHARED_WEBVIEW_CSS.includes('z-index: 2;'));
+    assert.ok(html.includes('pp-panel-scroll-flush'));
+
+    // Tab order: Result, Debug, Trace, Diagnose, Profile, Backtrack
+    const tabMatches = [...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(tabMatches, [
+      'result',
+      'debug',
+      'trace',
+      'diagnose',
+      'profile',
+      'backtrack',
+    ]);
 
     const env = bootWebviewBundle({
       html,
       bundlePath: path.join(distWebviewDir, 'play.js'),
-      // Simulate corrupted / stale persisted state from an older version!
+      // Corrupted persisted state falls back safely to Result tab
       persistedState: { tab: 'nonexistent-tab', history: null, breakpoints: 123 },
     });
 
@@ -1311,16 +1524,34 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.byId.get('play-live-notice')?.hidden, true);
     assert.equal(env.byId.get('play-transparency')?.hidden, true);
     assert.equal(env.byId.get('play-error')?.hidden, true);
+    assert.equal(env.byId.get('play-mode-badge')?.hidden, true);
+    assert.equal(env.byId.get('play-clear')?.disabled, true);
+    assert.equal(env.byId.get('play-history')?.disabled, true);
+
+    const sampleSpanA = {
+      filePath: '/repo/lib/calc_grammar.dart',
+      offset: 100,
+      length: 8,
+      line: 12,
+      column: 3,
+    };
+    const sampleSpanB = {
+      filePath: '/repo/lib/token_mixin.dart',
+      offset: 240,
+      length: 6,
+      line: 36,
+      column: 5,
+    };
 
     env.sendMessage({
       type: 'result',
       state: {
-        filePath: '/repo/calc.dart',
+        filePath: '/repo/lib/calc_grammar.dart',
         grammarName: 'CalcGrammar',
         ruleName: 'start',
         mode: 'static',
-        optimized: false,
         labeledOnly: true,
+        pinned: true,
         input: '1+2',
       },
       result: {
@@ -1339,45 +1570,362 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         hasOpaque: false,
         skippedActionKinds: [],
         fatalErrors: [],
-        trace: [],
+        trace: [
+          {
+            id: 1,
+            label: 'start',
+            ruleName: 'start',
+            isRule: true,
+            startPosition: 0,
+            endPosition: 3,
+            isSuccess: true,
+            durationMicros: 30,
+            originSpan: sampleSpanA,
+            children: [
+              {
+                id: 2,
+                label: 'number',
+                ruleName: 'number',
+                isRule: true,
+                startPosition: 0,
+                endPosition: 1,
+                isSuccess: true,
+                durationMicros: 12,
+                valuePreview: '1',
+                originSpan: sampleSpanB,
+              },
+            ],
+          },
+        ],
         traceTruncated: false,
-        diagnose: [],
-        profile: [],
-        backtrackHotspots: [],
-        heatmap: [],
-        progress: [],
+        farthestFailurePosition: 2,
+        diagnose: [
+          {
+            position: 2,
+            line: 1,
+            column: 3,
+            message: 'digit expected',
+            parserLabel: 'digit',
+            ruleStack: ['start', 'number'],
+            originSpan: sampleSpanB,
+          },
+          {
+            position: 0,
+            line: 1,
+            column: 1,
+            message: '"(" expected',
+            parserLabel: 'char("(")',
+            ruleStack: ['start'],
+            originSpan: sampleSpanA,
+          },
+        ],
+        profile: [
+          {
+            label: 'start',
+            ruleName: 'start',
+            invocations: 1,
+            successes: 1,
+            failures: 0,
+            inclusiveMicros: 30,
+            originSpan: sampleSpanA,
+          },
+          {
+            label: 'number',
+            ruleName: 'number',
+            invocations: 5,
+            successes: 4,
+            failures: 1,
+            inclusiveMicros: 12,
+            originSpan: sampleSpanB,
+          },
+        ],
+        backtrackHotspots: [
+          {
+            label: 'number',
+            ruleName: 'number',
+            redundantVisits: 3,
+            maxVisitsAtSingleOffset: 4,
+            worstOffset: 2,
+            totalInvocations: 5,
+            originSpan: sampleSpanB,
+          },
+          {
+            label: 'expr',
+            ruleName: 'expr',
+            redundantVisits: 1,
+            maxVisitsAtSingleOffset: 2,
+            worstOffset: 0,
+            totalInvocations: 2,
+            originSpan: sampleSpanA,
+          },
+        ],
+        heatmap: [{ start: 0, end: 3, intensity: 2, redundantVisits: 3 }],
+        progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
         progressSvg: '<svg viewBox="0 0 560 180"></svg>',
-        debugSteps: [],
+        debugSteps: [
+          {
+            index: 0,
+            step: 1,
+            traceId: 1,
+            phase: 'enter',
+            label: 'start',
+            ruleName: 'start',
+            isRule: true,
+            startPosition: 0,
+            endPosition: 0,
+            position: 0,
+            outcome: 'pending',
+            ruleStack: ['start'],
+            visitCount: 1,
+            spanId: 0,
+          },
+          {
+            index: 1,
+            step: 2,
+            traceId: 2,
+            phase: 'exit',
+            label: 'number',
+            ruleName: 'number',
+            isRule: true,
+            startPosition: 0,
+            endPosition: 1,
+            position: 1,
+            outcome: 'success',
+            ruleStack: ['start', 'number'],
+            visitCount: 1,
+            durationMicros: 12,
+            valuePreview: '1',
+            spanId: 1,
+          },
+        ],
         debugStepsTruncated: false,
-        debugSpans: [],
+        debugSpans: [sampleSpanA, sampleSpanB],
       },
     });
 
     assert.ok(env.byId.get('play-summary')?.textContent.includes('Full Match'));
-    assert.equal(env.byId.get('play-live-notice')?.hidden, true);
-    assert.equal(env.byId.get('play-transparency')?.hidden, true);
-    assert.equal(env.byId.get('play-error')?.hidden, true);
+    assert.equal(env.byId.get('play-count-diagnose')?.textContent, '2');
+    assert.equal(env.byId.get('play-count-backtrack')?.textContent, '2');
 
-    // Typing input & clicking Run posts `{ type: 'run', ... }`
+    // Labeled productions toggle in header posts setLabeledOnly
+    env.byId.get('play-labeled-only')!.dispatch('click');
+    assert.equal(
+      env.byId.get('play-labeled-only')?.getAttribute('aria-checked'),
+      'false',
+    );
+    assert.deepEqual(env.postedMessages[env.postedMessages.length - 1], {
+      type: 'setLabeledOnly',
+      labeledOnly: false,
+    });
+
+    // Switch to Debug tab: shows integrated Progress SVG and activates step 0
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-debug'),
+    });
+    assert.equal(env.byId.get('play-dbg-workspace')?.hidden, false);
+    assert.equal(env.byId.get('play-dbg-progress-card')?.hidden, false);
+    assert.equal(env.byId.get('play-dbg-progress-wrap')?.children.length, 1);
+    assert.ok(env.byId.get('play-dbg-meta')?.textContent.includes('calc_grammar.dart:12'));
+
+    // Switch to Trace tab: clean SVG twistie + leaf spacer + breakpoint gutter + file:line link + ARIA tree
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-trace'),
+    });
+    const traceContainer = env.byId.get('play-content-trace')!;
+    assert.equal(traceContainer.querySelector('[role="tree"]') !== null, true);
+    assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie').length >= 1);
+    assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie-spacer').length >= 1);
+    assert.ok(traceContainer.querySelectorAll('.pp-bp-gutter').length >= 2);
+    assert.ok(traceContainer.textContent.includes('token_mixin.dart:36'));
+    assert.ok(traceContainer.textContent.includes('line 1, col 1–4'));
+    assert.equal(traceContainer.textContent.includes('L36'), false);
+
+    // Switch to Profile tab: no bug commentary, default Time descending indicator, file:line links, sortable columns
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-profile'),
+    });
+    const profileContainer = env.byId.get('play-content-profile')!;
+    assert.equal(profileContainer.textContent.includes('double-counting'), false);
+    assert.ok(profileContainer.textContent.includes('token_mixin.dart:36'));
+    const profileTable = profileContainer.querySelector('table')!;
+    assert.equal(
+      profileTable.tHead?.rows[0]?.cells[4]?.getAttribute('aria-sort'),
+      'descending',
+    );
+    const callsSortBtn = profileTable.querySelectorAll('.pp-sort-btn')[1];
+    callsSortBtn.dispatch('click');
+    const profileRowsAsc = profileTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    assert.deepEqual(profileRowsAsc, ['start', 'number']);
+    callsSortBtn.dispatch('click');
+    const profileRowsDesc = profileTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    assert.deepEqual(profileRowsDesc, ['number', 'start']);
+
+    // Switch to Diagnose tab: clear line/col positions (no #36), file:line source, sortable
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-diagnose'),
+    });
+    const diagContainer = env.byId.get('play-content-diagnose')!;
+    assert.ok(diagContainer.textContent.includes('line 1, col 3'));
+    assert.equal(diagContainer.textContent.includes('(#'), false);
+    assert.ok(diagContainer.textContent.includes('token_mixin.dart:36'));
+    const diagTable = diagContainer.querySelector('table')!;
+    const posSortBtn = diagTable.querySelectorAll('.pp-sort-btn')[0];
+    posSortBtn.dispatch('click');
+    const diagRowsAsc = diagTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    assert.deepEqual(diagRowsAsc, ['line 1, col 1', 'line 1, col 3']);
+
+    // Switch to Backtrack tab: default Redundant Visits descending indicator, sortable hotspots & clear position + file:line
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-backtrack'),
+    });
+    const btContainer = env.byId.get('play-content-backtrack')!;
+    const btTable = btContainer.querySelector('table')!;
+    assert.equal(
+      btTable.tHead?.rows[0]?.cells[1]?.getAttribute('aria-sort'),
+      'descending',
+    );
+    const redSortBtn = btTable.querySelectorAll('.pp-sort-btn')[1];
+    redSortBtn.dispatch('click');
+    const btRowsAsc = btTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    assert.deepEqual(btRowsAsc, ['expr', 'number']);
+    redSortBtn.dispatch('click');
+    const btRowsDesc = btTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    assert.deepEqual(btRowsDesc, ['number', 'expr']);
+
+    // Re-running preserves user sort preference on Profile (Calls descending) and enables Clear/History
     env.byId.get('play-input')!.value = '99';
     env.byId.get('play-run')!.dispatch('click');
+    assert.equal(env.byId.get('play-clear')?.disabled, false);
+    assert.equal(env.byId.get('play-history')?.disabled, false);
     const lastMsg = env.postedMessages[env.postedMessages.length - 1] as Record<
       string,
       unknown
     >;
     assert.equal(lastMsg.type, 'run');
     assert.equal(lastMsg.input, '99');
+
+    // Verify Debug tab still shows read-only Progress timeline when maxDebugSteps == 0 (debugSteps: [])
+    env.sendMessage({
+      type: 'result',
+      state: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'start',
+        mode: 'static',
+        labeledOnly: true,
+        pinned: true,
+        input: '99',
+      },
+      result: {
+        mode: 'static',
+        targetLabel: 'CalcGrammar.start',
+        inputLength: 2,
+        isSuccess: true,
+        isFullMatch: true,
+        matchedPosition: 2,
+        trailingLength: 0,
+        valuePreview: '99',
+        abortedByStepBudget: false,
+        totalSteps: 2,
+        optimized: false,
+        labeledOnly: true,
+        hasOpaque: false,
+        skippedActionKinds: [],
+        fatalErrors: [],
+        trace: [],
+        traceTruncated: false,
+        diagnose: [],
+        profile: [
+          {
+            label: 'start',
+            ruleName: 'start',
+            invocations: 1,
+            successes: 1,
+            failures: 0,
+            inclusiveMicros: 30,
+            originSpan: sampleSpanA,
+          },
+          {
+            label: 'number',
+            ruleName: 'number',
+            invocations: 5,
+            successes: 4,
+            failures: 1,
+            inclusiveMicros: 12,
+            originSpan: sampleSpanB,
+          },
+        ],
+        backtrackHotspots: [],
+        heatmap: [],
+        progress: [{ step: 1, position: 2, isSuccess: true, ruleLabel: 'start' }],
+        progressSvg: '<svg viewBox="0 0 560 180"></svg>',
+        debugSteps: [],
+        debugStepsTruncated: false,
+        debugSpans: [],
+        liveReflection: {
+          nodeCount: 3,
+          isRootNullable: false,
+          cycleCount: 0,
+          firstSet: ['digit'],
+          followSet: [],
+          linterIssues: [
+            { type: 'warning', title: 'Unused', description: 'Unused rule' },
+          ],
+        },
+      },
+    });
+    // Profile preserved user's Calls descending sort across re-run!
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-profile'),
+    });
+    const reProfileTable = env.byId.get('play-content-profile')!.querySelector('table')!;
+    assert.deepEqual(
+      reProfileTable.tBodies[0].rows.map((r) => r.cells[0].textContent),
+      ['number', 'start'],
+    );
+    // Result tab wraps Live Reflection linter table in a flush inline scrollport
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-result'),
+    });
+    assert.ok(
+      env.byId.get('play-content-result')!.querySelector('.pp-inline-table-wrap') !==
+        null,
+    );
+    // Debug tab shows read-only Progress card even when debugSteps is empty
+    env.byId.get('play-tablist')!.dispatch('click', {
+      target: env.byId.get('play-tab-debug'),
+    });
+    assert.equal(env.byId.get('play-dbg-workspace')?.hidden, true);
+    assert.equal(env.byId.get('play-dbg-bp-card')?.hidden, true);
+    assert.equal(env.byId.get('play-dbg-progress-card')?.hidden, false);
+    assert.equal(env.byId.get('play-dbg-progress-wrap')?.children.length, 1);
   });
 
-  it('dist/webview/railroad.js defaults zoom to 100%, exposes only All productions + Pin + Export SVG', () => {
+  it('dist/webview/play.js migrates persisted legacy progress tab to debug tab', () => {
+    const html = buildPlayHtml({
+      cspSource: 'https://vscode-webview.local',
+      nonce: 'n1b',
+      scriptUri: 'https://vscode-webview.local/play.js',
+    });
+    const env = bootWebviewBundle({
+      html,
+      bundlePath: path.join(distWebviewDir, 'play.js'),
+      persistedState: { tab: 'progress', history: [] },
+    });
+    assert.equal(env.byId.get('play-tab-debug')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('play-panel-debug')?.hidden, false);
+  });
+
+  it('dist/webview/railroad.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {
     const html = buildRailroadHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n2',
       scriptUri: 'https://vscode-webview.local/railroad.js',
     });
+    assert.equal(html.includes('<header'), false);
+    assert.equal(html.includes('<footer'), false);
+    assert.equal(html.includes('<h1'), false);
     assert.equal(html.includes('Optimizer'), false);
-    assert.equal(html.includes('All productions'), true);
-    assert.equal(html.includes('Export SVG'), true);
 
     const env = bootWebviewBundle({
       html,
@@ -1403,31 +1951,23 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         originSpans: {},
       },
     });
-    assert.equal(env.byId.get('btn-zoom-reset')?.textContent, '100%');
     const renderedSvg = env.byId.get('canvas-railroad')?.children[0];
     assert.equal(renderedSvg?.style.width, '2000px');
 
-    // Pin toggle updates aria-pressed and posts setPinned
-    env.byId.get('btn-pin')!.dispatch('click');
-    assert.equal(env.byId.get('btn-pin')?.getAttribute('aria-pressed'), 'true');
-    assert.deepEqual(env.postedMessages[env.postedMessages.length - 1], {
-      type: 'setPinned',
-      pinned: true,
-    });
+    env.sendMessage({ type: 'resetZoom' });
+    assert.equal(renderedSvg?.style.width, '2000px');
   });
 
-  it('dist/webview/dependencies.js defaults zoom to 100%, exposes Layout + Focus + Pin + Exports', () => {
+  it('dist/webview/dependencies.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {
     const html = buildDependenciesHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n3',
       scriptUri: 'https://vscode-webview.local/dependencies.js',
     });
+    assert.equal(html.includes('<header'), false);
+    assert.equal(html.includes('<footer'), false);
+    assert.equal(html.includes('<h1'), false);
     assert.equal(html.includes('Optimizer'), false);
-    assert.equal(html.includes('Layout'), true);
-    assert.equal(html.includes('Focus'), true);
-    assert.equal(html.includes('Export SVG'), true);
-    assert.equal(html.includes('Export DOT'), true);
-    assert.equal(html.includes('Export Mermaid'), true);
 
     const env = bootWebviewBundle({
       html,
@@ -1457,9 +1997,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         originSpans: {},
       },
     });
-    assert.equal(env.byId.get('btn-zoom-reset')?.textContent, '100%');
     const renderedSvg = env.byId.get('canvas-dependencies')?.children[0];
     assert.equal(renderedSvg?.style.width, '1800px');
-    assert.ok(env.byId.get('dep-status')?.textContent.includes('3 productions'));
+
+    env.sendMessage({ type: 'resetZoom' });
+    assert.equal(renderedSvg?.style.width, '1800px');
   });
 });

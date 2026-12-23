@@ -29,6 +29,7 @@ export const SHARED_WEBVIEW_CSS = `
   --pp-font-sans: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --pp-surface-bg: var(--vscode-editor-background, #ffffff);
   --pp-panel-bg: var(--vscode-sideBar-background, var(--vscode-editorWidget-background, #f8fafc));
+  --pp-table-header-bg: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, #f1f5f9));
   --pp-fg: var(--vscode-editor-foreground, #1e293b);
   --pp-heading-fg: var(--vscode-editor-foreground, #0f172a);
   --pp-muted-fg: var(--vscode-descriptionForeground, #64748b);
@@ -94,31 +95,6 @@ body {
   overflow: hidden;
 }
 
-header.pp-header {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 0;
-  border-bottom: 1px solid var(--pp-border);
-  background: var(--pp-panel-bg);
-  flex: none;
-}
-
-.pp-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.pp-title-row h1 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pp-heading-fg);
-}
-
 .pp-toolbar {
   display: flex;
   align-items: center;
@@ -179,12 +155,6 @@ button.pp-primary:hover:not(:disabled) {
 button:disabled {
   opacity: 0.55;
   cursor: default;
-}
-
-button.pp-pin-btn[aria-pressed="true"] {
-  background: var(--vscode-button-background, #0284c7);
-  color: var(--vscode-button-foreground, #ffffff);
-  border-color: transparent;
 }
 
 :focus-visible {
@@ -250,10 +220,28 @@ main.pp-main {
 }
 
 .pp-panel-scroll {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 12px;
+  scroll-padding-top: 32px;
+}
+
+.pp-panel-scroll-flush {
+  padding: 0;
+}
+
+.pp-inline-table-wrap {
+  position: relative;
+  overflow: auto;
+  max-height: 260px;
+  margin-top: 6px;
+  padding: 0;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  background: var(--pp-surface-bg);
+  scroll-padding-top: 32px;
 }
 
 .pp-banner {
@@ -317,22 +305,10 @@ main.pp-main {
   stroke-width: 2.5;
 }
 
-.pp-status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 12px;
-  border-top: 1px solid var(--pp-border);
-  background: var(--pp-panel-bg);
-  color: var(--pp-muted-fg);
-  font-size: 11px;
-  flex: none;
-}
-
 table.pp-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 12px;
 }
 
@@ -346,17 +322,105 @@ table.pp-table caption {
 table.pp-table th,
 table.pp-table td {
   text-align: left;
-  padding: 5px 8px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--pp-border);
-  vertical-align: top;
+  vertical-align: middle;
 }
 
-table.pp-table th {
+table.pp-table th.pp-num,
+table.pp-table td.pp-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+table.pp-table thead th {
   font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
   color: var(--pp-muted-fg);
-  background: var(--pp-panel-bg);
+  background-color: var(--pp-surface-bg);
+  background-image: linear-gradient(var(--pp-table-header-bg), var(--pp-table-header-bg));
   position: sticky;
   top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  border-bottom: 0;
+  box-shadow: 0 -2px 0 0 var(--pp-surface-bg), inset 0 -1px 0 var(--pp-border);
+}
+
+table.pp-table thead th:has(> .pp-sort-btn) {
+  padding: 0;
+}
+
+.pp-sort-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 6px 10px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-align: left;
+}
+
+th.pp-num > .pp-sort-btn {
+  justify-content: flex-end;
+}
+
+.pp-sort-btn:hover:not(:disabled) {
+  color: var(--pp-fg);
+  background: color-mix(in srgb, var(--pp-fg) 6%, transparent);
+}
+
+.pp-sort-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  opacity: 0.35;
+  flex: none;
+}
+
+.pp-sort-indicator::after {
+  content: "⇅";
+  font-size: 10px;
+  line-height: 1;
+}
+
+th[aria-sort="ascending"] .pp-sort-btn,
+th[aria-sort="descending"] .pp-sort-btn {
+  color: var(--pp-fg);
+}
+
+th[aria-sort="ascending"] .pp-sort-indicator,
+th[aria-sort="descending"] .pp-sort-indicator {
+  opacity: 1;
+  color: var(--pp-accent);
+}
+
+th[aria-sort="ascending"] .pp-sort-indicator::after {
+  content: "▲";
+  font-size: 8px;
+}
+
+th[aria-sort="descending"] .pp-sort-indicator::after {
+  content: "▼";
+  font-size: 8px;
+}
+
+table.pp-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--pp-fg) 4%, transparent);
 }
 
 .pp-mono {
@@ -394,13 +458,16 @@ table.pp-table th {
   padding: 1px 4px;
   min-height: 24px;
   color: var(--vscode-textLink-foreground, var(--pp-accent));
-  text-decoration: underline;
+  text-decoration: none;
   cursor: pointer;
 }
 
-.pp-link-btn:hover {
+.pp-link-btn:hover,
+.pp-link-btn:focus-visible {
   color: var(--vscode-textLink-activeForeground, var(--pp-accent));
   background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .pp-empty {

@@ -25,15 +25,8 @@ export interface DependenciesPanelState {
 
 type IncomingDependenciesMessage =
   | { type: 'ready' }
-  | {
-      type: 'setOptions';
-      layout?: 'layered' | 'stress' | 'tree' | 'radial';
-      hops?: 'all' | '1' | '2';
-    }
-  | { type: 'setPinned'; pinned: boolean }
   | { type: 'jumpToSpan'; span: SpanPayload }
-  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload }
-  | { type: 'export'; format: 'svg' | 'dot' | 'mermaid' };
+  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload };
 
 export class DependenciesPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -101,6 +94,11 @@ export class DependenciesPanelManager implements vscode.Disposable {
         this.panel = null;
         this.webviewReady = false;
         this.serverClient.decrementActiveViews();
+        this.syncContextKeys();
+      });
+
+      panel.onDidChangeViewState(() => {
+        this.syncContextKeys();
       });
 
       panel.webview.onDidReceiveMessage((msg: IncomingDependenciesMessage) => {
@@ -127,9 +125,59 @@ export class DependenciesPanelManager implements vscode.Disposable {
     }
 
     this.updateTitle();
+    this.syncContextKeys();
     if (this.webviewReady) {
       await this.refresh();
     }
+  }
+
+  setPinned(pinned: boolean): void {
+    this.state.pinned = pinned;
+    this.syncContextKeys();
+    this.updateTitle();
+  }
+
+  async setLayout(
+    layout: 'layered' | 'stress' | 'tree' | 'radial',
+  ): Promise<void> {
+    if (this.state.layout === layout) return;
+    this.state.layout = layout;
+    this.syncContextKeys();
+    await this.refresh();
+  }
+
+  async setHops(hops: 'all' | '1' | '2'): Promise<void> {
+    if (this.state.hops === hops) return;
+    this.state.hops = hops;
+    this.syncContextKeys();
+    await this.refresh();
+  }
+
+  async exportFormat(format: 'svg' | 'dot' | 'mermaid'): Promise<void> {
+    await this.handleExport(format);
+  }
+
+  resetZoom(): void {
+    if (!this.panel) return;
+    void this.panel.webview.postMessage({ type: 'resetZoom' });
+  }
+
+  syncContextKeys(): void {
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.dependencies.pinned',
+      this.state.pinned,
+    );
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.dependencies.layout',
+      this.state.layout,
+    );
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.dependencies.hops',
+      this.state.hops,
+    );
   }
 
   /**
@@ -196,15 +244,6 @@ export class DependenciesPanelManager implements vscode.Disposable {
         this.webviewReady = true;
         await this.refresh();
         break;
-      case 'setOptions':
-        if (msg.layout !== undefined) this.state.layout = msg.layout;
-        if (msg.hops !== undefined) this.state.hops = msg.hops;
-        await this.refresh();
-        break;
-      case 'setPinned':
-        this.state.pinned = msg.pinned;
-        this.updateTitle();
-        break;
       case 'jumpToSpan':
         await revealSpan(msg.span);
         break;
@@ -231,9 +270,6 @@ export class DependenciesPanelManager implements vscode.Disposable {
         }
         break;
       }
-      case 'export':
-        await this.handleExport(msg.format);
-        break;
     }
   }
 
@@ -384,7 +420,6 @@ export class DependenciesPanelManager implements vscode.Disposable {
         ? `${this.state.grammarName}.${this.state.ruleName}`
         : this.state.grammarName
       : path.basename(this.state.filePath || 'Dependencies');
-    const pinPrefix = this.state.pinned ? '📌 ' : '';
-    this.panel.title = `${pinPrefix}Dependencies: ${label}`;
+    this.panel.title = `Dependencies: ${label}`;
   }
 }

@@ -13,6 +13,18 @@ import {
   computeHeatmapLevel,
   parseSafeSvgElement,
 } from './canvasController';
+import {
+  buildDisambiguatedFileLabels,
+  formatInputPosition,
+  formatInputRange,
+  formatMicros,
+  formatSourceLocation,
+} from './playFormat';
+import {
+  buildSortableTableHead,
+  TableSortState,
+  wireSortableTable,
+} from './sortableTable';
 import { wireAccessibleTabs } from './tabs';
 import {
   buildSynchronizedInputSegments,
@@ -22,6 +34,7 @@ import {
   findStepIndexForTraceId,
   findWorstBacktrackCliff,
   mapProgressXToStep,
+  offsetToLineColumn,
 } from './timeTravel';
 
 interface VsCodeApi {
@@ -34,23 +47,27 @@ declare function acquireVsCodeApi(): VsCodeApi;
 
 type PlayTab =
   | 'result'
+  | 'debug'
   | 'trace'
   | 'diagnose'
   | 'profile'
-  | 'backtrack'
-  | 'progress';
+  | 'backtrack';
 
 const VALID_PLAY_TABS = new Set<PlayTab>([
   'result',
+  'debug',
   'trace',
   'diagnose',
   'profile',
   'backtrack',
-  'progress',
 ]);
 
-function isValidPlayTab(value: unknown): value is PlayTab {
-  return typeof value === 'string' && VALID_PLAY_TABS.has(value as PlayTab);
+function normalizePersistedTab(value: unknown): PlayTab {
+  if (value === 'progress') return 'debug';
+  if (typeof value === 'string' && VALID_PLAY_TABS.has(value as PlayTab)) {
+    return value as PlayTab;
+  }
+  return 'result';
 }
 
 interface PersistedPlayState {
@@ -65,8 +82,8 @@ interface HostTargetState {
   ruleName?: string;
   parserName?: string;
   mode: PlayMode;
-  optimized: boolean;
   labeledOnly: boolean;
+  pinned?: boolean;
   input: string;
 }
 
@@ -109,11 +126,12 @@ type HostMessage =
   | { type: 'error'; message: string };
 
 const MAX_HISTORY = 12;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const vscode = acquireVsCodeApi();
 const rawPersisted = vscode.getState<Partial<PersistedPlayState> | null>();
 const persisted: PersistedPlayState = {
-  tab: isValidPlayTab(rawPersisted?.tab) ? rawPersisted.tab : 'result',
+  tab: normalizePersistedTab(rawPersisted?.tab),
   history: Array.isArray(rawPersisted?.history)
     ? rawPersisted.history.filter((x): x is string => typeof x === 'string')
     : [],
@@ -122,7 +140,6 @@ const persisted: PersistedPlayState = {
     : [],
 };
 
-const headingEl = document.getElementById('play-heading')!;
 const btnModeStatic = document.getElementById(
   'play-mode-static',
 ) as HTMLButtonElement;
@@ -130,17 +147,9 @@ const btnModeLive = document.getElementById(
   'play-mode-live',
 ) as HTMLButtonElement;
 const modeBadgeEl = document.getElementById('play-mode-badge')!;
-const selTarget = document.getElementById('play-target') as HTMLSelectElement;
-const selProduction = document.getElementById(
-  'play-production',
-) as HTMLSelectElement;
-const wrapProduction = document.getElementById('play-production-wrap')!;
-const chkOptimized = document.getElementById(
-  'play-optimized',
-) as HTMLInputElement;
-const chkLabeledOnly = document.getElementById(
+const btnLabeledOnly = document.getElementById(
   'play-labeled-only',
-) as HTMLInputElement;
+) as HTMLButtonElement;
 const btnRun = document.getElementById('play-run') as HTMLButtonElement;
 const btnDebugDart = document.getElementById(
   'play-debug-dart',
@@ -155,14 +164,35 @@ const selGenerated = document.getElementById(
 const btnClear = document.getElementById('play-clear') as HTMLButtonElement;
 const selHistory = document.getElementById('play-history') as HTMLSelectElement;
 const inputEl = document.getElementById('play-input') as HTMLTextAreaElement;
+const inputMetaEl = document.getElementById('play-input-meta')!;
 
 const liveNoticeEl = document.getElementById('play-live-notice')!;
 const transparencyEl = document.getElementById('play-transparency')!;
 const errorEl = document.getElementById('play-error')!;
 const summaryEl = document.getElementById('play-summary')!;
+const tableStatusEl = document.getElementById('play-table-status')!;
 
-// Level 1 Time-Travel Debugger elements
-const dbgBarEl = document.getElementById('play-dbg-bar')!;
+const countDiagnoseEl = document.getElementById('play-count-diagnose')!;
+const countBacktrackEl = document.getElementById('play-count-backtrack')!;
+
+// Trace toolbar elements
+const traceToolbarEl = document.getElementById('play-trace-toolbar')!;
+const traceFilterEl = document.getElementById(
+  'play-trace-filter',
+) as HTMLInputElement;
+const btnTraceExpand = document.getElementById(
+  'play-trace-expand',
+) as HTMLButtonElement;
+const btnTraceCollapse = document.getElementById(
+  'play-trace-collapse',
+) as HTMLButtonElement;
+const traceCountEl = document.getElementById('play-trace-count')!;
+
+// Debug tab elements (Time-Travel Debugger + integrated Progress Timeline)
+const dbgEmptyEl = document.getElementById('play-dbg-empty')!;
+const dbgWorkspaceEl = document.getElementById('play-dbg-workspace')!;
+const dbgBpCardEl = document.getElementById('play-dbg-bp-card')!;
+const dbgProgressHintEl = document.getElementById('play-dbg-progress-hint')!;
 const btnDbgFirst = document.getElementById(
   'play-dbg-first',
 ) as HTMLButtonElement;
@@ -206,33 +236,40 @@ const dbgInspectorEl = document.getElementById('play-dbg-inspector')!;
 const dbgMetaEl = document.getElementById('play-dbg-meta')!;
 const dbgInputEl = document.getElementById('play-dbg-input')!;
 const dbgStackEl = document.getElementById('play-dbg-stack')!;
+const dbgProgressCardEl = document.getElementById('play-dbg-progress-card')!;
+const dbgProgressWrapEl = document.getElementById('play-dbg-progress-wrap')!;
 
 const contentEls: Record<PlayTab, HTMLElement> = {
   result: document.getElementById('play-content-result')!,
+  debug: document.getElementById('play-content-debug')!,
   trace: document.getElementById('play-content-trace')!,
   diagnose: document.getElementById('play-content-diagnose')!,
   profile: document.getElementById('play-content-profile')!,
   backtrack: document.getElementById('play-content-backtrack')!,
-  progress: document.getElementById('play-content-progress')!,
 };
 
 let activeTab: PlayTab = persisted.tab;
 let activeMode: PlayMode = 'static';
+let labeledOnly = true;
 let history: string[] = [...persisted.history];
 const breakpointProductions = new Set<string>(persisted.breakpoints ?? []);
 let latestResult: PlayResult | null = null;
 let latestInput = '';
 let latestGenerationNote: string | null = null;
+let currentFileLabels: Map<string, string> = new Map();
+const tableSortState = new Map<string, TableSortState>();
 let activeDebugStepIndex: number | null = null;
+let suppressAutoSelectDebugStep = false;
 let activeTraceRowEl: HTMLElement | null = null;
+let traceFilterQuery = '';
 const traceRowById = new Map<
   number,
   { row: HTMLElement; expandAncestors: () => void }
 >();
+const traceExpandControllers: Array<(expanded: boolean) => void> = [];
 let progressSvgEl: SVGSVGElement | null = null;
 let progressCursorLine: SVGLineElement | null = null;
 let progressCursorDot: SVGCircleElement | null = null;
-let suppressControlEvents = false;
 let debounceTimer: number | undefined;
 let debugHostSyncTimer: number | undefined;
 let pendingDebugHostMessage: Record<string, unknown> | null = null;
@@ -240,36 +277,46 @@ let pendingDebugHostMessage: Record<string, unknown> | null = null;
 // Dirty-flag lazy rendering: only render the active tab on updates!
 const dirtyTabs = new Set<PlayTab>([
   'result',
+  'debug',
   'trace',
   'diagnose',
   'profile',
   'backtrack',
-  'progress',
 ]);
 
-wireAccessibleTabs<PlayTab>({
+const tabsController = wireAccessibleTabs<PlayTab>({
   tablist: document.getElementById('play-tablist')!,
   tabs: [
     document.getElementById('play-tab-result') as HTMLButtonElement,
+    document.getElementById('play-tab-debug') as HTMLButtonElement,
     document.getElementById('play-tab-trace') as HTMLButtonElement,
     document.getElementById('play-tab-diagnose') as HTMLButtonElement,
     document.getElementById('play-tab-profile') as HTMLButtonElement,
     document.getElementById('play-tab-backtrack') as HTMLButtonElement,
-    document.getElementById('play-tab-progress') as HTMLButtonElement,
   ],
   panels: new Map<PlayTab, HTMLElement>([
     ['result', document.getElementById('play-panel-result')!],
+    ['debug', document.getElementById('play-panel-debug')!],
     ['trace', document.getElementById('play-panel-trace')!],
     ['diagnose', document.getElementById('play-panel-diagnose')!],
     ['profile', document.getElementById('play-panel-profile')!],
     ['backtrack', document.getElementById('play-panel-backtrack')!],
-    ['progress', document.getElementById('play-panel-progress')!],
   ]),
   initialTab: activeTab,
   onSelect: (tab) => {
     activeTab = tab;
     saveState();
     renderActiveTabIfDirty();
+    if (
+      tab === 'debug' &&
+      !suppressAutoSelectDebugStep &&
+      latestResult &&
+      (latestResult.debugSteps?.length ?? 0) > 0 &&
+      activeDebugStepIndex === null
+    ) {
+      setActiveDebugStep(0, { scrollTrace: false });
+    }
+    suppressAutoSelectDebugStep = false;
   },
 });
 
@@ -279,6 +326,22 @@ function saveState(): void {
     history,
     breakpoints: [...breakpointProductions],
   });
+}
+
+function updateInputMeta(): void {
+  const text = inputEl.value;
+  const chars = text.length;
+  const lines = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length;
+  inputMetaEl.textContent =
+    lines > 1
+      ? `${chars.toLocaleString()} chars · ${lines} lines`
+      : `${chars.toLocaleString()} ${chars === 1 ? 'char' : 'chars'}`;
+  btnClear.disabled = chars === 0;
+}
+
+function updateLabeledOnlyUi(enabled: boolean): void {
+  labeledOnly = enabled;
+  btnLabeledOnly.setAttribute('aria-checked', String(enabled));
 }
 
 function recordHistory(sample: string): void {
@@ -296,10 +359,9 @@ function renderHistoryOptions(): void {
   const placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent =
-    history.length > 0
-      ? `Recent samples (${history.length})...`
-      : 'No history yet';
+    history.length > 0 ? `History (${history.length})...` : 'History...';
   selHistory.appendChild(placeholder);
+  selHistory.disabled = history.length === 0;
 
   history.forEach((item, index) => {
     const opt = document.createElement('option');
@@ -310,32 +372,18 @@ function renderHistoryOptions(): void {
   });
 }
 
-function postRun(
-  recordSample: boolean,
-  options: { resetProduction?: boolean } = {},
-): void {
+function postRun(recordSample: boolean): void {
   const input = inputEl.value;
   latestInput = input;
+  updateInputMeta();
   if (recordSample) {
     recordHistory(input);
   }
-  const targetVal = selTarget.value;
-  const payload: Record<string, unknown> = {
+  vscode.postMessage({
     type: 'run',
     input,
-    optimized: chkOptimized.checked,
-    labeledOnly: chkLabeledOnly.checked,
-  };
-  if (targetVal.startsWith('grammar:')) {
-    payload.grammarName = targetVal.slice('grammar:'.length);
-    payload.ruleName = options.resetProduction ? '' : selProduction.value;
-    payload.parserName = '';
-  } else if (targetVal.startsWith('standalone:')) {
-    payload.parserName = targetVal.slice('standalone:'.length);
-    payload.grammarName = '';
-    payload.ruleName = '';
-  }
-  vscode.postMessage(payload);
+    labeledOnly,
+  });
 }
 
 function updateModeUi(
@@ -345,21 +393,16 @@ function updateModeUi(
   activeMode = mode;
   btnModeStatic.setAttribute('aria-checked', String(mode === 'static'));
   btnModeLive.setAttribute('aria-checked', String(mode === 'live'));
-  modeBadgeEl.className = 'pp-badge';
-  if (mode === 'live') {
-    modeBadgeEl.classList.add('pp-badge-ok');
-    modeBadgeEl.textContent =
-      options.warmReused === undefined
-        ? 'Live Dart'
-        : options.warmReused
-          ? 'Live Dart · warm'
-          : 'Live Dart · cold';
-    modeBadgeEl.title =
-      'Executes your real Dart parser inside a warm resident runner under .dart_tool/petitparser_ide/';
+
+  if (mode === 'live' && options.warmReused !== undefined) {
+    modeBadgeEl.className = 'pp-badge pp-badge-ok';
+    modeBadgeEl.textContent = options.warmReused ? 'warm' : 'cold';
+    modeBadgeEl.title = options.warmReused
+      ? 'Reused warm Live Dart runner'
+      : 'Compiled fresh Live Dart runner';
+    modeBadgeEl.hidden = false;
   } else {
-    modeBadgeEl.textContent = 'Static Mode';
-    modeBadgeEl.title =
-      'Executes the symbolically evaluated parser graph without running arbitrary user Dart code';
+    modeBadgeEl.hidden = true;
   }
 }
 
@@ -422,8 +465,27 @@ btnModeLive.addEventListener('click', () => {
   vscode.postMessage({ type: 'setMode', mode: 'live' });
 });
 
+const handleModeRadioKeydown = (ev: KeyboardEvent): void => {
+  if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    const targetMode: PlayMode = activeMode === 'static' ? 'live' : 'static';
+    window.clearTimeout(debounceTimer);
+    (targetMode === 'live' ? btnModeLive : btnModeStatic).focus();
+    vscode.postMessage({ type: 'setMode', mode: targetMode });
+  }
+};
+btnModeStatic.addEventListener('keydown', handleModeRadioKeydown);
+btnModeLive.addEventListener('keydown', handleModeRadioKeydown);
+
+btnLabeledOnly.addEventListener('click', () => {
+  updateLabeledOnlyUi(!labeledOnly);
+  window.clearTimeout(debounceTimer);
+  vscode.postMessage({ type: 'setLabeledOnly', labeledOnly });
+});
+
 inputEl.addEventListener('input', () => {
   latestGenerationNote = null;
+  updateInputMeta();
   window.clearTimeout(debounceTimer);
   debounceTimer = window.setTimeout(() => postRun(false), 180);
 });
@@ -449,6 +511,7 @@ btnDebugDart.addEventListener('click', () => {
 btnClear.addEventListener('click', () => {
   latestGenerationNote = null;
   inputEl.value = '';
+  updateInputMeta();
   postRun(false);
   inputEl.focus();
 });
@@ -469,101 +532,49 @@ selHistory.addEventListener('change', () => {
   const idx = Number.parseInt(selHistory.value, 10);
   if (Number.isInteger(idx) && history[idx] !== undefined) {
     inputEl.value = history[idx];
+    updateInputMeta();
     selHistory.value = '';
     postRun(false);
   }
 });
 
-selTarget.addEventListener('change', () => {
-  if (suppressControlEvents) return;
-  latestGenerationNote = null;
-  wrapGenerated.hidden = true;
-  selGenerated.replaceChildren();
-  postRun(false, { resetProduction: true });
-});
-selProduction.addEventListener('change', () => {
-  if (suppressControlEvents) return;
-  latestGenerationNote = null;
-  wrapGenerated.hidden = true;
-  selGenerated.replaceChildren();
-  postRun(false);
-});
-chkOptimized.addEventListener('change', () => {
-  if (suppressControlEvents) return;
-  postRun(false);
-});
-chkLabeledOnly.addEventListener('change', () => {
-  if (suppressControlEvents) return;
-  postRun(false);
-});
-
-function populateSelectors(
-  inspect: InspectGrammarResult | null | undefined,
-  state: HostTargetState,
-): void {
-  suppressControlEvents = true;
-  try {
-    selTarget.replaceChildren();
-    if (inspect) {
-      for (const g of inspect.grammars) {
-        const opt = document.createElement('option');
-        opt.value = `grammar:${g.name}`;
-        opt.textContent = `${g.name}${g.isMixin ? ' (mixin)' : ''}`;
-        selTarget.appendChild(opt);
-      }
-      for (const s of inspect.standaloneParsers) {
-        const name = s.enclosingName ? `${s.enclosingName}.${s.name}` : s.name;
-        const opt = document.createElement('option');
-        opt.value = `standalone:${name}`;
-        opt.textContent = `${name} (standalone)`;
-        selTarget.appendChild(opt);
-      }
-    }
-
-    if (state.parserName) {
-      selTarget.value = `standalone:${state.parserName}`;
-    } else if (state.grammarName) {
-      selTarget.value = `grammar:${state.grammarName}`;
-    }
-
-    const activeGrammar = inspect?.grammars.find(
-      (g) => g.name === state.grammarName,
-    );
-    selProduction.replaceChildren();
-    if (activeGrammar && !state.parserName) {
-      wrapProduction.hidden = false;
-      for (const r of activeGrammar.rules) {
-        const opt = document.createElement('option');
-        opt.value = r.name;
-        opt.textContent = r.name;
-        selProduction.appendChild(opt);
-      }
-      if (state.ruleName) {
-        selProduction.value = state.ruleName;
-      }
-    } else {
-      wrapProduction.hidden = true;
-    }
-
-    chkOptimized.checked = state.optimized;
-    chkLabeledOnly.checked = state.labeledOnly;
-    updateModeUi(state.mode ?? 'static');
-    if (inputEl.value !== state.input && document.activeElement !== inputEl) {
-      inputEl.value = state.input;
-      latestInput = state.input;
-    }
-
-    const label =
-      state.parserName ??
-      (state.grammarName
-        ? state.ruleName
-          ? `${state.grammarName}.${state.ruleName}()`
-          : state.grammarName
-        : '');
-    headingEl.textContent = label ? `Play — ${label}` : 'Play';
-  } finally {
-    suppressControlEvents = false;
+traceFilterEl.addEventListener('input', () => {
+  traceFilterQuery = traceFilterEl.value.trim().toLowerCase();
+  if (latestResult && activeTab === 'trace') {
+    renderTraceTab(latestResult);
   }
+});
+
+btnTraceExpand.addEventListener('click', () => {
+  for (const setExpanded of traceExpandControllers) {
+    setExpanded(true);
+  }
+});
+
+btnTraceCollapse.addEventListener('click', () => {
+  for (const setExpanded of traceExpandControllers) {
+    setExpanded(false);
+  }
+});
+
+function syncHostState(state: HostTargetState): void {
+  updateLabeledOnlyUi(state.labeledOnly);
+  updateModeUi(state.mode ?? 'static');
+  if (inputEl.value !== state.input && document.activeElement !== inputEl) {
+    inputEl.value = state.input;
+    latestInput = state.input;
+    updateInputMeta();
+  }
+}
+
+function updateTabCounts(r: PlayResult): void {
+  const diagCount = (r.diagnose ?? []).length;
+  countDiagnoseEl.textContent = String(diagCount);
+  countDiagnoseEl.hidden = diagCount === 0;
+
+  const btCount = (r.backtrackHotspots ?? []).length;
+  countBacktrackEl.textContent = String(btCount);
+  countBacktrackEl.hidden = btCount === 0;
 }
 
 function updateSummaryAndBanners(r: PlayResult): void {
@@ -574,26 +585,26 @@ function updateSummaryAndBanners(r: PlayResult): void {
   updateModeUi(isLive ? 'live' : 'static', {
     warmReused: isLive ? r.warmRunnerReused : undefined,
   });
+  updateTabCounts(r);
 
   if (isLive && r.hasUnsavedChanges) {
     renderLiveNotice({
       kind: 'dirty',
       message:
-        'Unsaved changes detected — Live Dart Mode executes saved disk files. Save file to refresh Live Dart runner.',
+        'Unsaved changes detected — Live Dart executes saved disk files. Save to refresh.',
       canSaveFile: true,
     });
   } else if (isLive) {
     renderLiveNotice(null);
   }
 
-  // Static-mode fidelity transparency banner
   const notes: string[] = [];
   if (latestGenerationNote) {
     notes.push(latestGenerationNote);
   }
   if (!isLive && r.hasOpaque) {
     notes.push(
-      'OpaqueParser placeholder(s) present (dynamic/custom parser code not executed)',
+      'Opaque parser placeholder(s) present (dynamic/custom Dart code not executed)',
     );
   }
   if (!isLive && skippedActionKinds.length > 0) {
@@ -602,7 +613,7 @@ function updateSummaryAndBanners(r: PlayResult): void {
   if (notes.length > 0) {
     transparencyEl.textContent =
       !isLive && (r.hasOpaque || skippedActionKinds.length > 0)
-        ? `Static Mode notice: ${notes.join(' · ')}. Switch to Live Dart for real execution.`
+        ? `Static Mode: ${notes.join(' · ')}. Switch to Live Dart for real execution.`
         : notes.join(' · ');
     transparencyEl.hidden = false;
   } else {
@@ -630,11 +641,16 @@ function updateSummaryAndBanners(r: PlayResult): void {
     statusBadge.textContent = `Partial Match (${r.matchedPosition}/${r.inputLength}, ${r.trailingLength} trailing)`;
   } else {
     statusBadge.classList.add('pp-badge-err');
-    const posText =
+    const pos =
       r.failureLine !== undefined && r.failureColumn !== undefined
-        ? `${r.failureLine}:${r.failureColumn}`
-        : `offset ${r.failurePosition ?? 0}`;
-    statusBadge.textContent = `Failure @ ${posText}`;
+        ? formatInputPosition(r.failureLine, r.failureColumn, r.failurePosition)
+        : formatInputPosition(
+            offsetToLineColumn(latestInput, r.failurePosition ?? 0).line,
+            offsetToLineColumn(latestInput, r.failurePosition ?? 0).column,
+            r.failurePosition ?? 0,
+          );
+    statusBadge.textContent = `Failure at ${pos.text}`;
+    statusBadge.title = pos.tooltip;
   }
 
   const stepsEl = document.createElement('span');
@@ -664,13 +680,6 @@ function updateSummaryAndBanners(r: PlayResult): void {
     reflBadge.textContent = `${r.liveReflection.nodeCount} nodes · ${issueCount} lint${issueCount === 1 ? '' : 's'}`;
     summaryEl.appendChild(reflBadge);
   }
-
-  if (r.optimized) {
-    const optBadge = document.createElement('span');
-    optBadge.className = 'pp-badge';
-    optBadge.textContent = 'Optimized';
-    summaryEl.appendChild(optBadge);
-  }
 }
 
 function renderActiveTabIfDirty(): void {
@@ -680,6 +689,9 @@ function renderActiveTabIfDirty(): void {
   switch (activeTab) {
     case 'result':
       renderResultTab(latestResult);
+      break;
+    case 'debug':
+      renderDebugTab(latestResult);
       break;
     case 'trace':
       renderTraceTab(latestResult);
@@ -693,11 +705,12 @@ function renderActiveTabIfDirty(): void {
     case 'backtrack':
       renderBacktrackTab(latestResult);
       break;
-    case 'progress':
-      renderProgressTab(latestResult);
-      break;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Result Tab
+// ---------------------------------------------------------------------------
 
 function renderResultTab(r: PlayResult): void {
   const container = contentEls.result;
@@ -706,7 +719,7 @@ function renderResultTab(r: PlayResult): void {
 
   if (fatalErrors.length > 0) {
     const heading = document.createElement('h2');
-    heading.style.fontSize = '13px';
+    heading.className = 'pp-result-heading';
     heading.textContent = 'Execution blocked by fatal grammar errors';
     container.appendChild(heading);
 
@@ -733,11 +746,11 @@ function renderResultTab(r: PlayResult): void {
   if (r.abortedByStepBudget) {
     const notice = document.createElement('p');
     notice.className = 'pp-banner pp-banner-error';
-    notice.textContent = `Execution aborted after ${(r.totalSteps ?? 0).toLocaleString()} steps to prevent runaway backtracking. Partial Trace, Backtrack, and Progress diagnostics are available in the other tabs.`;
+    notice.textContent = `Execution aborted after ${(r.totalSteps ?? 0).toLocaleString()} steps to prevent runaway backtracking. Partial Debug, Trace, and Backtrack diagnostics are available in the other tabs.`;
     container.appendChild(notice);
   }
 
-  // Input slice visual preview
+  // Input slice preview
   const sliceBox = document.createElement('div');
   sliceBox.className = 'pp-slice-box';
   if (latestInput.length === 0) {
@@ -777,7 +790,7 @@ function renderResultTab(r: PlayResult): void {
       const astHeader = document.createElement('div');
       astHeader.className = 'pp-section-heading';
       const astTitle = document.createElement('span');
-      astTitle.textContent = 'Live Dart AST Result';
+      astTitle.textContent = 'Parsed Value Tree';
       const typeBadge = document.createElement('span');
       typeBadge.className = 'pp-badge pp-mono';
       typeBadge.textContent = r.valueType ?? r.valueTree.type;
@@ -786,12 +799,14 @@ function renderResultTab(r: PlayResult): void {
 
       const treeList = document.createElement('ul');
       treeList.className = 'pp-trace-list pp-trace-root';
+      treeList.setAttribute('role', 'tree');
+      treeList.setAttribute('aria-label', 'Parsed value tree');
       treeList.appendChild(buildAstTreeItem(r.valueTree, 0));
       astCard.appendChild(treeList);
 
       const rawLabel = document.createElement('div');
       rawLabel.className = 'pp-muted-label';
-      rawLabel.textContent = 'toString() preview:';
+      rawLabel.textContent = 'toString()';
       const pre = document.createElement('pre');
       pre.className = 'pp-slice-box';
       pre.textContent = r.valuePreview ?? 'null';
@@ -801,17 +816,26 @@ function renderResultTab(r: PlayResult): void {
       const label = document.createElement('div');
       label.className = 'pp-muted-label';
       label.textContent = isLive
-        ? `Value preview (${r.valueType ?? 'Live Dart'}):`
-        : 'Value preview (Static Mode):';
+        ? `Value (${r.valueType ?? 'Live Dart'})`
+        : 'Value';
       const pre = document.createElement('pre');
       pre.className = 'pp-slice-box';
       pre.textContent = r.valuePreview ?? 'null';
       container.append(label, pre);
     }
   } else {
+    const pos =
+      r.failureLine !== undefined && r.failureColumn !== undefined
+        ? formatInputPosition(r.failureLine, r.failureColumn, r.failurePosition)
+        : formatInputPosition(
+            offsetToLineColumn(latestInput, r.failurePosition ?? 0).line,
+            offsetToLineColumn(latestInput, r.failurePosition ?? 0).column,
+            r.failurePosition ?? 0,
+          );
     const msg = document.createElement('p');
-    msg.className = 'pp-mono';
-    msg.textContent = `Failure: ${r.failureMessage ?? 'parse failed'} (position ${r.failurePosition ?? 0})`;
+    msg.className = 'pp-dbg-fail-text';
+    msg.title = pos.tooltip;
+    msg.textContent = `${r.failureMessage ?? 'Parse failed'} (${pos.text})`;
     container.appendChild(msg);
   }
 
@@ -833,33 +857,66 @@ function renderResultTab(r: PlayResult): void {
   }
 }
 
+function createChevronSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M6 3.5L10.5 8L6 12.5');
+  svg.appendChild(path);
+  return svg;
+}
+
 function buildAstTreeItem(
   node: LiveDartValueTreeNode,
   depth: number,
 ): HTMLLIElement {
   const li = document.createElement('li');
+  li.setAttribute('role', 'treeitem');
   const row = document.createElement('div');
-  row.className = 'pp-trace-row';
-
   const hasChildren = Boolean(node.children && node.children.length > 0);
+  row.className = hasChildren
+    ? 'pp-trace-row'
+    : 'pp-trace-row pp-trace-row-static';
+
   let childList: HTMLUListElement | null = null;
+  let toggle: HTMLButtonElement | null = null;
   let expanded = depth < 2;
 
-  if (hasChildren) {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'pp-trace-toggle';
-    toggle.textContent = expanded ? '▾' : '▸';
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.addEventListener('click', () => {
-      expanded = !expanded;
-      toggle.textContent = expanded ? '▾' : '▸';
+  const setExpanded = (next: boolean): void => {
+    expanded = next;
+    if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
-      if (childList) {
-        childList.hidden = !expanded;
-      }
+      toggle.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+    }
+    if (childList) {
+      childList.hidden = !expanded;
+    }
+  };
+
+  if (hasChildren) {
+    toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pp-tree-twistie';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+    toggle.appendChild(createChevronSvg());
+    toggle.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setExpanded(!expanded);
     });
+    row.addEventListener('click', () => setExpanded(!expanded));
     row.appendChild(toggle);
+  } else {
+    const spacer = document.createElement('span');
+    spacer.className = 'pp-tree-twistie-spacer';
+    spacer.setAttribute('aria-hidden', 'true');
+    row.appendChild(spacer);
   }
 
   if (node.key !== undefined) {
@@ -883,6 +940,7 @@ function buildAstTreeItem(
   if (hasChildren && node.children) {
     childList = document.createElement('ul');
     childList.className = 'pp-trace-list';
+    childList.setAttribute('role', 'group');
     childList.hidden = !expanded;
     for (const child of node.children) {
       childList.appendChild(buildAstTreeItem(child, depth + 1));
@@ -900,7 +958,7 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
   const header = document.createElement('div');
   header.className = 'pp-section-heading';
   const title = document.createElement('span');
-  title.textContent = 'Live Analyzer(liveParser) Reflection';
+  title.textContent = 'Live Parser Analysis';
   const meta = document.createElement('span');
   meta.className = 'pp-mono';
   meta.textContent = `${refl.nodeCount} nodes · ${refl.isRootNullable ? 'nullable ε' : 'non-nullable'} · ${refl.cycleCount} cyclic`;
@@ -910,7 +968,7 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
   const renderChips = (labelText: string, items: string[]): void => {
     const lbl = document.createElement('div');
     lbl.className = 'pp-muted-label';
-    lbl.textContent = `${labelText} (${items.length}):`;
+    lbl.textContent = `${labelText} (${items.length})`;
     const list = document.createElement('div');
     list.className = 'pp-chip-list';
     if (items.length === 0) {
@@ -929,12 +987,12 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
     card.append(lbl, list);
   };
 
-  renderChips('Live First consumers', refl.firstSet);
-  renderChips('Live Following consumers', refl.followSet);
+  renderChips('First consumers', refl.firstSet);
+  renderChips('Following consumers', refl.followSet);
 
   const lintLabel = document.createElement('div');
   lintLabel.className = 'pp-muted-label';
-  lintLabel.textContent = `Live linter(liveParser) findings (${refl.linterIssues.length}):`;
+  lintLabel.textContent = `Linter findings (${refl.linterIssues.length})`;
   card.appendChild(lintLabel);
 
   if (refl.linterIssues.length === 0) {
@@ -943,23 +1001,28 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
     ok.textContent = '0 linter issues';
     card.appendChild(ok);
   } else {
+    const tableId = 'play-table-live-lint';
     const table = document.createElement('table');
+    table.id = tableId;
     table.className = 'pp-table';
-    const thead = document.createElement('thead');
-    const hr = document.createElement('tr');
-    for (const col of ['Severity', 'Check', 'Description']) {
-      const th = document.createElement('th');
-      th.scope = 'col';
-      th.textContent = col;
-      hr.appendChild(th);
-    }
-    thead.appendChild(hr);
-    table.appendChild(thead);
+    const caption = document.createElement('caption');
+    caption.className = 'visually-hidden';
+    caption.textContent = 'Live linter findings';
+    table.appendChild(caption);
+
+    table.appendChild(
+      buildSortableTableHead(tableId, [
+        { label: 'Severity', type: 'text' },
+        { label: 'Check', type: 'text' },
+        { label: 'Description', type: 'text' },
+      ]),
+    );
 
     const tbody = document.createElement('tbody');
     for (const issue of refl.linterIssues) {
       const tr = document.createElement('tr');
       const tdSev = document.createElement('td');
+      tdSev.dataset.value = issue.type;
       const badge = document.createElement('span');
       badge.className = `pp-badge ${issue.type === 'error' ? 'pp-badge-err' : issue.type === 'warning' ? 'pp-badge-warn' : ''}`;
       badge.textContent = issue.type;
@@ -976,28 +1039,127 @@ function renderLiveReflectionCard(refl: LiveDartReflectionPayload): HTMLElement 
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
-    card.appendChild(table);
+    const savedSort = tableSortState.get(tableId);
+    wireSortableTable(table, tableStatusEl, {
+      initialSort: savedSort,
+      onSortChange: (next) => tableSortState.set(tableId, next),
+    });
+    const wrap = document.createElement('div');
+    wrap.className = 'pp-inline-table-wrap';
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Live linter findings');
+    wrap.appendChild(table);
+    card.appendChild(wrap);
   }
 
   return card;
+}
+
+// ---------------------------------------------------------------------------
+// Debug Tab (Time-Travel Debugger + Integrated Progress Timeline)
+// ---------------------------------------------------------------------------
+
+function renderDebugTab(r: PlayResult): void {
+  progressSvgEl = null;
+  progressCursorLine = null;
+  progressCursorDot = null;
+  dbgProgressWrapEl.replaceChildren();
+
+  const steps = r.debugSteps ?? [];
+  const fatalErrors = r.fatalErrors ?? [];
+  const hasSteps = steps.length > 0;
+
+  if (r.progressSvg) {
+    const parsed = parseSafeSvgElement(r.progressSvg);
+    if (parsed) {
+      if (hasSteps) {
+        parsed.classList.add('pp-progress-scrubbable');
+        wireProgressSvgScrubbing(parsed);
+        dbgProgressHintEl.textContent = 'Click or drag to scrub';
+      } else {
+        dbgProgressHintEl.textContent = 'Read-only (no debug steps recorded)';
+      }
+      progressSvgEl = parsed;
+      dbgProgressWrapEl.appendChild(parsed);
+      dbgProgressCardEl.hidden = false;
+    } else {
+      dbgProgressCardEl.hidden = true;
+    }
+  } else {
+    dbgProgressCardEl.hidden = true;
+  }
+
+  if (!hasSteps) {
+    dbgWorkspaceEl.hidden = true;
+    dbgBpCardEl.hidden = true;
+    dbgEmptyEl.hidden = false;
+    dbgEmptyEl.textContent =
+      fatalErrors.length > 0
+        ? 'Execution was blocked by fatal grammar errors; no debug steps were recorded.'
+        : 'No debug steps recorded (set petitparser.play.maxDebugSteps > 0 to enable time-travel debugging).';
+    return;
+  }
+
+  dbgEmptyEl.hidden = true;
+  dbgWorkspaceEl.hidden = false;
+  dbgBpCardEl.hidden = false;
+  syncProgressSvgCursor();
+
+  if (activeDebugStepIndex !== null && steps[activeDebugStepIndex]) {
+    dbgInspectorEl.hidden = false;
+    renderDebugInspector(r, steps[activeDebugStepIndex]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trace Tab
+// ---------------------------------------------------------------------------
+
+function countTraceNodes(nodes: readonly PlayTraceNodePayload[]): number {
+  let total = 0;
+  for (const n of nodes) {
+    total += 1;
+    if (n.children && n.children.length > 0) {
+      total += countTraceNodes(n.children);
+    }
+  }
+  return total;
+}
+
+function filterTraceTree(
+  nodes: readonly PlayTraceNodePayload[],
+  query: string,
+): PlayTraceNodePayload[] {
+  if (!query) return [...nodes];
+  const out: PlayTraceNodePayload[] = [];
+  for (const node of nodes) {
+    const filteredChildren = node.children
+      ? filterTraceTree(node.children, query)
+      : [];
+    const selfMatches =
+      node.label.toLowerCase().includes(query) ||
+      (node.ruleName?.toLowerCase().includes(query) ?? false) ||
+      (node.failureMessage?.toLowerCase().includes(query) ?? false);
+    if (selfMatches || filteredChildren.length > 0) {
+      out.push({
+        ...node,
+        children: filteredChildren,
+      });
+    }
+  }
+  return out;
 }
 
 function renderTraceTab(r: PlayResult): void {
   const container = contentEls.trace;
   container.replaceChildren();
   traceRowById.clear();
+  traceExpandControllers.length = 0;
   activeTraceRowEl = null;
 
-  if (r.traceTruncated) {
-    const note = document.createElement('p');
-    note.className = 'pp-banner pp-banner-warning';
-    note.textContent =
-      'Trace output was truncated at maxTraceNodes to keep rendering responsive.';
-    container.appendChild(note);
-  }
-
-  const traceNodes = r.trace ?? [];
-  if (traceNodes.length === 0) {
+  const rawNodes = r.trace ?? [];
+  if (rawNodes.length === 0) {
+    traceToolbarEl.hidden = true;
     const empty = document.createElement('p');
     empty.className = 'pp-empty';
     empty.textContent = 'No trace events recorded.';
@@ -1005,11 +1167,51 @@ function renderTraceTab(r: PlayResult): void {
     return;
   }
 
+  traceToolbarEl.hidden = false;
+  const totalCount = countTraceNodes(rawNodes);
+  const visibleNodes = filterTraceTree(rawNodes, traceFilterQuery);
+  const visibleCount = traceFilterQuery
+    ? countTraceNodes(visibleNodes)
+    : totalCount;
+  traceCountEl.textContent = traceFilterQuery
+    ? `${visibleCount} / ${totalCount} nodes`
+    : `${totalCount} ${totalCount === 1 ? 'node' : 'nodes'}`;
+
+  if (r.traceTruncated) {
+    const note = document.createElement('p');
+    note.className = 'pp-banner pp-banner-warning';
+    note.textContent = 'Trace output was truncated for display.';
+    container.appendChild(note);
+  }
+
+  if (visibleNodes.length === 0) {
+    btnTraceExpand.disabled = true;
+    btnTraceCollapse.disabled = true;
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = `No trace nodes matching "${traceFilterEl.value.trim()}".`;
+    container.appendChild(empty);
+    return;
+  }
+
+  const hasDebugSteps = (r.debugSteps?.length ?? 0) > 0;
   const rootList = document.createElement('ul');
   rootList.className = 'pp-trace-list pp-trace-root';
-  for (const node of traceNodes) {
-    rootList.appendChild(buildTraceItem(node, 0, () => undefined));
+  rootList.setAttribute('role', 'tree');
+  rootList.setAttribute('aria-label', 'Execution trace');
+  for (const node of visibleNodes) {
+    rootList.appendChild(
+      buildTraceItem(
+        node,
+        0,
+        () => undefined,
+        Boolean(traceFilterQuery),
+        hasDebugSteps,
+      ),
+    );
   }
+  btnTraceExpand.disabled = traceExpandControllers.length === 0;
+  btnTraceCollapse.disabled = traceExpandControllers.length === 0;
   container.appendChild(rootList);
   syncActiveTraceHighlight({ scrollIntoView: false });
 }
@@ -1018,23 +1220,30 @@ function buildTraceItem(
   node: PlayTraceNodePayload,
   depth: number,
   expandParent: () => void,
+  forceExpand: boolean,
+  hasDebugSteps: boolean,
 ): HTMLLIElement {
   const li = document.createElement('li');
+  li.setAttribute('role', 'treeitem');
   const row = document.createElement('div');
-  row.className = 'pp-trace-row';
+  row.className = hasDebugSteps
+    ? 'pp-trace-row'
+    : 'pp-trace-row pp-trace-row-static';
   row.dataset.traceId = String(node.id);
-  row.title = 'Click to time-travel to this parser activation';
+  if (hasDebugSteps) {
+    row.title = 'Click to inspect this step in the Debug tab';
+  }
 
   const hasChildren = Boolean(node.children && node.children.length > 0);
   let childList: HTMLUListElement | null = null;
   let toggleBtn: HTMLButtonElement | null = null;
-  let expanded = depth < 2;
+  let expanded = forceExpand || depth < 2;
 
   const setExpanded = (next: boolean): void => {
     expanded = next;
     if (toggleBtn) {
-      toggleBtn.textContent = expanded ? '▾' : '▸';
       toggleBtn.setAttribute('aria-expanded', String(expanded));
+      toggleBtn.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
     }
     if (childList) {
       childList.hidden = !expanded;
@@ -1044,79 +1253,125 @@ function buildTraceItem(
   if (hasChildren) {
     toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
-    toggleBtn.className = 'pp-trace-toggle';
-    toggleBtn.textContent = expanded ? '▾' : '▸';
+    toggleBtn.className = 'pp-tree-twistie';
     toggleBtn.setAttribute('aria-expanded', String(expanded));
+    toggleBtn.setAttribute('aria-label', expanded ? 'Collapse' : 'Expand');
+    toggleBtn.appendChild(createChevronSvg());
     toggleBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       setExpanded(!expanded);
     });
+    traceExpandControllers.push(setExpanded);
     row.appendChild(toggleBtn);
+  } else {
+    const spacer = document.createElement('span');
+    spacer.className = 'pp-tree-twistie-spacer';
+    spacer.setAttribute('aria-hidden', 'true');
+    row.appendChild(spacer);
   }
 
   const prodKey = node.ruleName ?? (node.isRule ? node.label : undefined);
   if (prodKey) {
-    const bpDot = document.createElement('button');
-    bpDot.type = 'button';
-    bpDot.className = `pp-bp-dot${breakpointProductions.has(prodKey) ? ' pp-bp-dot-active' : ''}`;
-    bpDot.dataset.bpProduction = prodKey;
-    bpDot.textContent = '●';
-    bpDot.title = breakpointProductions.has(prodKey)
+    const bpGutter = document.createElement('button');
+    bpGutter.type = 'button';
+    const isActive = breakpointProductions.has(prodKey);
+    bpGutter.className = `pp-bp-gutter${isActive ? ' pp-bp-active' : ''}`;
+    bpGutter.dataset.bpProduction = prodKey;
+    bpGutter.setAttribute('aria-pressed', String(isActive));
+    bpGutter.setAttribute(
+      'aria-label',
+      isActive
+        ? `Remove breakpoint on ${prodKey}`
+        : `Break on production ${prodKey}`,
+    );
+    bpGutter.title = isActive
       ? `Remove breakpoint on ${prodKey}`
       : `Break on production ${prodKey}`;
-    bpDot.addEventListener('click', (ev) => {
+    bpGutter.addEventListener('click', (ev) => {
       ev.stopPropagation();
       toggleBreakpointProduction(prodKey);
     });
-    row.appendChild(bpDot);
+    row.appendChild(bpGutter);
+  } else {
+    const bpSpacer = document.createElement('span');
+    bpSpacer.className = 'pp-bp-spacer';
+    bpSpacer.setAttribute('aria-hidden', 'true');
+    row.appendChild(bpSpacer);
   }
 
   const badge = document.createElement('span');
-  badge.className = `pp-badge ${node.aborted ? 'pp-badge-warn' : node.isSuccess ? 'pp-badge-ok' : 'pp-badge-err'}`;
+  badge.className = `pp-status-pill ${
+    node.aborted
+      ? 'pp-status-warn'
+      : node.isSuccess
+        ? 'pp-status-ok'
+        : 'pp-status-fail'
+  }`;
   badge.textContent = node.aborted ? 'ABORT' : node.isSuccess ? 'OK' : 'FAIL';
 
   const label = document.createElement('span');
-  label.className = 'pp-mono';
+  label.className = `pp-trace-label${node.isRule ? ' pp-trace-label-rule' : ''}`;
   label.textContent = node.label;
 
-  const spanText = document.createElement('span');
-  spanText.className = 'pp-mono';
-  spanText.style.color = 'var(--pp-muted-fg)';
-  spanText.textContent = `[${node.startPosition}..${node.endPosition}] · ${formatMicros(node.durationMicros)}`;
+  const startLc = offsetToLineColumn(latestInput, node.startPosition);
+  const endLc = offsetToLineColumn(latestInput, node.endPosition);
+  const range = formatInputRange(
+    startLc.line,
+    startLc.column,
+    endLc.line,
+    endLc.column,
+    node.startPosition,
+    node.endPosition,
+  );
+  const metaText = document.createElement('span');
+  metaText.className = 'pp-trace-meta';
+  metaText.textContent = `${range.text} · ${formatMicros(node.durationMicros)}`;
+  metaText.title = range.tooltip;
 
-  row.append(badge, label, spanText);
+  row.append(badge, label, metaText);
 
   if (node.failureMessage) {
     const fail = document.createElement('span');
-    fail.style.color = 'var(--pp-danger)';
-    fail.textContent = node.failureMessage;
+    fail.className = 'pp-trace-fail';
+    fail.textContent = node.failureMessage.replace(/\r?\n/g, '↵');
+    fail.title = node.failureMessage;
     row.appendChild(fail);
-  } else if (node.valuePreview) {
+  } else if (node.valuePreview !== undefined) {
     const val = document.createElement('span');
-    val.className = 'pp-mono';
-    val.style.color = 'var(--pp-muted-fg)';
-    val.textContent = `=> ${node.valuePreview}`;
+    val.className = 'pp-trace-val';
+    const preview =
+      node.valuePreview.length === 0
+        ? '""'
+        : node.valuePreview.replace(/\r?\n/g, '↵');
+    val.textContent = `→ ${preview}`;
+    val.title = node.valuePreview;
     row.appendChild(val);
   }
 
   if (node.originSpan) {
     const jumpBtn = createJumpButton(node.originSpan);
+    jumpBtn.classList.add('pp-trace-src');
     jumpBtn.addEventListener('click', (ev) => ev.stopPropagation());
     row.appendChild(jumpBtn);
   }
 
-  row.addEventListener('click', () => {
-    const steps = latestResult?.debugSteps ?? [];
-    if (!latestResult || steps.length === 0) return;
-    const stepIdx = findStepIndexForTraceId(steps, node.id);
-    if (stepIdx !== null) {
-      setActiveDebugStep(stepIdx, { scrollTrace: false });
-    } else if (latestResult.debugStepsTruncated) {
-      setDebuggerNote(
-        `Trace node #${node.id} occurred past the maxDebugSteps cap; increase petitparser.play.maxDebugSteps to inspect it.`,
-      );
-    }
-  });
+  if (hasDebugSteps) {
+    row.addEventListener('click', () => {
+      const steps = latestResult?.debugSteps ?? [];
+      if (!latestResult || steps.length === 0) return;
+      const stepIdx = findStepIndexForTraceId(steps, node.id);
+      if (stepIdx !== null) {
+        setActiveDebugStep(stepIdx, { scrollTrace: false });
+        tabsController.selectTab('debug');
+      } else if (latestResult.debugStepsTruncated) {
+        suppressAutoSelectDebugStep = true;
+        tabsController.selectTab('debug');
+        setDebuggerNote(
+          `This trace event occurred past the maxDebugSteps cap; increase petitparser.play.maxDebugSteps to inspect it.`,
+        );
+      }
+    });
+  }
 
   traceRowById.set(node.id, { row, expandAncestors: expandParent });
   li.appendChild(row);
@@ -1124,6 +1379,7 @@ function buildTraceItem(
   if (hasChildren && node.children) {
     childList = document.createElement('ul');
     childList.className = 'pp-trace-list';
+    childList.setAttribute('role', 'group');
     childList.hidden = !expanded;
     const expandThis = (): void => {
       expandParent();
@@ -1132,13 +1388,19 @@ function buildTraceItem(
       }
     };
     for (const child of node.children) {
-      childList.appendChild(buildTraceItem(child, depth + 1, expandThis));
+      childList.appendChild(
+        buildTraceItem(child, depth + 1, expandThis, forceExpand, hasDebugSteps),
+      );
     }
     li.appendChild(childList);
   }
 
   return li;
 }
+
+// ---------------------------------------------------------------------------
+// Diagnose Tab (Sortable Table, flush sticky header)
+// ---------------------------------------------------------------------------
 
 function renderDiagnoseTab(r: PlayResult): void {
   const container = contentEls.diagnose;
@@ -1148,40 +1410,40 @@ function renderDiagnoseTab(r: PlayResult): void {
   if (entries.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'pp-empty';
-    empty.textContent = 'No leaf failures recorded.';
+    empty.textContent = 'No failures recorded.';
     container.appendChild(empty);
     return;
   }
 
+  const tableId = 'play-table-diagnose';
   const table = document.createElement('table');
+  table.id = tableId;
   table.className = 'pp-table';
   const caption = document.createElement('caption');
-  caption.textContent = `Farthest Failures (position ${r.farthestFailurePosition ?? 0})`;
+  caption.className = 'visually-hidden';
+  caption.textContent = 'Diagnose failures';
   table.appendChild(caption);
 
-  const thead = document.createElement('thead');
-  const hr = document.createElement('tr');
-  for (const col of [
-    'Location',
-    'Expected / Message',
-    'Parser',
-    'Production Stack',
-    'Source',
-  ]) {
-    const th = document.createElement('th');
-    th.scope = 'col';
-    th.textContent = col;
-    hr.appendChild(th);
-  }
-  thead.appendChild(hr);
-  table.appendChild(thead);
+  table.appendChild(
+    buildSortableTableHead(tableId, [
+      { label: 'Input Position', type: 'number' },
+      { label: 'Expected / Message', type: 'text' },
+      { label: 'Parser', type: 'text' },
+      { label: 'Production Stack', type: 'text' },
+      { label: 'Source', type: 'text' },
+    ]),
+  );
 
   const tbody = document.createElement('tbody');
   for (const d of entries) {
     const tr = document.createElement('tr');
+    const pos = formatInputPosition(d.line, d.column, d.position);
+
     const tdPos = document.createElement('td');
     tdPos.className = 'pp-mono';
-    tdPos.textContent = `${d.line}:${d.column} (#${d.position})`;
+    tdPos.dataset.value = String(d.position);
+    tdPos.textContent = pos.text;
+    tdPos.title = pos.tooltip;
 
     const tdMsg = document.createElement('td');
     tdMsg.textContent = d.message;
@@ -1192,12 +1454,17 @@ function renderDiagnoseTab(r: PlayResult): void {
 
     const tdStack = document.createElement('td');
     tdStack.className = 'pp-mono';
-    tdStack.textContent = d.ruleStack.join(' → ') || '—';
+    const stackStr = d.ruleStack.join(' → ');
+    tdStack.dataset.value = stackStr;
+    tdStack.textContent = stackStr || '—';
 
     const tdSrc = document.createElement('td');
     if (d.originSpan) {
+      const loc = formatSourceLocation(d.originSpan, currentFileLabels);
+      tdSrc.dataset.value = loc.text;
       tdSrc.appendChild(createJumpButton(d.originSpan));
     } else {
+      tdSrc.dataset.value = '';
       tdSrc.textContent = '—';
     }
 
@@ -1205,8 +1472,17 @@ function renderDiagnoseTab(r: PlayResult): void {
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
+  const savedSort = tableSortState.get(tableId);
+  wireSortableTable(table, tableStatusEl, {
+    initialSort: savedSort,
+    onSortChange: (next) => tableSortState.set(tableId, next),
+  });
   container.appendChild(table);
 }
+
+// ---------------------------------------------------------------------------
+// Profile Tab (Sortable Table, flush sticky header)
+// ---------------------------------------------------------------------------
 
 function renderProfileTab(r: PlayResult): void {
   const container = contentEls.profile;
@@ -1221,30 +1497,25 @@ function renderProfileTab(r: PlayResult): void {
     return;
   }
 
+  const tableId = 'play-table-profile';
   const table = document.createElement('table');
+  table.id = tableId;
   table.className = 'pp-table';
   const caption = document.createElement('caption');
-  caption.textContent =
-    'Inclusive Production Profile (recursive double-counting removed)';
+  caption.className = 'visually-hidden';
+  caption.textContent = 'Production profile';
   table.appendChild(caption);
 
-  const thead = document.createElement('thead');
-  const hr = document.createElement('tr');
-  for (const col of [
-    'Production / Parser',
-    'Calls',
-    'Success',
-    'Failure',
-    'Inclusive Time',
-    'Source',
-  ]) {
-    const th = document.createElement('th');
-    th.scope = 'col';
-    th.textContent = col;
-    hr.appendChild(th);
-  }
-  thead.appendChild(hr);
-  table.appendChild(thead);
+  table.appendChild(
+    buildSortableTableHead(tableId, [
+      { label: 'Production / Parser', type: 'text' },
+      { label: 'Calls', type: 'number', align: 'right' },
+      { label: 'Success', type: 'number', align: 'right' },
+      { label: 'Failure', type: 'number', align: 'right' },
+      { label: 'Time', type: 'number', align: 'right' },
+      { label: 'Source', type: 'text' },
+    ]),
+  );
 
   const tbody = document.createElement('tbody');
   for (const entry of entries) {
@@ -1254,25 +1525,32 @@ function renderProfileTab(r: PlayResult): void {
     tdLabel.textContent = entry.label;
 
     const tdCalls = document.createElement('td');
-    tdCalls.className = 'pp-mono';
-    tdCalls.textContent = String(entry.invocations);
+    tdCalls.className = 'pp-mono pp-num';
+    tdCalls.dataset.value = String(entry.invocations);
+    tdCalls.textContent = entry.invocations.toLocaleString();
 
     const tdOk = document.createElement('td');
-    tdOk.className = 'pp-mono';
-    tdOk.textContent = String(entry.successes);
+    tdOk.className = 'pp-mono pp-num';
+    tdOk.dataset.value = String(entry.successes);
+    tdOk.textContent = entry.successes.toLocaleString();
 
     const tdFail = document.createElement('td');
-    tdFail.className = 'pp-mono';
-    tdFail.textContent = String(entry.failures);
+    tdFail.className = 'pp-mono pp-num';
+    tdFail.dataset.value = String(entry.failures);
+    tdFail.textContent = entry.failures.toLocaleString();
 
     const tdTime = document.createElement('td');
-    tdTime.className = 'pp-mono';
+    tdTime.className = 'pp-mono pp-num';
+    tdTime.dataset.value = String(entry.inclusiveMicros);
     tdTime.textContent = formatMicros(entry.inclusiveMicros);
 
     const tdSrc = document.createElement('td');
     if (entry.originSpan) {
+      const loc = formatSourceLocation(entry.originSpan, currentFileLabels);
+      tdSrc.dataset.value = loc.text;
       tdSrc.appendChild(createJumpButton(entry.originSpan));
     } else {
+      tdSrc.dataset.value = '';
       tdSrc.textContent = '—';
     }
 
@@ -1280,8 +1558,21 @@ function renderProfileTab(r: PlayResult): void {
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
+  const savedSort = tableSortState.get(tableId);
+  wireSortableTable(table, tableStatusEl, {
+    initialSort: savedSort ?? {
+      colIndex: 4,
+      direction: 'descending',
+      alreadySorted: true,
+    },
+    onSortChange: (next) => tableSortState.set(tableId, next),
+  });
   container.appendChild(table);
 }
+
+// ---------------------------------------------------------------------------
+// Backtrack Tab (Heatmap + Sortable Hotspots Table, flush sticky header)
+// ---------------------------------------------------------------------------
 
 function renderBacktrackTab(r: PlayResult): void {
   const container = contentEls.backtrack;
@@ -1289,12 +1580,13 @@ function renderBacktrackTab(r: PlayResult): void {
   const heatmap = r.heatmap ?? [];
   const hotspots = r.backtrackHotspots ?? [];
 
+  const heatSection = document.createElement('section');
+  heatSection.className = 'pp-backtrack-heat-section';
+
   const heatHeading = document.createElement('div');
-  heatHeading.style.fontWeight = '600';
-  heatHeading.style.marginBottom = '6px';
-  heatHeading.textContent =
-    'Input Backtrack Heatmap (redundant re-parses per offset)';
-  container.appendChild(heatHeading);
+  heatHeading.className = 'pp-sub-heading';
+  heatHeading.textContent = 'Input Heatmap';
+  heatSection.appendChild(heatHeading);
 
   const heatBox = document.createElement('div');
   heatBox.className = 'pp-heatmap-box';
@@ -1322,7 +1614,8 @@ function renderBacktrackTab(r: PlayResult): void {
       heatBox.appendChild(document.createTextNode(latestInput.slice(cursor)));
     }
   }
-  container.appendChild(heatBox);
+  heatSection.appendChild(heatBox);
+  container.appendChild(heatSection);
 
   if (hotspots.length === 0) {
     const empty = document.createElement('p');
@@ -1332,29 +1625,25 @@ function renderBacktrackTab(r: PlayResult): void {
     return;
   }
 
+  const tableId = 'play-table-backtrack';
   const table = document.createElement('table');
+  table.id = tableId;
   table.className = 'pp-table';
   const caption = document.createElement('caption');
-  caption.textContent = `Backtrack Hotspots (${hotspots.length})`;
+  caption.className = 'visually-hidden';
+  caption.textContent = 'Backtrack hotspots';
   table.appendChild(caption);
 
-  const thead = document.createElement('thead');
-  const hr = document.createElement('tr');
-  for (const col of [
-    'Production / Parser',
-    'Redundant Visits',
-    'Max @ Offset',
-    'Worst Offset',
-    'Total Calls',
-    'Source',
-  ]) {
-    const th = document.createElement('th');
-    th.scope = 'col';
-    th.textContent = col;
-    hr.appendChild(th);
-  }
-  thead.appendChild(hr);
-  table.appendChild(thead);
+  table.appendChild(
+    buildSortableTableHead(tableId, [
+      { label: 'Production / Parser', type: 'text' },
+      { label: 'Redundant Visits', type: 'number', align: 'right' },
+      { label: 'Max @ Offset', type: 'number', align: 'right' },
+      { label: 'Worst Position', type: 'number' },
+      { label: 'Total Calls', type: 'number', align: 'right' },
+      { label: 'Source', type: 'text' },
+    ]),
+  );
 
   const tbody = document.createElement('tbody');
   for (const b of hotspots) {
@@ -1364,25 +1653,39 @@ function renderBacktrackTab(r: PlayResult): void {
     tdLabel.textContent = b.label;
 
     const tdRed = document.createElement('td');
-    tdRed.className = 'pp-mono';
-    tdRed.textContent = String(b.redundantVisits);
+    tdRed.className = 'pp-mono pp-num';
+    tdRed.dataset.value = String(b.redundantVisits);
+    tdRed.textContent = b.redundantVisits.toLocaleString();
 
     const tdMax = document.createElement('td');
-    tdMax.className = 'pp-mono';
-    tdMax.textContent = String(b.maxVisitsAtSingleOffset);
+    tdMax.className = 'pp-mono pp-num';
+    tdMax.dataset.value = String(b.maxVisitsAtSingleOffset);
+    tdMax.textContent = b.maxVisitsAtSingleOffset.toLocaleString();
 
+    const worstLc = offsetToLineColumn(latestInput, b.worstOffset);
+    const worstPos = formatInputPosition(
+      worstLc.line,
+      worstLc.column,
+      b.worstOffset,
+    );
     const tdOff = document.createElement('td');
     tdOff.className = 'pp-mono';
-    tdOff.textContent = String(b.worstOffset);
+    tdOff.dataset.value = String(b.worstOffset);
+    tdOff.textContent = worstPos.text;
+    tdOff.title = worstPos.tooltip;
 
     const tdTotal = document.createElement('td');
-    tdTotal.className = 'pp-mono';
-    tdTotal.textContent = String(b.totalInvocations);
+    tdTotal.className = 'pp-mono pp-num';
+    tdTotal.dataset.value = String(b.totalInvocations);
+    tdTotal.textContent = b.totalInvocations.toLocaleString();
 
     const tdSrc = document.createElement('td');
     if (b.originSpan) {
+      const loc = formatSourceLocation(b.originSpan, currentFileLabels);
+      tdSrc.dataset.value = loc.text;
       tdSrc.appendChild(createJumpButton(b.originSpan));
     } else {
+      tdSrc.dataset.value = '';
       tdSrc.textContent = '—';
     }
 
@@ -1390,53 +1693,20 @@ function renderBacktrackTab(r: PlayResult): void {
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
+  const savedSort = tableSortState.get(tableId);
+  wireSortableTable(table, tableStatusEl, {
+    initialSort: savedSort ?? {
+      colIndex: 1,
+      direction: 'descending',
+      alreadySorted: true,
+    },
+    onSortChange: (next) => tableSortState.set(tableId, next),
+  });
   container.appendChild(table);
 }
 
-function renderProgressTab(r: PlayResult): void {
-  const container = contentEls.progress;
-  container.replaceChildren();
-  progressSvgEl = null;
-  progressCursorLine = null;
-  progressCursorDot = null;
-  const steps = r.debugSteps ?? [];
-  const fatalErrors = r.fatalErrors ?? [];
-
-  if (!r.progressSvg) {
-    const empty = document.createElement('p');
-    empty.className = 'pp-empty';
-    empty.textContent = 'No progress chart available.';
-    container.appendChild(empty);
-    return;
-  }
-
-  const hint = document.createElement('div');
-  hint.className = 'pp-muted-label';
-  hint.textContent =
-    steps.length > 0
-      ? 'Click or drag across the Progress chart to time-travel scrub parser steps.'
-      : fatalErrors.length > 0
-        ? 'Execution was blocked by fatal grammar errors; no steps were recorded.'
-        : 'Step recording is disabled (set petitparser.play.maxDebugSteps > 0 to scrub).';
-  container.appendChild(hint);
-
-  const wrap = document.createElement('div');
-  wrap.className = 'pp-progress-wrap';
-  const parsed = parseSafeSvgElement(r.progressSvg);
-  if (parsed) {
-    if (steps.length > 0) {
-      parsed.classList.add('pp-progress-scrubbable');
-      wireProgressSvgScrubbing(parsed);
-    }
-    progressSvgEl = parsed;
-    wrap.appendChild(parsed);
-    syncProgressSvgCursor();
-  }
-  container.appendChild(wrap);
-}
-
 // ---------------------------------------------------------------------------
-// Level 1 Time-Travel Parser Debugger controller
+// Time-Travel Parser Debugger controller
 // ---------------------------------------------------------------------------
 
 function resolveStepSpan(
@@ -1490,21 +1760,29 @@ function postDebugStepToHost(
 function populateDebuggerForResult(r: PlayResult): void {
   cancelPendingDebugHostSync();
   activeDebugStepIndex = null;
+  progressSvgEl = null;
+  progressCursorLine = null;
+  progressCursorDot = null;
+  dbgProgressWrapEl.replaceChildren();
   dbgInspectorEl.hidden = true;
   btnDbgExit.hidden = true;
   setDebuggerNote(null);
 
   const steps = r.debugSteps ?? [];
   if (steps.length === 0) {
-    dbgBarEl.hidden = true;
+    dbgWorkspaceEl.hidden = true;
+    dbgBpCardEl.hidden = true;
+    dbgEmptyEl.hidden = false;
     return;
   }
 
-  dbgBarEl.hidden = false;
+  dbgEmptyEl.hidden = true;
+  dbgWorkspaceEl.hidden = false;
+  dbgBpCardEl.hidden = false;
   sliderDbg.min = '0';
   sliderDbg.max = String(Math.max(0, steps.length - 1));
   sliderDbg.value = '0';
-  dbgCounterEl.textContent = `Ready · ${steps.length.toLocaleString()} steps${r.debugStepsTruncated ? ' (capped)' : ''}`;
+  dbgCounterEl.textContent = `${steps.length.toLocaleString()} steps${r.debugStepsTruncated ? ' (capped)' : ''}`;
 
   if (r.debugStepsTruncated) {
     setDebuggerNote(
@@ -1535,7 +1813,7 @@ function populateDebuggerForResult(r: PlayResult): void {
   for (const prod of sortedProds) {
     const opt = document.createElement('option');
     opt.value = prod;
-    opt.textContent = breakpointProductions.has(prod) ? `● ${prod}` : prod;
+    opt.textContent = breakpointProductions.has(prod) ? `✓ ${prod}` : prod;
     selDbgBpProduction.appendChild(opt);
   }
   if (previousSelection && prodNames.has(previousSelection)) {
@@ -1543,7 +1821,21 @@ function populateDebuggerForResult(r: PlayResult): void {
   }
 
   renderBreakpointChips();
+  updateBreakpointToggleButton();
   updateDebuggerButtons();
+}
+
+function updateBreakpointToggleButton(): void {
+  const selected = selDbgBpProduction.value;
+  if (!selected) {
+    btnDbgBpToggle.disabled = true;
+    btnDbgBpToggle.textContent = 'Add';
+    return;
+  }
+  btnDbgBpToggle.disabled = false;
+  btnDbgBpToggle.textContent = breakpointProductions.has(selected)
+    ? 'Remove'
+    : 'Add';
 }
 
 function renderBreakpointChips(): void {
@@ -1552,23 +1844,35 @@ function renderBreakpointChips(): void {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'pp-dbg-bp-chip';
-    chip.textContent = `● ${prod} ×`;
+    const dot = document.createElement('span');
+    dot.className = 'pp-bp-dot-inline';
+    dot.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('span');
+    name.textContent = prod;
+    const x = document.createElement('span');
+    x.className = 'pp-bp-chip-x';
+    x.setAttribute('aria-hidden', 'true');
+    x.textContent = '×';
+    chip.append(dot, name, x);
     chip.title = `Remove breakpoint on ${prod}`;
+    chip.setAttribute('aria-label', `Remove breakpoint on ${prod}`);
     chip.addEventListener('click', () => toggleBreakpointProduction(prod));
     dbgBpListEl.appendChild(chip);
   }
   const hasBps = breakpointProductions.size > 0;
+  dbgBpListEl.hidden = !hasBps;
   btnDbgBpPrev.disabled = !hasBps;
   btnDbgBpNext.disabled = !hasBps;
 
-  const dots =
-    contentEls.trace.querySelectorAll<HTMLButtonElement>('.pp-bp-dot');
-  for (const dot of dots) {
-    const p = dot.dataset.bpProduction;
+  const gutters =
+    contentEls.trace.querySelectorAll<HTMLButtonElement>('.pp-bp-gutter');
+  for (const gutter of gutters) {
+    const p = gutter.dataset.bpProduction;
     if (!p) continue;
     const isActive = breakpointProductions.has(p);
-    dot.classList.toggle('pp-bp-dot-active', isActive);
-    dot.title = isActive
+    gutter.classList.toggle('pp-bp-active', isActive);
+    gutter.setAttribute('aria-pressed', String(isActive));
+    gutter.title = isActive
       ? `Remove breakpoint on ${p}`
       : `Break on production ${p}`;
   }
@@ -1576,9 +1880,10 @@ function renderBreakpointChips(): void {
   for (const opt of Array.from(selDbgBpProduction.options)) {
     if (!opt.value) continue;
     opt.textContent = breakpointProductions.has(opt.value)
-      ? `● ${opt.value}`
+      ? `✓ ${opt.value}`
       : opt.value;
   }
+  updateBreakpointToggleButton();
 }
 
 function toggleBreakpointProduction(production: string): void {
@@ -1592,7 +1897,11 @@ function toggleBreakpointProduction(production: string): void {
   saveState();
   renderBreakpointChips();
   const steps = latestResult?.debugSteps ?? [];
-  if (activeDebugStepIndex !== null && latestResult && steps[activeDebugStepIndex]) {
+  if (
+    activeDebugStepIndex !== null &&
+    latestResult &&
+    steps[activeDebugStepIndex]
+  ) {
     renderDebugInspector(latestResult, steps[activeDebugStepIndex]);
   }
 }
@@ -1614,7 +1923,7 @@ function exitTimeTravelMode(): void {
   btnDbgExit.hidden = true;
   if (latestResult) {
     const count = latestResult.debugSteps?.length ?? 0;
-    dbgCounterEl.textContent = `Ready · ${count.toLocaleString()} steps${latestResult.debugStepsTruncated ? ' (capped)' : ''}`;
+    dbgCounterEl.textContent = `${count.toLocaleString()} steps${latestResult.debugStepsTruncated ? ' (capped)' : ''}`;
   }
   syncActiveTraceHighlight({ scrollIntoView: false });
   syncProgressSvgCursor();
@@ -1674,17 +1983,17 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
   dbgMetaEl.replaceChildren();
 
   const badge = document.createElement('span');
-  badge.className = 'pp-badge';
   if (step.phase === 'enter') {
+    badge.className = 'pp-status-pill pp-status-enter';
     badge.textContent = 'ENTER';
   } else if (step.outcome === 'success') {
-    badge.classList.add('pp-badge-ok');
+    badge.className = 'pp-status-pill pp-status-ok';
     badge.textContent = 'OK';
   } else if (step.outcome === 'aborted') {
-    badge.classList.add('pp-badge-warn');
+    badge.className = 'pp-status-pill pp-status-warn';
     badge.textContent = 'ABORT';
   } else {
-    badge.classList.add('pp-badge-err');
+    badge.className = 'pp-status-pill pp-status-fail';
     badge.textContent = 'FAIL';
   }
 
@@ -1697,19 +2006,37 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
     r.heatmap ?? [],
     step,
   );
+  const pos = formatInputPosition(
+    syncedInput.line,
+    syncedInput.column,
+    step.position,
+  );
+  const startLc = offsetToLineColumn(latestInput, step.startPosition);
+  const endLc = offsetToLineColumn(latestInput, step.endPosition);
+  const range = formatInputRange(
+    startLc.line,
+    startLc.column,
+    endLc.line,
+    endLc.column,
+    step.startPosition,
+    step.endPosition,
+  );
 
   const posEl = document.createElement('span');
-  posEl.className = 'pp-mono';
-  posEl.textContent =
-    step.phase === 'enter'
-      ? `@ ${step.position} (L${syncedInput.line}:${syncedInput.column})`
-      : `[${step.startPosition}..${step.endPosition}] · cursor ${step.position} (L${syncedInput.line}:${syncedInput.column})`;
+  posEl.className = 'pp-trace-meta';
+  if (step.phase === 'enter') {
+    posEl.textContent = pos.text;
+    posEl.title = pos.tooltip;
+  } else {
+    posEl.textContent = range.text;
+    posEl.title = range.tooltip;
+  }
 
   dbgMetaEl.append(badge, labelEl, posEl);
 
   if (step.durationMicros !== undefined) {
     const durEl = document.createElement('span');
-    durEl.className = 'pp-mono';
+    durEl.className = 'pp-trace-meta';
     durEl.textContent = formatMicros(step.durationMicros);
     dbgMetaEl.appendChild(durEl);
   }
@@ -1717,7 +2044,8 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
   if (step.visitCount > 1) {
     const btBadge = document.createElement('span');
     btBadge.className = 'pp-badge pp-badge-warn';
-    btBadge.textContent = `Backtrack visit #${step.visitCount} @ ${step.startPosition}`;
+    btBadge.textContent = `Revisit #${step.visitCount}`;
+    btBadge.title = `Visited ${step.visitCount} times at input offset ${step.startPosition}`;
     dbgMetaEl.appendChild(btBadge);
   }
 
@@ -1729,20 +2057,22 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
   } else if (step.valuePreview !== undefined) {
     const valEl = document.createElement('span');
     valEl.className = 'pp-dbg-val-text';
-    valEl.textContent = `=> ${step.valuePreview}`;
+    valEl.textContent = `→ ${step.valuePreview}`;
     dbgMetaEl.appendChild(valEl);
   }
 
   const span = resolveStepSpan(r, step);
   if (span) {
-    dbgMetaEl.appendChild(createJumpButton(span));
+    const jumpBtn = createJumpButton(span);
+    jumpBtn.classList.add('pp-trace-src');
+    dbgMetaEl.appendChild(jumpBtn);
   }
 
   dbgInputEl.replaceChildren();
   if (latestInput.length === 0) {
     const cursor = document.createElement('span');
     cursor.className = 'pp-dbg-cursor';
-    cursor.title = 'Cursor @ 0 (empty input)';
+    cursor.title = 'Cursor at start (empty input)';
     const emptyText = document.createElement('span');
     emptyText.className = 'pp-dbg-val-text';
     emptyText.textContent = '(empty input)';
@@ -1752,7 +2082,7 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
       if (seg.cursorBefore) {
         const cursor = document.createElement('span');
         cursor.className = 'pp-dbg-cursor';
-        cursor.title = `Cursor @ offset ${syncedInput.cursorOffset} (L${syncedInput.line}:${syncedInput.column})`;
+        cursor.title = `Cursor at ${pos.text} (offset ${syncedInput.cursorOffset})`;
         dbgInputEl.appendChild(cursor);
       }
       if (seg.heatLevel === 0 && seg.rangeKind === 'none') {
@@ -1762,8 +2092,10 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
         const classes: string[] = [];
         if (seg.heatLevel > 0) classes.push(`pp-heat-${seg.heatLevel}`);
         if (seg.rangeKind === 'matched') classes.push('pp-dbg-range-matched');
-        else if (seg.rangeKind === 'failed') classes.push('pp-dbg-range-failed');
-        else if (seg.rangeKind === 'active') classes.push('pp-dbg-range-active');
+        else if (seg.rangeKind === 'failed')
+          classes.push('pp-dbg-range-failed');
+        else if (seg.rangeKind === 'active')
+          classes.push('pp-dbg-range-active');
         spanEl.className = classes.join(' ');
         spanEl.textContent = seg.text;
         dbgInputEl.appendChild(spanEl);
@@ -1772,7 +2104,7 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
     if (syncedInput.cursorAtEnd) {
       const cursor = document.createElement('span');
       cursor.className = 'pp-dbg-cursor';
-      cursor.title = `Cursor @ EOF (offset ${syncedInput.cursorOffset})`;
+      cursor.title = `Cursor at end of input (offset ${syncedInput.cursorOffset})`;
       dbgInputEl.appendChild(cursor);
     }
   }
@@ -1780,7 +2112,7 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
   dbgStackEl.replaceChildren();
   const stackLabel = document.createElement('span');
   stackLabel.className = 'pp-dbg-counter';
-  stackLabel.textContent = 'Call stack:';
+  stackLabel.textContent = 'Stack:';
   dbgStackEl.appendChild(stackLabel);
 
   if (step.ruleStack.length === 0) {
@@ -1801,7 +2133,8 @@ function renderDebugInspector(r: PlayResult, step: PlayDebugStepPayload): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `pp-dbg-frame${isTop ? ' pp-dbg-frame-top' : ''}${hasBp ? ' pp-dbg-frame-bp' : ''}`;
-      btn.textContent = hasBp ? `● ${prodName}` : prodName;
+      btn.textContent = prodName;
+      btn.setAttribute('aria-pressed', String(hasBp));
       btn.title = hasBp
         ? `Click to remove breakpoint on ${prodName}`
         : `Click to set breakpoint on ${prodName}`;
@@ -1898,14 +2231,13 @@ function syncProgressSvgCursor(): void {
   const step = steps[activeDebugStepIndex];
   if (!step) return;
 
-  const svgNs = 'http://www.w3.org/2000/svg';
   if (!progressCursorLine) {
-    progressCursorLine = document.createElementNS(svgNs, 'line');
+    progressCursorLine = document.createElementNS(SVG_NS, 'line');
     progressCursorLine.setAttribute('class', 'pp-prog-cursor-line');
     progressSvgEl.appendChild(progressCursorLine);
   }
   if (!progressCursorDot) {
-    progressCursorDot = document.createElementNS(svgNs, 'circle');
+    progressCursorDot = document.createElementNS(SVG_NS, 'circle');
     progressCursorDot.setAttribute('r', '4');
     progressSvgEl.appendChild(progressCursorDot);
   }
@@ -1997,8 +2329,9 @@ btnDbgFarthestFail.addEventListener('click', () => {
     return;
   }
   const step = steps[idx];
+  const lc = offsetToLineColumn(latestInput, step.position);
   setActiveDebugStep(idx, {
-    note: `Farthest failure @ offset ${step.position} (${step.label})`,
+    note: `Farthest failure at line ${lc.line}, col ${lc.column} (${step.label})`,
   });
 });
 
@@ -2010,10 +2343,16 @@ btnDbgWorstCliff.addEventListener('click', () => {
     setDebuggerNote('No backtracking cliffs detected in this run.');
     return;
   }
+  const fromLc = offsetToLineColumn(latestInput, cliff.fromPosition);
+  const toLc = offsetToLineColumn(latestInput, cliff.toPosition);
   const note = cliff.fallbackByVisitCount
-    ? `Backtrack hotspot @ offset ${cliff.fromPosition} (${cliff.toLabel})`
-    : `Worst backtrack cliff: pos ${cliff.fromPosition} → ${cliff.toPosition} (-${cliff.drop}) from ${cliff.fromLabel} to ${cliff.toLabel}`;
+    ? `Backtrack hotspot at line ${fromLc.line}, col ${fromLc.column} (${cliff.toLabel})`
+    : `Worst backtrack cliff: line ${fromLc.line}, col ${fromLc.column} → line ${toLc.line}, col ${toLc.column} (-${cliff.drop} chars)`;
   setActiveDebugStep(cliff.index, { note });
+});
+
+selDbgBpProduction.addEventListener('change', () => {
+  updateBreakpointToggleButton();
 });
 
 btnDbgBpToggle.addEventListener('click', () => {
@@ -2035,8 +2374,9 @@ btnDbgBpNext.addEventListener('click', () => {
     return;
   }
   const step = steps[next];
+  const lc = offsetToLineColumn(latestInput, step.position);
   setActiveDebugStep(next, {
-    note: `Hit breakpoint on ${step.ruleName ?? step.label} @ offset ${step.position}`,
+    note: `Hit breakpoint on ${step.ruleName ?? step.label} at line ${lc.line}, col ${lc.column}`,
   });
 });
 
@@ -2056,8 +2396,9 @@ btnDbgBpPrev.addEventListener('click', () => {
     return;
   }
   const step = steps[prev];
+  const lc = offsetToLineColumn(latestInput, step.position);
   setActiveDebugStep(prev, {
-    note: `Hit breakpoint on ${step.ruleName ?? step.label} @ offset ${step.position}`,
+    note: `Hit breakpoint on ${step.ruleName ?? step.label} at line ${lc.line}, col ${lc.column}`,
   });
 });
 
@@ -2086,21 +2427,44 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   }
 });
 
+function collectDisambiguatedFileLabels(r: PlayResult): Map<string, string> {
+  const paths: string[] = [];
+  const collectTrace = (nodes: readonly PlayTraceNodePayload[]): void => {
+    for (const node of nodes) {
+      if (node.originSpan?.filePath) paths.push(node.originSpan.filePath);
+      if (node.children) collectTrace(node.children);
+    }
+  };
+  for (const err of r.fatalErrors ?? []) {
+    if (err.span?.filePath) paths.push(err.span.filePath);
+  }
+  collectTrace(r.trace ?? []);
+  for (const d of r.diagnose ?? []) {
+    if (d.originSpan?.filePath) paths.push(d.originSpan.filePath);
+  }
+  for (const p of r.profile ?? []) {
+    if (p.originSpan?.filePath) paths.push(p.originSpan.filePath);
+  }
+  for (const b of r.backtrackHotspots ?? []) {
+    if (b.originSpan?.filePath) paths.push(b.originSpan.filePath);
+  }
+  for (const span of r.debugSpans ?? []) {
+    if (span.filePath) paths.push(span.filePath);
+  }
+  return buildDisambiguatedFileLabels(paths);
+}
+
 function createJumpButton(span: SpanPayload): HTMLButtonElement {
+  const loc = formatSourceLocation(span, currentFileLabels);
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'pp-link-btn pp-mono';
-  btn.textContent = span.line !== undefined ? `L${span.line}` : 'Jump';
+  btn.textContent = loc.text;
+  btn.title = loc.tooltip;
   btn.addEventListener('click', () => {
     vscode.postMessage({ type: 'jumpToSpan', span });
   });
   return btn;
-}
-
-function formatMicros(us: number): string {
-  if (us < 1000) return `${us} µs`;
-  if (us < 1_000_000) return `${(us / 1000).toFixed(2)} ms`;
-  return `${(us / 1_000_000).toFixed(2)} s`;
 }
 
 window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
@@ -2113,8 +2477,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       latestGenerationNote = null;
       wrapGenerated.hidden = true;
       selGenerated.replaceChildren();
+      traceFilterEl.value = '';
+      traceFilterQuery = '';
     }
-    populateSelectors(msg.inspect, msg.state);
+    syncHostState(msg.state);
     return;
   }
 
@@ -2123,7 +2489,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const runMode = msg.mode ?? activeMode;
     summaryEl.textContent =
       runMode === 'live'
-        ? 'Running in Live Dart Mode...'
+        ? 'Running in Live Dart...'
         : 'Running in Static Mode...';
     return;
   }
@@ -2139,7 +2505,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       renderLiveNotice({
         kind: 'dirty',
         message:
-          'Unsaved changes in Dart source — Live Dart Mode executes saved disk files. Save file to refresh Live Dart runner.',
+          'Unsaved changes in Dart source — Live Dart executes saved disk files. Save to refresh.',
         canSaveFile: true,
       });
     } else {
@@ -2150,9 +2516,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
 
   if (msg.type === 'generatingSample') {
     btnGenerate.disabled = msg.busy;
-    btnGenerate.textContent = msg.busy ? 'Generating...' : 'Generate Sample';
+    btnGenerate.textContent = msg.busy ? 'Generating...' : 'Generate';
     if (msg.busy) {
-      summaryEl.textContent = 'Synthesizing samples via min-depth DP...';
+      summaryEl.textContent = 'Generating samples...';
     }
     return;
   }
@@ -2163,11 +2529,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     if (gen.samples.length === 0) {
       wrapGenerated.hidden = true;
       errorEl.textContent =
-        gen.reason ?? 'Could not synthesize a valid sample for this target.';
+        gen.reason ?? 'Could not generate a valid sample for this parser.';
       errorEl.hidden = false;
       summaryEl.textContent = gen.uninhabited
         ? 'Uninhabited production (no finite sample)'
-        : 'No sample synthesized';
+        : 'No sample generated';
       return;
     }
 
@@ -2190,6 +2556,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
       selGenerated.value = String(msg.selectedIndex);
       inputEl.value = gen.samples[msg.selectedIndex].text;
       latestInput = inputEl.value;
+      updateInputMeta();
       recordHistory(inputEl.value);
     }
     latestGenerationNote = gen.reason ?? null;
@@ -2203,12 +2570,19 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   if (msg.type === 'error') {
     cancelPendingDebugHostSync();
     activeDebugStepIndex = null;
-    dbgBarEl.hidden = true;
+    progressSvgEl = null;
+    progressCursorLine = null;
+    progressCursorDot = null;
+    dbgProgressWrapEl.replaceChildren();
+    dbgWorkspaceEl.hidden = true;
+    dbgBpCardEl.hidden = true;
+    dbgProgressCardEl.hidden = true;
+    dbgEmptyEl.hidden = false;
+    dbgEmptyEl.textContent = 'Fix the error above and re-run to debug.';
     dbgInspectorEl.hidden = true;
     btnDbgExit.hidden = true;
     setDebuggerNote(null);
     syncActiveTraceHighlight({ scrollIntoView: false });
-    syncProgressSvgCursor();
     errorEl.textContent = msg.message;
     errorEl.hidden = false;
     summaryEl.textContent = 'Error';
@@ -2217,22 +2591,29 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
 
   if (msg.type === 'result') {
     errorEl.hidden = true;
-    if (msg.inspect) {
-      populateSelectors(msg.inspect, msg.state);
-    }
+    syncHostState(msg.state);
     latestResult = msg.result;
     latestInput = msg.state.input;
+    currentFileLabels = collectDisambiguatedFileLabels(msg.result);
     updateSummaryAndBanners(msg.result);
     populateDebuggerForResult(msg.result);
     dirtyTabs.add('result');
+    dirtyTabs.add('debug');
     dirtyTabs.add('trace');
     dirtyTabs.add('diagnose');
     dirtyTabs.add('profile');
     dirtyTabs.add('backtrack');
-    dirtyTabs.add('progress');
     renderActiveTabIfDirty();
+    if (
+      activeTab === 'debug' &&
+      (msg.result.debugSteps?.length ?? 0) > 0 &&
+      activeDebugStepIndex === null
+    ) {
+      setActiveDebugStep(0, { scrollTrace: false });
+    }
   }
 });
 
+updateInputMeta();
 renderHistoryOptions();
 vscode.postMessage({ type: 'ready' });

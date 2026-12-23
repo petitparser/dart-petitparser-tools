@@ -25,11 +25,8 @@ export interface RailroadPanelState {
 
 type IncomingRailroadMessage =
   | { type: 'ready' }
-  | { type: 'setAllRules'; allRules: boolean }
-  | { type: 'setPinned'; pinned: boolean }
   | { type: 'jumpToSpan'; span: SpanPayload }
-  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload }
-  | { type: 'exportSvg' };
+  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload };
 
 export class RailroadPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -98,6 +95,11 @@ export class RailroadPanelManager implements vscode.Disposable {
         this.panel = null;
         this.webviewReady = false;
         this.serverClient.decrementActiveViews();
+        this.syncContextKeys();
+      });
+
+      panel.onDidChangeViewState(() => {
+        this.syncContextKeys();
       });
 
       panel.webview.onDidReceiveMessage((msg: IncomingRailroadMessage) => {
@@ -124,9 +126,51 @@ export class RailroadPanelManager implements vscode.Disposable {
     }
 
     this.updateTitle();
+    this.syncContextKeys();
     if (this.webviewReady) {
       await this.refresh();
     }
+  }
+
+  setPinned(pinned: boolean): void {
+    this.state.pinned = pinned;
+    this.syncContextKeys();
+    this.updateTitle();
+  }
+
+  async setAllRules(allRules: boolean): Promise<void> {
+    if (this.state.parserName) return;
+    if (this.state.allRules === allRules) return;
+    this.state.allRules = allRules;
+    this.syncContextKeys();
+    await this.refresh();
+  }
+
+  async exportSvg(): Promise<void> {
+    await this.handleExportSvg();
+  }
+
+  resetZoom(): void {
+    if (!this.panel) return;
+    void this.panel.webview.postMessage({ type: 'resetZoom' });
+  }
+
+  syncContextKeys(): void {
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.railroad.pinned',
+      this.state.pinned,
+    );
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.railroad.allProductions',
+      this.state.allRules,
+    );
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.railroad.canShowAllProductions',
+      !this.state.parserName,
+    );
   }
 
   /**
@@ -213,14 +257,6 @@ export class RailroadPanelManager implements vscode.Disposable {
         this.webviewReady = true;
         await this.refresh();
         break;
-      case 'setAllRules':
-        this.state.allRules = msg.allRules;
-        await this.refresh();
-        break;
-      case 'setPinned':
-        this.state.pinned = msg.pinned;
-        this.updateTitle();
-        break;
       case 'jumpToSpan':
         await revealSpan(msg.span);
         break;
@@ -247,15 +283,13 @@ export class RailroadPanelManager implements vscode.Disposable {
         }
         break;
       }
-      case 'exportSvg':
-        await this.handleExportSvg();
-        break;
     }
   }
 
   private async refresh(): Promise<void> {
     if (!this.panel || !this.state.filePath) return;
     const reqId = ++this.renderCounter;
+    this.syncContextKeys();
     this.updateTitle();
 
     void this.panel.webview.postMessage({
@@ -271,6 +305,7 @@ export class RailroadPanelManager implements vscode.Disposable {
       if (reqId !== this.renderCounter || !this.panel) return;
       this.lastInspect = inspect;
       this.reconcileTargetWithInspect(inspect);
+      this.syncContextKeys();
       this.updateTitle();
 
       const railroad = await this.serverClient.railroadSvg({
@@ -385,7 +420,6 @@ export class RailroadPanelManager implements vscode.Disposable {
           ? `${this.state.grammarName}.${this.state.ruleName}`
           : this.state.grammarName
         : path.basename(this.state.filePath || 'Railroad'));
-    const pinPrefix = this.state.pinned ? '📌 ' : '';
-    this.panel.title = `${pinPrefix}Railroad: ${label}`;
+    this.panel.title = `Railroad: ${label}`;
   }
 }
