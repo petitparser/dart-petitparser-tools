@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 import '../grammar_model.dart';
 import 'abnf_importer.dart';
 import 'antlr_importer.dart';
+import 'yacc_importer.dart';
 
 /// Supported external grammar formats.
 enum GrammarFormat {
@@ -150,9 +151,7 @@ GrammarModel importGrammar(
       options: options,
     ),
     GrammarFormat.abnf => importAbnfGrammars(sources, options: options),
-    GrammarFormat.yacc => throw UnsupportedError(
-      'Yacc/Bison importer is not enabled yet.',
-    ),
+    GrammarFormat.yacc => importYaccGrammars(sources, options: options),
     GrammarFormat.treeSitter => throw UnsupportedError(
       'Tree-sitter grammar.js importer is not enabled yet.',
     ),
