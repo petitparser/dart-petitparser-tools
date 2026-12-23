@@ -424,7 +424,7 @@ export class RunPanelManager implements vscode.Disposable {
           label: '$(edit) Enter custom Dart factory expression...',
           description: eligibility.factoryKey,
           detail:
-            'Expression returning a GrammarDefinition or Parser (e.g. MyGrammar(strict: true))',
+            "Expression returning a GrammarDefinition, parser class, or Parser (optional leading import '...';)",
           action: 'custom',
         },
       ];
@@ -451,7 +451,7 @@ export class RunPanelManager implements vscode.Disposable {
         if (picked.action === 'custom' || (expr && expr.includes('/*'))) {
           expr = await vscode.window.showInputBox({
             title: `Live Factory for ${eligibility.targetLabel}`,
-            prompt: `Dart expression returning a GrammarDefinition or Parser (key: ${eligibility.factoryKey})`,
+            prompt: `Dart expression returning a GrammarDefinition, parser class, or Parser — optional leading import '...'; (key: ${eligibility.factoryKey})`,
             value: expr ?? existingExpr ?? '',
             validateInput: (v) =>
               v.trim().length === 0

@@ -125,23 +125,25 @@ final class LiveDebugHarnessManager {
     // Prune stale debug scripts from prior sessions before writing the new one.
     _pruneStaleInDir(harnessDir);
 
-    final effectiveRule = eligibility.isGrammarTarget
+    final hasClassDispatch =
+        eligibility.isGrammarTarget || eligibility.isImplicitClassTarget;
+    final effectiveRule = hasClassDispatch
         ? (ruleName != null && ruleName.isNotEmpty
               ? ruleName
               : eligibility.resolvedRuleName)
         : null;
     final grammarClassName =
-        eligibility.isGrammarTarget &&
-            grammarName != null &&
-            !grammarName.startsWith('_')
+        hasClassDispatch && grammarName != null && !grammarName.startsWith('_')
         ? grammarName
-        : (eligibility.isGrammarTarget && eligibility.targetLabel.isNotEmpty
+        : (hasClassDispatch && eligibility.targetLabel.isNotEmpty
               ? eligibility.targetLabel.split('.').first
               : null);
 
     final hashInput =
         '$packageConfigRoot|$libraryPath|${eligibility.factoryKey}|'
-        '$instantiationExpr|${effectiveRule ?? ''}|$optimized|${++_seq}|$input';
+        '$instantiationExpr|${eligibility.isImplicitClassTarget}|'
+        '${eligibility.extraImports.join(';')}|${effectiveRule ?? ''}|'
+        '$optimized|${++_seq}|$input';
     final fileHash = _fnv1a64Hex(hashInput);
     final scriptPath = p.normalize(
       p.absolute(p.join(harnessDir, 'debug_$fileHash.dart')),
@@ -151,11 +153,13 @@ final class LiveDebugHarnessManager {
       importUri: eligibility.libraryImportUri,
       instantiationExpression: instantiationExpr,
       isGrammarTarget: eligibility.isGrammarTarget,
+      isImplicitClassTarget: eligibility.isImplicitClassTarget,
       grammarClassName: grammarClassName,
       hasCustomFactory: eligibility.factoryExpression != null,
       ruleName: effectiveRule,
       publicRuleNames: eligibility.publicRuleNames,
       publicFieldRuleNames: eligibility.publicFieldRuleNames,
+      extraImports: eligibility.extraImports,
       targetLabel: eligibility.targetLabel,
       input: input,
       optimized: optimized,
@@ -281,25 +285,36 @@ String generateDebugHarnessSource({
   required String importUri,
   required String instantiationExpression,
   required bool isGrammarTarget,
+  bool isImplicitClassTarget = false,
   required String? grammarClassName,
   required bool hasCustomFactory,
   required String? ruleName,
   required List<String> publicRuleNames,
   List<String> publicFieldRuleNames = const [],
+  List<String> extraImports = const [],
   required String targetLabel,
   required String input,
   required bool optimized,
 }) {
+  final parsedFactory = LiveEligibilityChecker.splitFactoryImports(
+    instantiationExpression,
+  );
+  final effectiveExpr = parsedFactory.expression;
+  final allExtraImports = <String>[...extraImports, ...parsedFactory.imports];
+  final extraImportsBlock = allExtraImports.isEmpty
+      ? ''
+      : '\n${allExtraImports.join('\n')}\n';
   final escapedUri = dartStringLiteral(importUri);
   final escapedInput = dartStringLiteral(input);
+  final hasClassDispatch = isGrammarTarget || isImplicitClassTarget;
   final canDispatchSpecificRule =
-      isGrammarTarget &&
+      hasClassDispatch &&
       grammarClassName != null &&
       grammarClassName.isNotEmpty &&
       !grammarClassName.startsWith('_') &&
       ruleName != null &&
       ruleName.isNotEmpty &&
-      ruleName != 'start' &&
+      (isImplicitClassTarget || ruleName != 'start') &&
       (publicRuleNames.contains(ruleName) ||
           publicFieldRuleNames.contains(ruleName));
   final isFieldRule =
@@ -309,7 +324,7 @@ String generateDebugHarnessSource({
 
   final buildBody = StringBuffer();
   if (isGrammarTarget && !hasCustomFactory) {
-    buildBody.writeln('  final _ppDefinition = ($instantiationExpression);');
+    buildBody.writeln('  final _ppDefinition = ($effectiveExpr);');
     if (canDispatchSpecificRule) {
       final expr = isFieldRule
           ? '_ppDefinition.$ruleName'
@@ -324,18 +339,26 @@ String generateDebugHarnessSource({
       );
     }
   } else {
-    buildBody.writeln(
-      '  final Object? _ppTarget = ($instantiationExpression);',
-    );
+    buildBody.writeln('  final Object? _ppTarget = ($effectiveExpr);');
     buildBody.writeln('  final _pp.Parser<dynamic> _ppParser;');
     buildBody.writeln('  if (_ppTarget is _pp.Parser<dynamic>) {');
-    buildBody.writeln('    _ppParser = _ppTarget;');
+    buildBody.writeln('    _pp.Parser<dynamic> _ppResolved;');
+    buildBody.writeln('    try {');
+    buildBody.writeln('      _ppResolved = _pp.resolve(_ppTarget);');
+    buildBody.writeln('    } on StateError {');
+    buildBody.writeln('      _ppResolved = _ppTarget;');
+    buildBody.writeln('    }');
+    buildBody.writeln('    _ppParser = _ppResolved;');
     if (canDispatchSpecificRule) {
       final expr = isFieldRule
           ? '_ppTarget.$ruleName'
           : '_pp.ref0(_ppTarget.$ruleName)';
       buildBody.writeln('  } else if (_ppTarget is $grammarClassName) {');
-      buildBody.writeln('    _ppParser = _ppTarget.buildFrom($expr);');
+      if (isImplicitClassTarget) {
+        buildBody.writeln('    _ppParser = _pp.resolve($expr);');
+      } else {
+        buildBody.writeln('    _ppParser = _ppTarget.buildFrom($expr);');
+      }
     }
     buildBody.writeln(
       '  } else if (_ppTarget is _pp.GrammarDefinition<dynamic>) {',
@@ -371,8 +394,7 @@ String generateDebugHarnessSource({
 
 import 'package:petitparser/petitparser.dart' as _pp;
 $reflectionImport
-import $escapedUri hide main;
-
+import $escapedUri hide main;$extraImportsBlock
 _pp.Parser<dynamic> _buildDebugParser() {
 $buildBody}
 

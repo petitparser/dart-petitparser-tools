@@ -27,9 +27,11 @@ final class LiveEligibilityResult {
     this.packageConfigRoot,
     this.instantiationExpression,
     this.isGrammarTarget = false,
+    this.isImplicitClassTarget = false,
     this.overridesBuild = false,
     this.publicRuleNames = const [],
     this.publicFieldRuleNames = const [],
+    this.extraImports = const [],
     this.resolvedRuleName,
     this.libraryPath,
     this.watchedFiles = const [],
@@ -93,6 +95,11 @@ final class LiveEligibilityResult {
   /// targeting a grammar).
   final bool isGrammarTarget;
 
+  /// Whether the target is an implicit non-`GrammarDefinition` parser class
+  /// whose public parser methods/fields can be dispatched via
+  /// `_resolveWithLabels`.
+  final bool isImplicitClassTarget;
+
   /// Whether the target `GrammarDefinition` overrides `build()` or `buildFrom()`.
   final bool overridesBuild;
 
@@ -103,6 +110,10 @@ final class LiveEligibilityResult {
   /// All public `Parser` field/getter names on the target grammar that were
   /// promoted to auxiliary parsers (dispatched via `def.buildFrom(def.name)`).
   final List<String> publicFieldRuleNames;
+
+  /// Additional Dart `import` directives injected into generated harnesses
+  /// (such as the package barrel library when evaluating a custom factory).
+  final List<String> extraImports;
 
   /// Resolved rule name to run when targeting a grammar.
   final String? resolvedRuleName;
@@ -135,6 +146,34 @@ final class LiveEligibilityResult {
 /// Performs purely static `LibraryElement` / `ClassElement` eligibility checks
 /// for Live Mode without ever executing user code.
 abstract final class LiveEligibilityChecker {
+  static final RegExp _leadingImportPattern = RegExp(
+    r'''^\s*(import\s+(['"])[^'"]+\2(?:\s+(?:deferred\s+)?as\s+[A-Za-z_$]\w*)?(?:\s+(?:show|hide)\s+[A-Za-z_$]\w*(?:\s*,\s*[A-Za-z_$]\w*)*)*\s*;)''',
+  );
+
+  /// Splits zero or more leading Dart `import` directives from a custom
+  /// Live/Debug factory expression.
+  ///
+  /// If removing leading imports would leave an empty expression, returns no
+  /// extracted imports and preserves the trimmed original string so downstream
+  /// error reporting stays clear.
+  static ({List<String> imports, String expression}) splitFactoryImports(
+    String raw,
+  ) {
+    final imports = <String>[];
+    var rest = raw;
+    while (true) {
+      final match = _leadingImportPattern.firstMatch(rest);
+      if (match == null) break;
+      imports.add(match.group(1)!);
+      rest = rest.substring(match.end);
+    }
+    final expr = rest.trim();
+    if (expr.isEmpty) {
+      return (imports: const [], expression: raw.trim());
+    }
+    return (imports: imports, expression: expr);
+  }
+
   /// Inspects [bundle] and determines whether the selected grammar/rule or
   /// standalone parser can be compiled and executed by the warm Live
   /// runner.
@@ -273,6 +312,11 @@ abstract final class LiveEligibilityChecker {
       if (envFailure != null) return envFailure;
 
       if (matchedFactory != null) {
+        final barrelImport = _computePackageBarrelImport(
+          libraryElement: bundle.libraryElement,
+          libraryPath: libraryPath,
+          importUri: importUri,
+        );
         return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
@@ -288,6 +332,7 @@ abstract final class LiveEligibilityChecker {
           packageConfigRoot: packageConfigRoot,
           instantiationExpression: matchedFactory,
           isGrammarTarget: false,
+          extraImports: barrelImport == null ? const [] : [barrelImport],
           libraryPath: libraryPath,
           watchedFiles: watchedFiles,
         );
@@ -359,6 +404,11 @@ abstract final class LiveEligibilityChecker {
         );
         if (envFailure != null) return envFailure;
 
+        final barrelImport = _computePackageBarrelImport(
+          libraryElement: bundle.libraryElement,
+          libraryPath: libraryPath,
+          importUri: importUri,
+        );
         return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
@@ -374,6 +424,7 @@ abstract final class LiveEligibilityChecker {
           packageConfigRoot: packageConfigRoot,
           instantiationExpression: matchedFactory,
           isGrammarTarget: false,
+          extraImports: barrelImport == null ? const [] : [barrelImport],
           libraryPath: libraryPath,
           watchedFiles: watchedFiles,
         );
@@ -577,6 +628,11 @@ abstract final class LiveEligibilityChecker {
 
     // 3. If a custom factory expression was configured, allow it directly!
     if (matchedFactory != null) {
+      final barrelImport = _computePackageBarrelImport(
+        libraryElement: bundle.libraryElement,
+        libraryPath: libraryPath,
+        importUri: importUri,
+      );
       return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
@@ -595,6 +651,7 @@ abstract final class LiveEligibilityChecker {
         overridesBuild: overridesBuild,
         publicRuleNames: publicRuleNames,
         publicFieldRuleNames: publicFieldRuleNames,
+        extraImports: barrelImport == null ? const [] : [barrelImport],
         resolvedRuleName: resolvedRule,
         libraryPath: libraryPath,
         watchedFiles: watchedFiles,
@@ -725,7 +782,39 @@ abstract final class LiveEligibilityChecker {
     required String? packageConfigRoot,
     required List<String> watchedFiles,
   }) {
-    final factoryKey = '$factoryKeyPrefix#$resolvedRule';
+    final ownerClass = !grammar.name.startsWith('_')
+        ? _findClassElement(bundle.libraryElement, grammar.name)
+        : null;
+    final factoryKey = ownerClass != null
+        ? '$factoryKeyPrefix#${grammar.name}'
+        : '$factoryKeyPrefix#$resolvedRule';
+    final targetLabel = ownerClass != null
+        ? '${grammar.name}.$resolvedRule'
+        : resolvedRule;
+    final publicRuleNames = <String>[
+      if (ownerClass != null)
+        for (final key in grammar.rules.keys)
+          if (!key.name.startsWith('_') &&
+              _isZeroArgCallableMethod(
+                ownerClass,
+                key.name,
+                bundle.libraryElement,
+              ))
+            key.name,
+    ];
+    final publicFieldRuleNames = <String>[
+      if (ownerClass != null)
+        for (final key in grammar.rules.keys)
+          if (!key.name.startsWith('_') &&
+              !publicRuleNames.contains(key.name) &&
+              _isPublicParserGetter(
+                ownerClass,
+                key.name,
+                bundle.libraryElement,
+              ))
+            key.name,
+    ];
+
     final matchedFactory =
         _lookupFactory(
           explicitFactory: explicitFactory,
@@ -733,7 +822,7 @@ abstract final class LiveEligibilityChecker {
           importUri: importUri,
           relFromPkg: relFromPkg,
           basename: p.basename(libraryPath),
-          symbolName: resolvedRule,
+          symbolName: grammar.name,
         ) ??
         _lookupFactory(
           explicitFactory: explicitFactory,
@@ -741,14 +830,16 @@ abstract final class LiveEligibilityChecker {
           importUri: importUri,
           relFromPkg: relFromPkg,
           basename: p.basename(libraryPath),
-          symbolName: grammar.name,
+          symbolName: resolvedRule,
         );
 
     final envFailure = _checkEnvironment(
       libraryPath: libraryPath,
       importUri: importUri,
-      targetKind: matchedFactory != null ? 'factory' : 'standalone',
-      targetLabel: resolvedRule,
+      targetKind: matchedFactory != null
+          ? 'factory'
+          : (ownerClass != null ? 'grammar' : 'standalone'),
+      targetLabel: targetLabel,
       factoryKey: factoryKey,
       factoryExpression: matchedFactory,
       hasFlutterImport: hasFlutterImport,
@@ -762,10 +853,15 @@ abstract final class LiveEligibilityChecker {
     if (envFailure != null) return envFailure;
 
     if (matchedFactory != null) {
+      final barrelImport = _computePackageBarrelImport(
+        libraryElement: bundle.libraryElement,
+        libraryPath: libraryPath,
+        importUri: importUri,
+      );
       return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
-        targetLabel: resolvedRule,
+        targetLabel: targetLabel,
         libraryImportUri: importUri,
         factoryKey: factoryKey,
         factoryExpression: matchedFactory,
@@ -777,6 +873,11 @@ abstract final class LiveEligibilityChecker {
         packageConfigRoot: packageConfigRoot,
         instantiationExpression: matchedFactory,
         isGrammarTarget: false,
+        isImplicitClassTarget: ownerClass != null,
+        publicRuleNames: publicRuleNames,
+        publicFieldRuleNames: publicFieldRuleNames,
+        extraImports: barrelImport == null ? const [] : [barrelImport],
+        resolvedRuleName: resolvedRule,
         libraryPath: libraryPath,
         watchedFiles: watchedFiles,
       );
@@ -870,129 +971,140 @@ abstract final class LiveEligibilityChecker {
       }
     }
 
+    if (grammar.name.startsWith('_')) {
+      return LiveEligibilityResult(
+        eligible: false,
+        reasonKind: 'private_class',
+        message:
+            "Private class '${grammar.name}' cannot be imported by the Live "
+            'runner — make it public, expose a public top-level factory '
+            'in petitparser.live.factories, or stay in Static Mode.',
+        targetKind: 'grammar',
+        targetLabel: '${grammar.name}.$resolvedRule',
+        libraryImportUri: importUri,
+        factoryKey: factoryKey,
+        suggestedFactories: const [],
+        hasUnsavedChanges: hasUnsavedChanges,
+        unsavedFiles: unsavedFiles,
+        hasFlutterImport: false,
+        packageConfigPath: packageConfigPath,
+        packageConfigRoot: packageConfigRoot,
+        watchedFiles: watchedFiles,
+      );
+    }
+
     // Check implicit member grammars declared on a non-grammar public class.
-    if (!grammar.name.startsWith('_')) {
-      final ownerClass = _findClassElement(bundle.libraryElement, grammar.name);
-      if (ownerClass != null) {
-        for (final field in ownerClass.fields) {
-          if (field.isStatic && field.name == resolvedRule) {
-            final expr = '${grammar.name}.$resolvedRule';
-            return LiveEligibilityResult(
-              eligible: true,
-              targetKind: 'standalone',
-              targetLabel: expr,
-              libraryImportUri: importUri,
-              factoryKey: factoryKey,
-              suggestedFactories: [expr],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-              instantiationExpression: expr,
-              isGrammarTarget: false,
-              libraryPath: libraryPath,
-              watchedFiles: watchedFiles,
-            );
-          }
+    if (ownerClass != null) {
+      for (final field in ownerClass.fields) {
+        if (field.isStatic && field.name == resolvedRule) {
+          final expr = '${grammar.name}.$resolvedRule';
+          return LiveEligibilityResult(
+            eligible: true,
+            targetKind: 'standalone',
+            targetLabel: expr,
+            libraryImportUri: importUri,
+            factoryKey: factoryKey,
+            suggestedFactories: [expr],
+            hasUnsavedChanges: hasUnsavedChanges,
+            unsavedFiles: unsavedFiles,
+            hasFlutterImport: false,
+            packageConfigPath: packageConfigPath,
+            packageConfigRoot: packageConfigRoot,
+            instantiationExpression: expr,
+            isGrammarTarget: false,
+            libraryPath: libraryPath,
+            watchedFiles: watchedFiles,
+          );
         }
-        for (final getter in ownerClass.getters) {
-          if (getter.isStatic && getter.name == resolvedRule) {
-            final expr = '${grammar.name}.$resolvedRule';
-            return LiveEligibilityResult(
-              eligible: true,
-              targetKind: 'standalone',
-              targetLabel: expr,
-              libraryImportUri: importUri,
-              factoryKey: factoryKey,
-              suggestedFactories: [expr],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-              instantiationExpression: expr,
-              isGrammarTarget: false,
-              libraryPath: libraryPath,
-              watchedFiles: watchedFiles,
-            );
-          }
+      }
+      for (final getter in ownerClass.getters) {
+        if (getter.isStatic && getter.name == resolvedRule) {
+          final expr = '${grammar.name}.$resolvedRule';
+          return LiveEligibilityResult(
+            eligible: true,
+            targetKind: 'standalone',
+            targetLabel: expr,
+            libraryImportUri: importUri,
+            factoryKey: factoryKey,
+            suggestedFactories: [expr],
+            hasUnsavedChanges: hasUnsavedChanges,
+            unsavedFiles: unsavedFiles,
+            hasFlutterImport: false,
+            packageConfigPath: packageConfigPath,
+            packageConfigRoot: packageConfigRoot,
+            instantiationExpression: expr,
+            isGrammarTarget: false,
+            libraryPath: libraryPath,
+            watchedFiles: watchedFiles,
+          );
         }
-        for (final method in ownerClass.methods) {
-          if (method.isStatic &&
-              method.name == resolvedRule &&
-              method.formalParameters.every((p) => p.isOptional)) {
-            final expr = '${grammar.name}.$resolvedRule()';
-            return LiveEligibilityResult(
-              eligible: true,
-              targetKind: 'standalone',
-              targetLabel: '${grammar.name}.$resolvedRule',
-              libraryImportUri: importUri,
-              factoryKey: factoryKey,
-              suggestedFactories: [expr],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-              instantiationExpression: expr,
-              isGrammarTarget: false,
-              libraryPath: libraryPath,
-              watchedFiles: watchedFiles,
-            );
-          }
+      }
+      for (final method in ownerClass.methods) {
+        if (method.isStatic &&
+            method.name == resolvedRule &&
+            method.formalParameters.every((p) => p.isOptional)) {
+          final expr = '${grammar.name}.$resolvedRule()';
+          return LiveEligibilityResult(
+            eligible: true,
+            targetKind: 'standalone',
+            targetLabel: '${grammar.name}.$resolvedRule',
+            libraryImportUri: importUri,
+            factoryKey: factoryKey,
+            suggestedFactories: [expr],
+            hasUnsavedChanges: hasUnsavedChanges,
+            unsavedFiles: unsavedFiles,
+            hasFlutterImport: false,
+            packageConfigPath: packageConfigPath,
+            packageConfigRoot: packageConfigRoot,
+            instantiationExpression: expr,
+            isGrammarTarget: false,
+            libraryPath: libraryPath,
+            watchedFiles: watchedFiles,
+          );
         }
-        final ctorCheck = _inspectClassInstantiation(ownerClass);
-        if (ctorCheck.canAutoInstantiate) {
-          if (_isZeroArgCallableMethod(
-            ownerClass,
-            resolvedRule,
-            bundle.libraryElement,
-          )) {
-            final expr = '${grammar.name}().$resolvedRule()';
-            return LiveEligibilityResult(
-              eligible: true,
-              targetKind: 'standalone',
-              targetLabel: '${grammar.name}.$resolvedRule',
-              libraryImportUri: importUri,
-              factoryKey: factoryKey,
-              suggestedFactories: [expr],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-              instantiationExpression: expr,
-              isGrammarTarget: false,
-              libraryPath: libraryPath,
-              watchedFiles: watchedFiles,
-            );
-          }
-          if (_isPublicParserGetter(
-            ownerClass,
-            resolvedRule,
-            bundle.libraryElement,
-          )) {
-            final expr = '${grammar.name}().$resolvedRule';
-            return LiveEligibilityResult(
-              eligible: true,
-              targetKind: 'standalone',
-              targetLabel: '${grammar.name}.$resolvedRule',
-              libraryImportUri: importUri,
-              factoryKey: factoryKey,
-              suggestedFactories: [expr],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-              instantiationExpression: expr,
-              isGrammarTarget: false,
-              libraryPath: libraryPath,
-              watchedFiles: watchedFiles,
-            );
-          }
-        }
+      }
+      final ctorCheck = _inspectClassInstantiation(ownerClass);
+      if (!ctorCheck.canAutoInstantiate) {
+        return LiveEligibilityResult(
+          eligible: false,
+          reasonKind: ctorCheck.reasonKind,
+          message: ctorCheck.message,
+          targetKind: 'grammar',
+          targetLabel: targetLabel,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          suggestedFactories: ctorCheck.suggestedFactories,
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: false,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+          watchedFiles: watchedFiles,
+        );
+      }
+      if (publicRuleNames.contains(resolvedRule) ||
+          publicFieldRuleNames.contains(resolvedRule)) {
+        return LiveEligibilityResult(
+          eligible: true,
+          targetKind: 'standalone',
+          targetLabel: targetLabel,
+          libraryImportUri: importUri,
+          factoryKey: factoryKey,
+          suggestedFactories: ['${grammar.name}()'],
+          hasUnsavedChanges: hasUnsavedChanges,
+          unsavedFiles: unsavedFiles,
+          hasFlutterImport: false,
+          packageConfigPath: packageConfigPath,
+          packageConfigRoot: packageConfigRoot,
+          instantiationExpression: '${grammar.name}()',
+          isGrammarTarget: false,
+          isImplicitClassTarget: true,
+          publicRuleNames: publicRuleNames,
+          publicFieldRuleNames: publicFieldRuleNames,
+          resolvedRuleName: resolvedRule,
+          libraryPath: libraryPath,
+          watchedFiles: watchedFiles,
+        );
       }
     }
 
@@ -1077,6 +1189,11 @@ abstract final class LiveEligibilityChecker {
       if (envFailure != null) return envFailure;
 
       if (matchedFactory != null) {
+        final barrelImport = _computePackageBarrelImport(
+          libraryElement: bundle.libraryElement,
+          libraryPath: libraryPath,
+          importUri: importUri,
+        );
         return LiveEligibilityResult(
           eligible: true,
           targetKind: 'factory',
@@ -1092,6 +1209,7 @@ abstract final class LiveEligibilityChecker {
           packageConfigRoot: packageConfigRoot,
           instantiationExpression: matchedFactory,
           isGrammarTarget: false,
+          extraImports: barrelImport == null ? const [] : [barrelImport],
           libraryPath: libraryPath,
           watchedFiles: watchedFiles,
         );
@@ -1175,6 +1293,11 @@ abstract final class LiveEligibilityChecker {
     if (envFailure != null) return envFailure;
 
     if (matchedFactory != null) {
+      final barrelImport = _computePackageBarrelImport(
+        libraryElement: bundle.libraryElement,
+        libraryPath: libraryPath,
+        importUri: importUri,
+      );
       return LiveEligibilityResult(
         eligible: true,
         targetKind: 'factory',
@@ -1190,6 +1313,7 @@ abstract final class LiveEligibilityChecker {
         packageConfigRoot: packageConfigRoot,
         instantiationExpression: matchedFactory,
         isGrammarTarget: false,
+        extraImports: barrelImport == null ? const [] : [barrelImport],
         libraryPath: libraryPath,
         watchedFiles: watchedFiles,
       );
@@ -1661,6 +1785,53 @@ abstract final class LiveEligibilityChecker {
       }
     }
     return '$target(${[...reqPos, ...reqNamed].join(', ')})';
+  }
+
+  static String? _computePackageBarrelImport({
+    required LibraryElement libraryElement,
+    required String libraryPath,
+    required String importUri,
+  }) {
+    if (!importUri.startsWith('package:')) return null;
+    final pkgName = importUri.substring('package:'.length).split('/').first;
+    if (pkgName.isEmpty) return null;
+    final barrelUri = 'package:$pkgName/$pkgName.dart';
+    if (barrelUri == importUri) return null;
+
+    var dir = Directory(p.dirname(libraryPath));
+    Directory? pkgRoot;
+    for (var i = 0; i < 32; i++) {
+      if (File(p.join(dir.path, 'pubspec.yaml')).existsSync()) {
+        pkgRoot = dir;
+        break;
+      }
+      final parent = dir.parent;
+      if (parent.path == dir.path) break;
+      dir = parent;
+    }
+    if (pkgRoot == null) return null;
+
+    final barrelFile = File(p.join(pkgRoot.path, 'lib', '$pkgName.dart'));
+    if (!barrelFile.existsSync()) return null;
+    try {
+      final contents = barrelFile.readAsStringSync();
+      if (contents.contains('package:flutter/') ||
+          contents.contains('dart:ui')) {
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+
+    final hideNames = <String>{'main'};
+    for (final name in libraryElement.exportNamespace.definedNames2.keys) {
+      if (name.isEmpty || name.startsWith('_') || name.endsWith('=')) {
+        continue;
+      }
+      hideNames.add(name);
+    }
+    final sorted = hideNames.toList()..sort();
+    return "import '$barrelUri' hide ${sorted.join(', ')};";
   }
 
   static ClassElement? _findClassElement(LibraryElement lib, String name) {

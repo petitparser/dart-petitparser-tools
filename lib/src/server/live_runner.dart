@@ -120,7 +120,9 @@ final class LiveRunnerPool {
       factoryKey: eligibility.factoryKey,
       instantiationExpr: instantiationExpr,
       isGrammarTarget: eligibility.isGrammarTarget,
+      isImplicitClassTarget: eligibility.isImplicitClassTarget,
       overridesBuild: eligibility.overridesBuild,
+      extraImports: eligibility.extraImports,
     );
     final contentHash = _computeContentHash(
       watchedFiles: eligibility.watchedFiles,
@@ -128,6 +130,8 @@ final class LiveRunnerPool {
       publicRuleNames: eligibility.publicRuleNames,
       publicFieldRuleNames: eligibility.publicFieldRuleNames,
       overridesBuild: eligibility.overridesBuild,
+      isImplicitClassTarget: eligibility.isImplicitClassTarget,
+      extraImports: eligibility.extraImports,
     );
 
     final startKey = '$targetKey|$contentHash';
@@ -184,29 +188,35 @@ final class LiveRunnerPool {
       final fileHash = _fnv1a64Hex('$targetKey|$contentHash');
       final seq = ++_harnessSeq;
       final harnessPath = p.join(harnessDir, 'runner_${fileHash}_$seq.dart');
+      final hasClassDispatch =
+          eligibility.isGrammarTarget || eligibility.isImplicitClassTarget;
       final grammarClassName =
-          eligibility.isGrammarTarget &&
+          hasClassDispatch &&
               grammarName != null &&
               !grammarName.startsWith('_')
           ? grammarName
-          : (eligibility.isGrammarTarget && eligibility.targetLabel.isNotEmpty
+          : (hasClassDispatch && eligibility.targetLabel.isNotEmpty
                 ? eligibility.targetLabel.split('.').first
                 : null);
       final source = _generateHarnessSource(
         importUri: eligibility.libraryImportUri,
         instantiationExpression: instantiationExpr,
         isGrammarTarget: eligibility.isGrammarTarget,
+        isImplicitClassTarget: eligibility.isImplicitClassTarget,
         grammarClassName: grammarClassName,
         hasCustomFactory: eligibility.factoryExpression != null,
         overridesBuild: eligibility.overridesBuild,
         publicRuleNames: eligibility.publicRuleNames,
         publicFieldRuleNames: eligibility.publicFieldRuleNames,
+        extraImports: eligibility.extraImports,
         targetBaseName: grammarClassName ?? eligibility.targetLabel,
         defaultRuleName: eligibility.isGrammarTarget
             ? (eligibility.publicRuleNames.contains('start')
                   ? 'start'
                   : eligibility.resolvedRuleName)
-            : null,
+            : (eligibility.isImplicitClassTarget
+                  ? eligibility.resolvedRuleName
+                  : null),
       );
       File(harnessPath).writeAsStringSync(source);
 
@@ -319,10 +329,13 @@ final class LiveRunnerPool {
     required String factoryKey,
     required String instantiationExpr,
     required bool isGrammarTarget,
+    required bool isImplicitClassTarget,
     required bool overridesBuild,
+    required List<String> extraImports,
   }) =>
       '$packageConfigRoot|$libraryPath|$factoryKey|$instantiationExpr|'
-      '$isGrammarTarget|$overridesBuild';
+      '$isGrammarTarget|$isImplicitClassTarget|$overridesBuild|'
+      '${extraImports.join(';')}';
 
   static String _computeContentHash({
     required List<String> watchedFiles,
@@ -330,11 +343,15 @@ final class LiveRunnerPool {
     required List<String> publicRuleNames,
     required List<String> publicFieldRuleNames,
     required bool overridesBuild,
+    required bool isImplicitClassTarget,
+    required List<String> extraImports,
   }) {
     final buf = StringBuffer()
       ..writeln('v$_templateVersion')
       ..writeln(instantiationExpr)
       ..writeln(overridesBuild)
+      ..writeln(isImplicitClassTarget)
+      ..writeln(extraImports.join('\n'))
       ..writeln(publicRuleNames.join(','))
       ..writeln(publicFieldRuleNames.join(','));
     for (final path in watchedFiles) {
@@ -659,24 +676,50 @@ String _generateHarnessSource({
   required String importUri,
   required String instantiationExpression,
   required bool isGrammarTarget,
+  bool isImplicitClassTarget = false,
   required String? grammarClassName,
   required bool hasCustomFactory,
   required bool overridesBuild,
   required List<String> publicRuleNames,
   required List<String> publicFieldRuleNames,
+  List<String> extraImports = const [],
   required String targetBaseName,
   required String? defaultRuleName,
 }) {
+  final parsedFactory = LiveEligibilityChecker.splitFactoryImports(
+    instantiationExpression,
+  );
+  final effectiveExpr = parsedFactory.expression;
+  final allExtraImports = <String>[...extraImports, ...parsedFactory.imports];
+  final extraImportsBlock = allExtraImports.isEmpty
+      ? ''
+      : '\n${allExtraImports.join('\n')}\n';
   final escapedUri = _dartSingleQuoted(importUri);
   final escapedBaseName = _dartSingleQuoted(targetBaseName);
   final escapedDefaultRule = defaultRuleName != null
       ? _dartSingleQuoted(defaultRuleName)
       : 'null';
+  final hasClassDispatch = isGrammarTarget || isImplicitClassTarget;
   final canDispatchRules =
-      isGrammarTarget &&
+      (isGrammarTarget ||
+          (isImplicitClassTarget &&
+              (publicRuleNames.isNotEmpty ||
+                  publicFieldRuleNames.isNotEmpty))) &&
       grammarClassName != null &&
       grammarClassName.isNotEmpty &&
       !grammarClassName.startsWith('_');
+  final useResolveWithLabels = isImplicitClassTarget || !overridesBuild;
+  final defaultCallExpr =
+      defaultRuleName != null && publicRuleNames.contains(defaultRuleName)
+      ? '_resolveWithLabels(_pp.ref0(def.$defaultRuleName), refLabels)'
+      : (defaultRuleName != null &&
+                publicFieldRuleNames.contains(defaultRuleName)
+            ? '_resolveWithLabels(def.$defaultRuleName, refLabels)'
+            : (publicRuleNames.isNotEmpty
+                  ? '_resolveWithLabels(_pp.ref0(def.${publicRuleNames.first}), refLabels)'
+                  : (publicFieldRuleNames.isNotEmpty
+                        ? '_resolveWithLabels(def.${publicFieldRuleNames.first}, refLabels)'
+                        : 'def.build()')));
 
   final refLabelsEntries = StringBuffer();
   final ruleSwitchCases = StringBuffer();
@@ -686,7 +729,7 @@ String _generateHarnessSource({
       refLabelsEntries.writeln(
         '    _registerRefLabel(refLabels, def.$rule, $escapedRule);',
       );
-      if (!overridesBuild) {
+      if (useResolveWithLabels) {
         ruleSwitchCases.writeln(
           '      case $escapedRule: return _resolveWithLabels(_pp.ref0(def.$rule), refLabels);',
         );
@@ -700,7 +743,7 @@ String _generateHarnessSource({
     }
     for (final field in publicFieldRuleNames) {
       final escapedField = _dartSingleQuoted(field);
-      if (!overridesBuild) {
+      if (useResolveWithLabels) {
         ruleSwitchCases.writeln(
           '      case $escapedField: return _resolveWithLabels(def.$field, refLabels);',
         );
@@ -714,19 +757,21 @@ String _generateHarnessSource({
 
   final buildTargetCode = StringBuffer();
   if (canDispatchRules && !hasCustomFactory) {
-    buildTargetCode.writeln('  final _target = ($instantiationExpression);');
+    buildTargetCode.writeln('  final _target = ($effectiveExpr);');
     buildTargetCode.writeln(
       '  _pp.Parser<dynamic> buildParser(String? ruleName) {',
     );
     buildTargetCode.writeln('    final def = _target;');
-    if (!overridesBuild) {
+    if (useResolveWithLabels) {
       buildTargetCode.writeln(
         '    final refLabels = <_pp.Parser<dynamic>, String>{};',
       );
       buildTargetCode.write(refLabelsEntries);
     }
     buildTargetCode.writeln('    if (ruleName == null || ruleName.isEmpty) {');
-    if (!overridesBuild && publicRuleNames.contains('start')) {
+    if (isImplicitClassTarget) {
+      buildTargetCode.writeln('      return $defaultCallExpr;');
+    } else if (!overridesBuild && publicRuleNames.contains('start')) {
       buildTargetCode.writeln(
         '      return _resolveWithLabels(_pp.ref0(def.start), refLabels);',
       );
@@ -743,20 +788,22 @@ String _generateHarnessSource({
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln('  }');
   } else {
-    buildTargetCode.writeln(
-      '  final Object? _target = ($instantiationExpression);',
-    );
+    buildTargetCode.writeln('  final Object? _target = ($effectiveExpr);');
     buildTargetCode.writeln(
       '  _pp.Parser<dynamic> buildParser(String? ruleName) {',
     );
     buildTargetCode.writeln('    final t = _target;');
     buildTargetCode.writeln('    if (t is _pp.Parser<dynamic>) {');
-    buildTargetCode.writeln('      return t;');
+    buildTargetCode.writeln('      try {');
+    buildTargetCode.writeln('        return _pp.resolve(t);');
+    buildTargetCode.writeln('      } on StateError {');
+    buildTargetCode.writeln('        return t;');
+    buildTargetCode.writeln('      }');
     buildTargetCode.writeln('    }');
     if (canDispatchRules) {
       buildTargetCode.writeln('    if (t is $grammarClassName) {');
       buildTargetCode.writeln('      final def = t;');
-      if (!overridesBuild) {
+      if (useResolveWithLabels) {
         buildTargetCode.writeln(
           '      final refLabels = <_pp.Parser<dynamic>, String>{};',
         );
@@ -765,7 +812,9 @@ String _generateHarnessSource({
       buildTargetCode.writeln(
         '      if (ruleName == null || ruleName.isEmpty) {',
       );
-      if (!overridesBuild && publicRuleNames.contains('start')) {
+      if (isImplicitClassTarget) {
+        buildTargetCode.writeln('        return $defaultCallExpr;');
+      } else if (!overridesBuild && publicRuleNames.contains('start')) {
         buildTargetCode.writeln(
           '        return _resolveWithLabels(_pp.ref0(def.start), refLabels);',
         );
@@ -804,12 +853,11 @@ import 'dart:math' as _pp_math;
 import 'package:petitparser/petitparser.dart' as _pp;
 import 'package:petitparser/reflection.dart' as _pp_ref;
 
-import $escapedUri hide main;
-
+import $escapedUri hide main;$extraImportsBlock
 const String _ppPrefix = '${LiveRunnerPool._protocolPrefix}';
 const String _ppTargetBaseName = $escapedBaseName;
 const String? _ppDefaultRuleName = $escapedDefaultRule;
-const bool _ppIsGrammarTarget = $isGrammarTarget;
+const bool _ppIsGrammarTarget = $hasClassDispatch;
 
 Future<void> main() async {
 $buildTargetCode

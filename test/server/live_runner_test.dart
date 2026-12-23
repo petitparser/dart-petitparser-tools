@@ -1385,5 +1385,163 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
         scriptPath: fieldDebug['scriptPath']! as String,
       );
     });
+
+    test('supports implicit non-GrammarDefinition parser classes, package barrel auto-imports, and inline factory imports', () async {
+      // 1. splitFactoryImports unit checks.
+      final plain = LiveEligibilityChecker.splitFactoryImports(
+        'MyParser(defaultConfig)',
+      );
+      check(plain.imports).isEmpty;
+      check(plain.expression).equals('MyParser(defaultConfig)');
+
+      final single = LiveEligibilityChecker.splitFactoryImports(
+        "import 'package:foo/bar.dart' as b; MyParser(b.cfg)",
+      );
+      check(single.imports).deepEquals(["import 'package:foo/bar.dart' as b;"]);
+      check(single.expression).equals('MyParser(b.cfg)');
+
+      final multi = LiveEligibilityChecker.splitFactoryImports(
+        'import "package:a/a.dart" show x, y;\n'
+        "import 'package:b/b.dart' hide z;\n"
+        'MyParser(x, y)',
+      );
+      check(multi.imports).deepEquals([
+        'import "package:a/a.dart" show x, y;',
+        "import 'package:b/b.dart' hide z;",
+      ]);
+      check(multi.expression).equals('MyParser(x, y)');
+
+      final importsOnly = LiveEligibilityChecker.splitFactoryImports(
+        "import 'package:a/a.dart';",
+      );
+      check(importsOnly.imports).isEmpty;
+      check(importsOnly.expression).equals("import 'package:a/a.dart';");
+
+      // 2. Implicit parser class with required constructor arg + barrel export.
+      final srcDir = Directory(p.join(pkgDir.path, 'lib', 'src'))
+        ..createSync(recursive: true);
+      File(p.join(srcDir.path, 'event_config.dart')).writeAsStringSync(r'''
+class EventConfig {
+  const EventConfig(this.prefix);
+  final String prefix;
+}
+
+const EventConfig defaultEventConfig = EventConfig('def');
+''');
+      File(p.join(srcDir.path, 'alt_config.dart')).writeAsStringSync(r'''
+import 'event_config.dart';
+
+const EventConfig altEventConfig = EventConfig('alt');
+''');
+      File(p.join(pkgDir.path, 'lib', 'live_sample_pkg.dart'))
+          .writeAsStringSync(r'''
+export 'src/event_config.dart' show EventConfig, defaultEventConfig;
+''');
+      final eventParserFile = p.join(srcDir.path, 'event_parser.dart');
+      File(eventParserFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+import 'event_config.dart';
+
+class MyEventParser {
+  const MyEventParser(this.config);
+  final EventConfig config;
+
+  Parser<String> build() => resolve<String>(ref0(entry));
+  Parser<String> entry() => ref0(element);
+  Parser<String> element() => seq3(
+    char('<'),
+    letter().plusString(),
+    char('>'),
+  ).map3((_, name, _) => '${config.prefix}:$name');
+}
+
+class ZeroArgPlainParser {
+  const ZeroArgPlainParser();
+
+  Parser<String> build() => resolve<String>(ref0(expr));
+  Parser<String> expr() => ref0(numToken).end();
+  Parser<String> numToken() => digit().plusString();
+}
+''');
+
+      final service = PetitParserIdeService();
+      addTearDown(service.dispose);
+
+      // Without factory: surfaces non_zero_arg_constructor with stub.
+      final missingFactory = await service.checkLiveEligibility(
+        filePath: eventParserFile,
+        grammarName: 'MyEventParser',
+        ruleName: 'build',
+      );
+      check(missingFactory['eligible']).equals(false);
+      check(missingFactory['reasonKind']).equals('non_zero_arg_constructor');
+      check(missingFactory['factoryKey'] as String).endsWith('#MyEventParser');
+      check((missingFactory['suggestedFactories'] as List).cast<String>())
+          .contains('MyEventParser(/* EventConfig config */)');
+
+      // With barrel-provided factory (no manual import): runs both build & sub-rule!
+      final buildLive = await service.runParser(
+        filePath: eventParserFile,
+        grammarName: 'MyEventParser',
+        ruleName: 'build',
+        input: '<ok>',
+        mode: 'live',
+        allowLive: true,
+        factoryExpression: 'MyEventParser(defaultEventConfig)',
+      );
+      check(buildLive['isSuccess']).equals(true);
+      check(buildLive['valuePreview']).equals('def:ok');
+
+      final elementLive = await service.runParser(
+        filePath: eventParserFile,
+        grammarName: 'MyEventParser',
+        ruleName: 'element',
+        input: '<subrule>',
+        mode: 'live',
+        allowLive: true,
+        factoryExpression: 'MyEventParser(defaultEventConfig)',
+      );
+      check(elementLive['isSuccess']).equals(true);
+      check(elementLive['valuePreview']).equals('def:subrule');
+
+      // With explicit inline import directive: runs cleanly.
+      final inlineImportLive = await service.runParser(
+        filePath: eventParserFile,
+        grammarName: 'MyEventParser',
+        ruleName: 'element',
+        input: '<custom>',
+        mode: 'live',
+        allowLive: true,
+        factoryExpression:
+            "import 'package:live_sample_pkg/src/alt_config.dart'; "
+            'MyEventParser(altEventConfig)',
+      );
+      check(inlineImportLive['isSuccess']).equals(true);
+      check(inlineImportLive['valuePreview']).equals('alt:custom');
+
+      // Zero-arg implicit parser class runs build & sub-rule with no factory!
+      final zeroBuild = await service.runParser(
+        filePath: eventParserFile,
+        grammarName: 'ZeroArgPlainParser',
+        ruleName: 'build',
+        input: '42',
+        mode: 'live',
+        allowLive: true,
+      );
+      check(zeroBuild['isSuccess']).equals(true);
+      check(zeroBuild['valuePreview']).equals('42');
+
+      final zeroExpr = await service.runParser(
+        filePath: eventParserFile,
+        grammarName: 'ZeroArgPlainParser',
+        ruleName: 'expr',
+        input: '99',
+        mode: 'live',
+        allowLive: true,
+      );
+      check(zeroExpr['isSuccess']).equals(true);
+      check(zeroExpr['valuePreview']).equals('99');
+    });
   });
 }
