@@ -529,12 +529,6 @@ export function activate(context: vscode.ExtensionContext): void {
       await parserInspectorProvider.refresh();
     }),
     // Editor title toolbar & dropdown commands for Railroad, Dependencies, Run
-    vscode.commands.registerCommand('petitparser.railroad.showAllParsers', () =>
-      railroad.setAllRules(true),
-    ),
-    vscode.commands.registerCommand('petitparser.railroad.showSingleParser', () =>
-      railroad.setAllRules(false),
-    ),
     vscode.commands.registerCommand('petitparser.railroad.pin', () => {
       railroad.setPinned(true);
     }),

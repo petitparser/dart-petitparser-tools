@@ -196,18 +196,6 @@
         "category": "PetitParser"
       },
       {
-        "command": "petitparser.railroad.showAllParsers",
-        "title": "Show All Parsers",
-        "category": "PetitParser",
-        "icon": "$(list-flat)"
-      },
-      {
-        "command": "petitparser.railroad.showSingleParser",
-        "title": "Show Single Parser",
-        "category": "PetitParser",
-        "icon": "$(list-selection)"
-      },
-      {
         "command": "petitparser.railroad.pin",
         "title": "Pin",
         "category": "PetitParser",
@@ -348,24 +336,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "petitparser.railroad.showAllParsers",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && !petitparser.railroad.allParsers",
-          "group": "navigation@1"
-        },
-        {
-          "command": "petitparser.railroad.showSingleParser",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && petitparser.railroad.allParsers",
-          "group": "navigation@1"
-        },
-        {
           "command": "petitparser.railroad.pin",
           "when": "activeWebviewPanelId == 'petitparser.railroad' && !petitparser.railroad.pinned",
-          "group": "navigation@2"
+          "group": "navigation@1"
         },
         {
           "command": "petitparser.railroad.unpin",
           "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.pinned",
-          "group": "navigation@2"
+          "group": "navigation@1"
         },
         {
           "command": "petitparser.railroad.exportSvg",
@@ -503,14 +481,6 @@
         }
       ],
       "commandPalette": [
-        {
-          "command": "petitparser.railroad.showAllParsers",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && !petitparser.railroad.allParsers"
-        },
-        {
-          "command": "petitparser.railroad.showSingleParser",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && petitparser.railroad.allParsers"
-        },
         {
           "command": "petitparser.railroad.pin",
           "when": "activeWebviewPanelId == 'petitparser.railroad' && !petitparser.railroad.pinned"

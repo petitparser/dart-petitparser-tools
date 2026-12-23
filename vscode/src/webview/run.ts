@@ -27,6 +27,7 @@ import {
   buildSynchronizedInputSegments,
   clientXToProgressSvgX,
   findAdjacentOutcomeStepIndex,
+  findBoundaryOutcomeStepIndex,
   findFarthestFailureStepIndex,
   findNearestStepIndexForProgressStep,
   findStepIndexForBacktrack,
@@ -200,17 +201,29 @@ const btnDbgFirst = document.getElementById(
 const btnDbgPrev = document.getElementById('run-dbg-prev') as HTMLButtonElement;
 const btnDbgNext = document.getElementById('run-dbg-next') as HTMLButtonElement;
 const btnDbgLast = document.getElementById('run-dbg-last') as HTMLButtonElement;
+const btnDbgFirstOk = document.getElementById(
+  'run-dbg-first-ok',
+) as HTMLButtonElement;
 const btnDbgPrevOk = document.getElementById(
   'run-dbg-prev-ok',
 ) as HTMLButtonElement;
 const btnDbgNextOk = document.getElementById(
   'run-dbg-next-ok',
 ) as HTMLButtonElement;
+const btnDbgLastOk = document.getElementById(
+  'run-dbg-last-ok',
+) as HTMLButtonElement;
+const btnDbgFirstFail = document.getElementById(
+  'run-dbg-first-fail',
+) as HTMLButtonElement;
 const btnDbgPrevFail = document.getElementById(
   'run-dbg-prev-fail',
 ) as HTMLButtonElement;
 const btnDbgNextFail = document.getElementById(
   'run-dbg-next-fail',
+) as HTMLButtonElement;
+const btnDbgLastFail = document.getElementById(
+  'run-dbg-last-fail',
 ) as HTMLButtonElement;
 const btnDbgFarthestFail = document.getElementById(
   'run-dbg-farthest-fail',
@@ -806,7 +819,7 @@ function updateRunStatus(r: RunResult): void {
         'Unsaved changes detected — Live mode executes saved disk files. Save to refresh.',
       canSaveFile: true,
     });
-  } else if (isLive) {
+  } else {
     renderLiveNotice(null);
   }
 
@@ -2344,14 +2357,22 @@ function updateDebuggerButtons(): void {
   btnDbgPrev.disabled = total === 0 || idx === 0;
   btnDbgNext.disabled = total === 0 || (idx !== null && idx >= total - 1);
   btnDbgLast.disabled = total === 0 || idx === total - 1;
+  const firstOkIdx = findBoundaryOutcomeStepIndex(steps, 'success', 'first');
+  const lastOkIdx = findBoundaryOutcomeStepIndex(steps, 'success', 'last');
+  const firstFailIdx = findBoundaryOutcomeStepIndex(steps, 'failure', 'first');
+  const lastFailIdx = findBoundaryOutcomeStepIndex(steps, 'failure', 'last');
+  btnDbgFirstOk.disabled = firstOkIdx === null || idx === firstOkIdx;
   btnDbgPrevOk.disabled =
     findAdjacentOutcomeStepIndex(steps, idx, 'success', 'prev') === null;
   btnDbgNextOk.disabled =
     findAdjacentOutcomeStepIndex(steps, idx, 'success', 'next') === null;
+  btnDbgLastOk.disabled = lastOkIdx === null || idx === lastOkIdx;
+  btnDbgFirstFail.disabled = firstFailIdx === null || idx === firstFailIdx;
   btnDbgPrevFail.disabled =
     findAdjacentOutcomeStepIndex(steps, idx, 'failure', 'prev') === null;
   btnDbgNextFail.disabled =
     findAdjacentOutcomeStepIndex(steps, idx, 'failure', 'next') === null;
+  btnDbgLastFail.disabled = lastFailIdx === null || idx === lastFailIdx;
   btnDbgFarthestFail.disabled = total === 0;
   btnDbgWorstCliff.disabled = total === 0;
 }
@@ -2548,6 +2569,14 @@ btnDbgLast.addEventListener('click', () => {
   const total = latestResult?.debugSteps?.length ?? 0;
   if (total > 0) setActiveDebugStep(total - 1);
 });
+btnDbgFirstOk.addEventListener('click', () => {
+  const idx = findBoundaryOutcomeStepIndex(
+    latestResult?.debugSteps ?? [],
+    'success',
+    'first',
+  );
+  if (idx !== null) setActiveDebugStep(idx);
+});
 btnDbgPrevOk.addEventListener('click', () => {
   const idx = findAdjacentOutcomeStepIndex(
     latestResult?.debugSteps ?? [],
@@ -2566,6 +2595,22 @@ btnDbgNextOk.addEventListener('click', () => {
   );
   if (idx !== null) setActiveDebugStep(idx);
 });
+btnDbgLastOk.addEventListener('click', () => {
+  const idx = findBoundaryOutcomeStepIndex(
+    latestResult?.debugSteps ?? [],
+    'success',
+    'last',
+  );
+  if (idx !== null) setActiveDebugStep(idx);
+});
+btnDbgFirstFail.addEventListener('click', () => {
+  const idx = findBoundaryOutcomeStepIndex(
+    latestResult?.debugSteps ?? [],
+    'failure',
+    'first',
+  );
+  if (idx !== null) setActiveDebugStep(idx);
+});
 btnDbgPrevFail.addEventListener('click', () => {
   const idx = findAdjacentOutcomeStepIndex(
     latestResult?.debugSteps ?? [],
@@ -2581,6 +2626,14 @@ btnDbgNextFail.addEventListener('click', () => {
     activeDebugStepIndex,
     'failure',
     'next',
+  );
+  if (idx !== null) setActiveDebugStep(idx);
+});
+btnDbgLastFail.addEventListener('click', () => {
+  const idx = findBoundaryOutcomeStepIndex(
+    latestResult?.debugSteps ?? [],
+    'failure',
+    'last',
   );
   if (idx !== null) setActiveDebugStep(idx);
 });

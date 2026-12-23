@@ -35,7 +35,6 @@ import {
   sanitizeLiveFactories,
 } from '../src/livePolicy';
 import {
-  canShowAllRailroadParsers,
   RailroadPanelState,
   reconcileRailroadState,
   resolveRailroadOpenState,
@@ -78,6 +77,7 @@ import {
   buildSynchronizedInputSegments,
   clientXToProgressSvgX,
   findAdjacentOutcomeStepIndex,
+  findBoundaryOutcomeStepIndex,
   findFarthestFailureStepIndex,
   findNearestStepIndexForProgressStep,
   findStepIndexForBacktrack,
@@ -1081,6 +1081,40 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     );
     assert.equal(findAdjacentOutcomeStepIndex([], null, 'success', 'next'), null);
 
+    // First / last boundary exit success and failure (aborted counts as failure)
+    assert.equal(
+      findBoundaryOutcomeStepIndex(sampleSteps, 'success', 'first'),
+      3,
+    );
+    assert.equal(
+      findBoundaryOutcomeStepIndex(sampleSteps, 'success', 'last'),
+      9,
+    );
+    assert.equal(
+      findBoundaryOutcomeStepIndex(sampleSteps, 'failure', 'first'),
+      4,
+    );
+    assert.equal(
+      findBoundaryOutcomeStepIndex(sampleSteps, 'failure', 'last'),
+      4,
+    );
+    assert.equal(
+      findBoundaryOutcomeStepIndex(
+        [
+          { ...sampleSteps[3], index: 0 },
+          { ...sampleSteps[4], index: 1, outcome: 'aborted' },
+        ],
+        'failure',
+        'last',
+      ),
+      1,
+    );
+    assert.equal(findBoundaryOutcomeStepIndex([], 'success', 'first'), null);
+    assert.equal(
+      findBoundaryOutcomeStepIndex([sampleSteps[0]], 'failure', 'last'),
+      null,
+    );
+
     // Diagnose lookup: exact failing exit matching label/stack, fallback nearest
     assert.equal(
       findStepIndexForDiagnose(sampleSteps, {
@@ -1433,6 +1467,15 @@ function bootWebviewBundle(params: {
     if (ariaCheckedMatch) el.setAttribute('aria-checked', ariaCheckedMatch[1]);
     const roleMatch = /\brole="([^"]+)"/.exec(attrs);
     if (roleMatch) el.setAttribute('role', roleMatch[1]);
+    const tabindexMatch = /\btabindex="([^"]+)"/.exec(attrs);
+    if (tabindexMatch) el.setAttribute('tabindex', tabindexMatch[1]);
+    const titleMatch = /\btitle="([^"]+)"/.exec(attrs);
+    if (titleMatch) {
+      el.title = titleMatch[1];
+      el.setAttribute('title', titleMatch[1]);
+    }
+    const ariaLabelMatch = /\baria-label="([^"]+)"/.exec(attrs);
+    if (ariaLabelMatch) el.setAttribute('aria-label', ariaLabelMatch[1]);
     byId.set(el.id, el);
   }
 
@@ -1708,14 +1751,13 @@ describe('Run location formatting, sortable table helpers, and package.json edit
       'Dependencies',
     );
 
-    // Railroad: all/single icon + Pin/Unpin icon in navigation, export in dropdown
-    assert.equal(commands.get('petitparser.railroad.showAllParsers')?.icon, '$(list-flat)');
-    assert.equal(commands.get('petitparser.railroad.showSingleParser')?.icon, '$(list-selection)');
+    // Railroad: Pin/Unpin icon in navigation, export in dropdown (single/all toggle removed)
+    assert.equal(commands.has('petitparser.railroad.showAllParsers'), false);
+    assert.equal(commands.has('petitparser.railroad.showSingleParser'), false);
     assert.equal(commands.get('petitparser.railroad.pin')?.icon, '$(pin)');
     assert.equal(commands.get('petitparser.railroad.pin')?.title, 'Pin');
     assert.equal(commands.get('petitparser.railroad.unpin')?.icon, '$(pinned)');
     assert.equal(commands.get('petitparser.railroad.unpin')?.title, 'Unpin');
-    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.showAllParsers' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.pin' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.exportSvg' && !m.group?.startsWith('navigation')));
 
@@ -2092,25 +2134,45 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       labeledOnly: false,
     });
 
+    // Trace root expands horizontally for deep nesting and trace container is keyboard-scrollable
+    assert.ok(html.includes('width: max-content;'));
+    assert.ok(html.includes('min-width: 100%;'));
+    assert.equal(env.byId.get('run-content-trace')?.getAttribute('tabindex'), '0');
+
     // Switch to Debug tab: flat controls + status icon & stack directly below (no progress SVG or orange note),
-    // Prev/Next Success/Failure icons, tooltips on all controls, and NEVER posts debugStepChanged/debugClear!
+    // First/Prev/Next/Last Success/Failure icons, tooltips on all controls, and NEVER posts debugStepChanged/debugClear!
+    assert.equal(env.byId.get('run-dbg-first-ok')?.title, 'First success');
+    assert.equal(env.byId.get('run-dbg-last-ok')?.title, 'Last success');
+    assert.equal(env.byId.get('run-dbg-first-fail')?.title, 'First failure');
+    assert.equal(env.byId.get('run-dbg-last-fail')?.title, 'Last failure');
     const postedBeforeDebug = env.postedMessages.length;
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
     assert.equal(env.byId.get('run-dbg-controls')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-body')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-first-ok')?.disabled, false);
     assert.equal(env.byId.get('run-dbg-next-ok')?.disabled, false);
+    assert.equal(env.byId.get('run-dbg-last-ok')?.disabled, false);
     assert.equal(env.byId.get('run-dbg-prev-ok')?.disabled, true);
+    assert.equal(env.byId.get('run-dbg-first-fail')?.disabled, true);
     assert.equal(env.byId.get('run-dbg-next-fail')?.disabled, true);
+    assert.equal(env.byId.get('run-dbg-last-fail')?.disabled, true);
     assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-row-actions') !== null);
     assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-status-icon') !== null);
     assert.ok(env.byId.get('run-dbg-stack')?.textContent.includes('Stack:'));
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
     // Debug tab highlights active step cleanly without bleeding Backtrack heatmap
     assert.equal(backdrop.querySelector('.pp-heat-2'), null);
-    // Clicking Next Success advances to step 1 without jumping into code editor
-    env.byId.get('run-dbg-next-ok')!.dispatch('click');
+    // Clicking Last Success advances to step 1 and disables First/Last Success (only 1 success step)
+    env.byId.get('run-dbg-last-ok')!.dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
+    assert.equal(env.byId.get('run-dbg-first-ok')?.disabled, true);
+    assert.equal(env.byId.get('run-dbg-last-ok')?.disabled, true);
+    // Jump back to step 0 and verify First Success also lands on step 1
+    env.byId.get('run-dbg-first')!.dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('1 / 2'));
+    env.byId.get('run-dbg-first-ok')!.dispatch('click');
     assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
     assert.equal(env.postedMessages.length, postedBeforeDebug);
     assert.equal(
@@ -2674,6 +2736,64 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       .querySelectorAll('.pp-bar-ok');
     assert.ok(tinyBars.length === 2);
     assert.ok(Number.parseFloat(tinyBars[1].getAttribute('width') ?? '0') >= 1.5);
+
+    // Explicit Live mode switch shows ineligible notice, and a subsequent Static result clears it
+    env.sendMessage({
+      type: 'modeNotice',
+      mode: 'static',
+      labeledOnly: false,
+      notice: {
+        kind: 'ineligible',
+        reasonKind: 'private_parser',
+        message: "Private parser '_replaceTemplateParser' cannot be imported.",
+        canConfigureFactory: true,
+      },
+    });
+    const liveNotice = env.byId.get('run-live-notice')!;
+    assert.equal(liveNotice.hidden, false);
+    assert.ok(liveNotice.textContent.includes('_replaceTemplateParser'));
+    assert.ok(liveNotice.textContent.includes('Configure Factory...'));
+
+    env.sendMessage({
+      type: 'result',
+      state: {
+        filePath: '/repo/regex_replace.dart',
+        parserName: '_replaceTemplateParser',
+        mode: 'static',
+        labeledOnly: false,
+        pinned: false,
+        input: 'hello',
+      },
+      result: {
+        mode: 'static',
+        targetLabel: '_replaceTemplateParser',
+        inputLength: 5,
+        isSuccess: true,
+        isFullMatch: true,
+        matchedPosition: 5,
+        trailingLength: 0,
+        abortedByStepBudget: false,
+        totalSteps: 1,
+        optimized: false,
+        labeledOnly: false,
+        hasLabeledParsers: false,
+        hasOpaque: false,
+        skippedActionKinds: [],
+        fatalErrors: [],
+        trace: [],
+        traceTruncated: false,
+        diagnose: [],
+        profile: [],
+        backtrackHotspots: [],
+        heatmap: [],
+        progress: [],
+        progressSvg: '',
+        debugSteps: [],
+        debugStepsTruncated: false,
+        debugSpans: [],
+      },
+    });
+    assert.equal(liveNotice.hidden, true);
   });
 
   it('dist/webview/run.js migrates persisted legacy progress tab to debug tab', () => {
@@ -2715,7 +2835,6 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         filePath: '/repo/calc.dart',
         grammarName: 'CalcGrammar',
         ruleName: 'expr',
-        allRules: false,
         pinned: false,
       },
       railroad: {
@@ -2732,24 +2851,25 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     env.sendMessage({ type: 'resetZoom' });
     assert.equal(renderedSvg?.style.width, '2000px');
 
-    // Multi-grammar highlightParser matches both data-grammar and data-rule
+    // Multi-grammar highlightParser matches both data-grammar and data-rule,
+    // and standalone parserName matches data-standalone.
     env.sendMessage({
       type: 'data',
       state: {
         filePath: '/repo/multi.dart',
-        allRules: true,
         pinned: false,
       },
       railroad: {
         targetKind: 'file',
         allRules: true,
         svg:
-          '<svg viewBox="0 0 400 200">' +
+          '<svg viewBox="0 0 400 260">' +
           '<g class="pp-rr-rule-section" data-grammar="GrammarA" data-rule="start"><text class="pp-rr-rule-title" data-grammar="GrammarA" data-rule="start">GrammarA.start</text></g>' +
           '<g class="pp-rr-rule-section" data-grammar="GrammarB" data-rule="start"><text class="pp-rr-rule-title" data-grammar="GrammarB" data-rule="start">GrammarB.start</text></g>' +
+          '<g class="pp-rr-rule-section" data-standalone="extra"><text class="pp-rr-rule-title">extra</text></g>' +
           '</svg>',
         width: 400,
-        height: 200,
+        height: 260,
         originSpans: {},
       },
     });
@@ -2760,16 +2880,29 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       state: {
         filePath: '/repo/multi.dart',
         ruleName: 'start',
-        allRules: true,
         pinned: false,
       },
     });
     const sections = env.byId
       .get('canvas-railroad')!
       .querySelectorAll('g.pp-rr-rule-section');
-    assert.equal(sections.length, 2);
+    assert.equal(sections.length, 3);
     assert.equal(sections[0].classList.contains('pp-active-rule'), false);
     assert.equal(sections[1].classList.contains('pp-active-rule'), true);
+    assert.equal(sections[2].classList.contains('pp-active-rule'), false);
+
+    env.sendMessage({
+      type: 'highlightParser',
+      parserName: 'extra',
+      state: {
+        filePath: '/repo/multi.dart',
+        parserName: 'extra',
+        pinned: false,
+      },
+    });
+    assert.equal(sections[0].classList.contains('pp-active-rule'), false);
+    assert.equal(sections[1].classList.contains('pp-active-rule'), false);
+    assert.equal(sections[2].classList.contains('pp-active-rule'), true);
 
     // Clicking a qualified grammar title includes grammarName in jumpToParser
     env.byId.get('canvas-railroad')!.dispatch('click', {
@@ -3135,7 +3268,6 @@ describe('ParsersTreeView workspace file helpers', () => {
 describe('railroadCore state transitions', () => {
   const baseState: RailroadPanelState = {
     filePath: '/repo/lib/calc.dart',
-    allRules: false,
     pinned: false,
   };
 
@@ -3201,7 +3333,7 @@ describe('railroadCore state transitions', () => {
     ],
   };
 
-  it('opens all rules for file and grammar targets and single parser for rules or standalones', () => {
+  it('always resolves to full grammar or file views while tracking the highlighted target', () => {
     const fileState = resolveRailroadOpenState(baseState, {
       filePath: '/repo/lib/multi.dart',
     });
@@ -3210,7 +3342,6 @@ describe('railroadCore state transitions', () => {
       grammarName: undefined,
       ruleName: undefined,
       parserName: undefined,
-      allRules: true,
       pinned: false,
     });
 
@@ -3223,7 +3354,6 @@ describe('railroadCore state transitions', () => {
       grammarName: 'GrammarA',
       ruleName: undefined,
       parserName: undefined,
-      allRules: true,
       pinned: false,
     });
 
@@ -3237,7 +3367,6 @@ describe('railroadCore state transitions', () => {
       grammarName: 'GrammarA',
       ruleName: 'item',
       parserName: undefined,
-      allRules: false,
       pinned: false,
     });
 
@@ -3250,30 +3379,35 @@ describe('railroadCore state transitions', () => {
       grammarName: undefined,
       ruleName: undefined,
       parserName: 'extra',
-      allRules: false,
       pinned: false,
     });
   });
 
-  it('preserves file-wide and grammar-wide allRules views during reconciliation', () => {
+  it('preserves full grammar and file views during reconciliation and clears removed targets', () => {
     const fileReconciled = reconcileRailroadState(
-      { filePath: '/repo/lib/multi.dart', allRules: true, pinned: false },
+      { filePath: '/repo/lib/multi.dart', ruleName: 'item', pinned: false },
       multiInspect,
     );
-    assert.equal(fileReconciled.allRules, true);
     assert.equal(fileReconciled.grammarName, undefined);
-    assert.equal(fileReconciled.ruleName, undefined);
+    assert.equal(fileReconciled.ruleName, 'item');
+    assert.equal(fileReconciled.parserName, undefined);
+
+    const fileStandaloneReconciled = reconcileRailroadState(
+      { filePath: '/repo/lib/multi.dart', parserName: 'extra', pinned: false },
+      multiInspect,
+    );
+    assert.equal(fileStandaloneReconciled.grammarName, undefined);
+    assert.equal(fileStandaloneReconciled.parserName, 'extra');
 
     const grammarReconciled = reconcileRailroadState(
       {
         filePath: '/repo/lib/multi.dart',
         grammarName: 'GrammarA',
-        allRules: true,
+        ruleName: 'removedRule',
         pinned: false,
       },
       multiInspect,
     );
-    assert.equal(grammarReconciled.allRules, true);
     assert.equal(grammarReconciled.grammarName, 'GrammarA');
     assert.equal(grammarReconciled.ruleName, undefined);
 
@@ -3281,66 +3415,20 @@ describe('railroadCore state transitions', () => {
       {
         filePath: '/repo/lib/multi.dart',
         grammarName: 'RemovedGrammar',
-        allRules: true,
+        ruleName: 'start',
         pinned: false,
       },
       multiInspect,
     );
-    assert.equal(missingGrammarReconciled.allRules, true);
     assert.equal(missingGrammarReconciled.grammarName, undefined);
     assert.equal(missingGrammarReconciled.ruleName, undefined);
+    assert.equal(missingGrammarReconciled.parserName, undefined);
 
-    const singleFromFile = reconcileRailroadState(
-      { filePath: '/repo/lib/multi.dart', allRules: false, pinned: false },
+    const missingStandaloneReconciled = reconcileRailroadState(
+      { filePath: '/repo/lib/multi.dart', parserName: 'gone', pinned: false },
       multiInspect,
     );
-    assert.equal(singleFromFile.grammarName, 'GrammarA');
-    assert.equal(singleFromFile.ruleName, 'start');
-  });
-
-  it('enables all-parsers toggle appropriately for standalone and multi-parser files', () => {
-    assert.equal(
-      canShowAllRailroadParsers(
-        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
-        multiInspect,
-      ),
-      true,
-    );
-
-    const singleStandaloneInspect: InspectGrammarResult = {
-      ...multiInspect,
-      grammars: [],
-    };
-    assert.equal(
-      canShowAllRailroadParsers(
-        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
-        singleStandaloneInspect,
-      ),
-      false,
-    );
-
-    const twoStandaloneInspect: InspectGrammarResult = {
-      ...multiInspect,
-      grammars: [],
-      standaloneParsers: [
-        ...multiInspect.standaloneParsers,
-        {
-          name: 'second',
-          kind: 'topLevelVariable',
-          filePath: '/repo/lib/multi.dart',
-          span: { filePath: '/repo/lib/multi.dart', offset: 300, length: 6 },
-          nodeCount: 1,
-          hasOpaque: false,
-          skippedActionKinds: [],
-        },
-      ],
-    };
-    assert.equal(
-      canShowAllRailroadParsers(
-        { filePath: '/repo/lib/multi.dart', parserName: 'extra', allRules: false, pinned: false },
-        twoStandaloneInspect,
-      ),
-      true,
-    );
+    assert.equal(missingStandaloneReconciled.grammarName, undefined);
+    assert.equal(missingStandaloneReconciled.parserName, undefined);
   });
 });

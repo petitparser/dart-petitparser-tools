@@ -252,6 +252,7 @@ export class RunPanelManager implements vscode.Disposable {
       void this.panel.webview.postMessage({
         type: 'modeNotice',
         mode: this.state.mode,
+        labeledOnly: this.state.labeledOnly,
         notice: null,
       });
       this.state = {
@@ -286,6 +287,7 @@ export class RunPanelManager implements vscode.Disposable {
     void this.panel.webview.postMessage({
       type: 'modeNotice',
       mode: this.state.mode,
+      labeledOnly: this.state.labeledOnly,
       notice: null,
     });
     this.state = {
@@ -783,12 +785,7 @@ export class RunPanelManager implements vscode.Disposable {
           type: 'modeNotice',
           mode: 'static',
           labeledOnly: this.state.labeledOnly,
-          notice: {
-            kind:
-              access.status === 'blocked_untrusted' ? 'untrusted' : 'opt_in',
-            message: access.message,
-            canManageTrust: access.status === 'blocked_untrusted',
-          },
+          notice: null,
         });
       }
     }
@@ -817,17 +814,7 @@ export class RunPanelManager implements vscode.Disposable {
             type: 'modeNotice',
             mode: 'static',
             labeledOnly: this.state.labeledOnly,
-            notice: {
-              kind: 'ineligible',
-              reasonKind: eligibility.reasonKind,
-              message:
-                eligibility.message ??
-                'Selected target is not eligible for Live mode; switched to Static mode.',
-              canConfigureFactory: canConfigureFactoryForReason(
-                eligibility.reasonKind,
-              ),
-              canSaveFile: eligibility.reasonKind === 'unsaved_file',
-            },
+            notice: null,
           });
           await this.executeRun();
           return;

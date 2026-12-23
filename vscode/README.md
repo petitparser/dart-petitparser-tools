@@ -19,7 +19,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
   - **Parser Inspector (Cursor-Synced, Pinnable):** Automatically updates as the cursor moves across Dart parsers to display top-level properties (**Name**, **Type**, **Nullable**, **Recursion**, **Reachable**, **Fidelity**), followed by four collapsed-by-default groups (**First consumers**, **Following consumers**, **Incoming references**, and **Outgoing references**) with one-click navigation and a **Pin** toggle.
 - **Separate Railroad & Dependencies Webviews (`ViewColumn.Beside`):**
   - Both panels default to **100% zoom** (with cursor-anchored pan/zoom and click-to-reset 100%) and **follow editor/sidebar selection automatically** across files, grammars, and parsers, with a **Pin** toggle in the toolbar to lock onto the current target.
-  - **Railroad:** Minimal toolbar with **All parsers**, **Pin**, and **Export SVG**, plus bidirectional click-to-jump to Dart source spans.
+  - **Railroad:** Always renders the full grammar/file diagram with a minimal toolbar (**Pin** and **Export SVG**), plus bidirectional click-to-jump to Dart source spans.
   - **Dependencies:** Minimal toolbar with **Layout** (`Layered`, `Stress`, `Tree`, `Radial`), **Focus** (`All parsers`, `±1 hop`, `±2 hops`), **Pin**, and **Exports** (`Export SVG`, `Export DOT`, `Export Mermaid`), with Tarjan SCC cycle highlighting and click-to-jump navigation.
 - **Dual-Mode Run Webview (`ViewColumn.Beside`):**
   - **Static mode (default):** Safe zero-arbitrary-code-execution mode powered by `petitparser_ide_server`'s cancelable worker `Isolate`, with `OpaqueParser` and skipped runtime action notes surfaced in the **Static** button tooltip.

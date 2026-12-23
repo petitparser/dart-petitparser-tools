@@ -557,6 +557,15 @@ void main() {
       final valueTree = liveEven['valueTree'] as Map<String, Object?>;
       check(valueTree['type']).equals('SumExpr');
       check(valueTree['summary'] as String).contains('total: 12');
+      final sumChildren = (valueTree['children'] as List)
+          .cast<Map<String, Object?>>();
+      final termsNode = sumChildren.firstWhere((c) => c['key'] == 'terms');
+      check(termsNode['type'] as String).contains('List');
+      final termsChildren = (termsNode['children'] as List)
+          .cast<Map<String, Object?>>();
+      check(termsChildren.map((c) => c['summary']).toList())
+          .deepEquals(['2', '4', '6']);
+      check(sumChildren.map((c) => c['key']).toList()).deepEquals(['terms']);
 
       // Captured user print() output ONCE (Stage 3 clean timing pass must not duplicate prints!).
       final printed = (liveEven['printedLines'] as List).cast<String>();
@@ -1543,5 +1552,100 @@ class ZeroArgPlainParser {
       check(zeroExpr['isSuccess']).equals(true);
       check(zeroExpr['valuePreview']).equals('99');
     });
+
+    test(
+      'Live Mode valueTree inspects Dart object fields via dart:mirrors',
+      () async {
+        final astFile = p.join(
+          pkgDir.path,
+          'lib',
+          'ast_inspector_grammar.dart',
+        );
+        File(astFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+enum AstKind { atom, node }
+
+mixin AstMeta {
+  String tag = 'meta';
+}
+
+abstract class AstBase {
+  AstBase(this.id);
+  final int id;
+}
+
+class AstNode extends AstBase with AstMeta {
+  AstNode(super.id, this.kind, this.child, this._secret);
+
+  final AstKind kind;
+  final AstNode? child;
+  final String _secret;
+  AstNode? parent;
+  late String lazyNote;
+}
+
+class AstInspectorGrammar extends GrammarDefinition<AstNode> {
+  @override
+  Parser<AstNode> start() => string('ok').map((_) {
+    final child = AstNode(2, AstKind.atom, null, 'inner');
+    final root = AstNode(1, AstKind.node, child, 'top');
+    child.parent = root;
+    return root;
+  });
+}
+''');
+
+        final service = PetitParserIdeService();
+        addTearDown(service.dispose);
+
+        final result = await service.runParser(
+          filePath: astFile,
+          grammarName: 'AstInspectorGrammar',
+          input: 'ok',
+          mode: 'live',
+          allowLive: true,
+        );
+        check(result['isSuccess']).equals(true);
+        final tree = result['valueTree'] as Map<String, Object?>;
+        check(tree['type']).equals('AstNode');
+        check(tree['summary']).equals('(7 fields)');
+
+        final children = (tree['children'] as List)
+            .cast<Map<String, Object?>>();
+        final keys = children.map((c) => c['key']).toList();
+        // Public fields (including mixin & superclass) appear before private fields.
+        check(keys.indexOf('_secret')).equals(keys.length - 1);
+        check(keys).contains('id');
+        check(keys).contains('tag');
+        check(keys).contains('kind');
+        check(keys).contains('child');
+        check(keys).contains('parent');
+        check(keys).contains('lazyNote');
+
+        // Enum renders as a leaf with enum .name and no children.
+        final kindNode = children.firstWhere((c) => c['key'] == 'kind');
+        check(kindNode['type']).equals('AstKind');
+        check(kindNode['summary']).equals('node');
+        check(kindNode['children']).isNull;
+
+        // Uninitialized late field degrades safely without crashing.
+        final lazyNode = children.firstWhere((c) => c['key'] == 'lazyNote');
+        check(lazyNode['type']).equals('LateError');
+        check(lazyNode['summary']).equals('<uninitialized>');
+
+        // Nested object expands recursively and handles cycles cleanly.
+        final childNode = children.firstWhere((c) => c['key'] == 'child');
+        check(childNode['type']).equals('AstNode');
+        final childFields = (childNode['children'] as List)
+            .cast<Map<String, Object?>>();
+        final parentRef = childFields.firstWhere((c) => c['key'] == 'parent');
+        check(parentRef['summary']).equals('(cyclic reference)');
+        final childSecret = childFields.firstWhere(
+          (c) => c['key'] == '_secret',
+        );
+        check(childSecret['summary']).equals('"inner"');
+      },
+    );
   });
 }

@@ -545,7 +545,7 @@ pre.pp-result-value-fill {
 .pp-trace-list {
   list-style: none;
   margin: 0;
-  padding-left: 10px;
+  padding-left: 5px;
   margin-left: 9px;
   border-left: 1px solid var(--pp-grid);
   min-width: 0;
@@ -554,8 +554,8 @@ pre.pp-result-value-fill {
   padding-left: 0;
   margin-left: 0;
   border-left: 0;
-  width: 100%;
-  min-width: 0;
+  min-width: 100%;
+  width: max-content;
 }
 .pp-trace-list > li {
   min-width: 0;
@@ -627,6 +627,18 @@ pre.pp-result-value-fill {
 }
 .pp-trace-row > .pp-row-actions {
   margin-inline-start: auto;
+  position: sticky;
+  right: 4px;
+  padding-left: 4px;
+  border-radius: 3px;
+}
+.pp-trace-row:hover > .pp-row-actions,
+.pp-trace-row:focus-within > .pp-row-actions {
+  background: color-mix(in srgb, var(--pp-fg) 6%, var(--pp-surface-bg));
+}
+.pp-trace-row-active > .pp-row-actions,
+.pp-trace-row-active:hover > .pp-row-actions {
+  background: color-mix(in srgb, var(--pp-accent) 18%, var(--pp-surface-bg));
 }
 .pp-trace-row:hover .pp-row-actions,
 .pp-trace-row:focus-within .pp-row-actions,
@@ -723,7 +735,8 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   font-size: 11px;
   color: var(--pp-muted-fg);
   font-variant-numeric: tabular-nums;
-  flex: 1 1 0;
+  flex: 0 1 auto;
+  max-width: 64ch;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1030,17 +1043,30 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v9"/><path d="M3.5 3.5 9 8l-5.5 4.5z" fill="currentColor"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
+        <button type="button" id="run-dbg-first-ok" class="pp-icon-btn pp-icon-btn-ok" title="First success" aria-label="First success">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5v9"/><path d="M6.5 4.5 4 8l2.5 3.5"/><path d="M8.5 8.5l2 2 3.5-4.5"/></svg>
+        </button>
         <button type="button" id="run-dbg-prev-ok" class="pp-icon-btn pp-icon-btn-ok" title="Previous success" aria-label="Previous success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M7.5 8.5l2 2 4-4.5"/></svg>
         </button>
         <button type="button" id="run-dbg-next-ok" class="pp-icon-btn pp-icon-btn-ok" title="Next success" aria-label="Next success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5l2 2 4-4.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
         </button>
+        <button type="button" id="run-dbg-last-ok" class="pp-icon-btn pp-icon-btn-ok" title="Last success" aria-label="Last success">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5l2 2 3.5-4.5"/><path d="M9.5 4.5 12 8l-2.5 3.5"/><path d="M14 3.5v9"/></svg>
+        </button>
+        <span class="pp-dbg-sep" aria-hidden="true"></span>
+        <button type="button" id="run-dbg-first-fail" class="pp-icon-btn pp-icon-btn-fail" title="First failure" aria-label="First failure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5v9"/><path d="M6.5 4.5 4 8l2.5 3.5"/><path d="M9 5.5l4.5 5 M13.5 5.5L9 10.5"/></svg>
+        </button>
         <button type="button" id="run-dbg-prev-fail" class="pp-icon-btn pp-icon-btn-fail" title="Previous failure" aria-label="Previous failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M8.5 5.5l4.5 5 M13 5.5l-4.5 5"/></svg>
         </button>
         <button type="button" id="run-dbg-next-fail" class="pp-icon-btn pp-icon-btn-fail" title="Next failure" aria-label="Next failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5 5 M7.5 5.5L3 10.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
+        </button>
+        <button type="button" id="run-dbg-last-fail" class="pp-icon-btn pp-icon-btn-fail" title="Last failure" aria-label="Last failure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5l4.5 5 M7 5.5l-4.5 5"/><path d="M9.5 4.5 12 8l-2.5 3.5"/><path d="M14 3.5v9"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
         <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Farthest failure" aria-label="Farthest failure">
@@ -1072,7 +1098,7 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
       <button type="button" id="run-trace-collapse" title="Collapse all trace nodes">Collapse all</button>
       <span id="run-trace-count" class="pp-sub-count"></span>
     </div>
-    <div class="pp-panel-scroll" id="run-content-trace"></div>
+    <div class="pp-panel-scroll" id="run-content-trace" tabindex="0" role="region" aria-label="Execution trace"></div>
   </div>
 
   <div role="tabpanel" id="run-panel-diagnose" aria-labelledby="run-tab-diagnose" hidden>

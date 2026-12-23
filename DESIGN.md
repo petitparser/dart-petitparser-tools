@@ -285,7 +285,7 @@ The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Prob
 Splitting **Railroad** (`railroadPanel.ts`) and **Dependencies** (`dependenciesPanel.ts`) into independent Webviews allows viewing diagrams side-by-side and keeps each toolbar minimal:
 
 - **Shared Canvas & Selection Behavior:** Both panels default to **100% zoom** (with cursor-anchored `Ctrl/Cmd+Wheel` zoom, 4 px drag-to-pan with capture-phase click suppression, click-to-reset `100%`, and strict nonce-based CSP + `--vscode-*` theme bindings). Both **automatically follow editor and sidebar selection** across files, grammars, and parsers, with a **Pin** toggle in the toolbar to lock the current target.
-- **Railroad Webview:** Minimal toolbar with **All parsers**, **Pin**, and **Export SVG**, plus bidirectional click-to-jump on non-terminal boxes (`data-rule`) and combinator expressions (`data-origin-id`).
+- **Railroad Webview:** Always renders the full grammar/file diagram with a minimal toolbar (**Pin** and **Export SVG**), plus bidirectional click-to-jump on non-terminal boxes (`data-rule`) and combinator expressions (`data-origin-id`).
 - **Dependencies Webview:** Minimal toolbar with **Layout** (`Layered`, `Stress`, `Tree`, `Radial`), **Focus** (`All parsers`, `±1 hop`, `±2 hops`), **Pin**, and **Exports** (`Export SVG`, `Export DOT`, `Export Mermaid`), with Tarjan SCC cycle highlighting and click-to-jump navigation.
 
 ### 5.3 Dual-Mode Run Webview & Two-Level Parser Debugger (`runPanel.ts`)

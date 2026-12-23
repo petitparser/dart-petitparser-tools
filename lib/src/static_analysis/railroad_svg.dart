@@ -336,6 +336,7 @@ abstract final class RailroadSvgRenderer {
           title: title,
           parser: standalone.parser,
           titleSpan: standalone.origin,
+          standaloneName: title,
         ),
       );
     }
@@ -420,7 +421,12 @@ abstract final class RailroadSvgRenderer {
       final ruleAttr = section.ruleName != null
           ? ' data-rule="${_esc(section.ruleName!)}"'
           : '';
-      buf.writeln('<g class="pp-rr-rule-section"$grammarAttr$ruleAttr>');
+      final standaloneAttr = section.standaloneName != null
+          ? ' data-standalone="${_esc(section.standaloneName!)}"'
+          : '';
+      buf.writeln(
+        '<g class="pp-rr-rule-section"$grammarAttr$ruleAttr$standaloneAttr>',
+      );
       buf.writeln(
         '<text class="pp-rr-rule-title"$grammarAttr$ruleAttr$titleOriginAttr '
         'x="${_fmt(_padding)}" y="${_fmt(y + 13)}">${_esc(section.title)}</text>',
@@ -519,6 +525,7 @@ final class _RailroadSection {
     required this.titleSpan,
     this.grammarName,
     this.ruleName,
+    this.standaloneName,
   });
 
   final String title;
@@ -526,6 +533,7 @@ final class _RailroadSection {
   final AstSpan? titleSpan;
   final String? grammarName;
   final String? ruleName;
+  final String? standaloneName;
 }
 
 final class _Box {

@@ -61,7 +61,7 @@ final class LiveRunnerPool {
   final Duration defaultTimeout;
 
   static const String _protocolPrefix = '__PP_LIVE__:';
-  static const int _templateVersion = 5;
+  static const int _templateVersion = 6;
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
@@ -848,6 +848,7 @@ String _generateHarnessSource({
 import 'dart:async' as _pp_async;
 import 'dart:convert' as _pp_convert;
 import 'dart:io' as _pp_io;
+import 'dart:mirrors' as _pp_mirrors;
 import 'dart:math' as _pp_math;
 
 import 'package:petitparser/petitparser.dart' as _pp;
@@ -1946,7 +1947,82 @@ List<Map<String, Object?>> _downsampleProgress(
 
 Map<String, Object?> _buildValueTree(Object? value) {
   final seen = Set<Object>.identity();
-  var budget = 200;
+  var budget = 400;
+
+  Map<String, Object?>? inspectObjectFields(
+    Object val,
+    int depth,
+    Map<String, Object?> Function(Object? val, int depth, {String? key})
+    visitChild,
+  ) {
+    final publicEntries = <({String name, Symbol symbol})>[];
+    final privateEntries = <({String name, Symbol symbol})>[];
+    final seenNames = <String>{};
+    _pp_mirrors.InstanceMirror im;
+    try {
+      im = _pp_mirrors.reflect(val);
+      _pp_mirrors.ClassMirror? cm = im.type;
+      while (cm != null && cm.reflectedType != Object) {
+        final mixin = cm.mixin;
+        for (final entry in mixin.declarations.entries) {
+          final decl = entry.value;
+          if (decl is _pp_mirrors.VariableMirror && !decl.isStatic) {
+            final name = _pp_mirrors.MirrorSystem.getName(decl.simpleName);
+            if (!seenNames.add(name)) continue;
+            if (decl.isPrivate) {
+              privateEntries.add((name: name, symbol: decl.simpleName));
+            } else {
+              publicEntries.add((name: name, symbol: decl.simpleName));
+            }
+          }
+        }
+        cm = cm.superclass;
+      }
+    } catch (_) {
+      return null;
+    }
+
+    final ordered = [...publicEntries, ...privateEntries];
+    if (ordered.isEmpty) return null;
+
+    const maxFields = 40;
+    final truncated = ordered.length > maxFields;
+    final shown = truncated ? ordered.take(maxFields) : ordered;
+    final children = <Map<String, Object?>>[];
+    for (final field in shown) {
+      if (budget <= 0) break;
+      budget--;
+      try {
+        final fieldValue = im.getField(field.symbol).reflectee;
+        children.add(visitChild(fieldValue, depth + 1, key: field.name));
+      } catch (e) {
+        final errorType = _cleanTypeName(e.runtimeType.toString());
+        final isLate = e is Error && errorType == 'LateError';
+        children.add(<String, Object?>{
+          'key': field.name,
+          'type': errorType,
+          'summary': isLate ? '<uninitialized>' : '<error>',
+        });
+      }
+    }
+    if (truncated) {
+      children.add(<String, Object?>{
+        'type': '...',
+        'summary': '(more fields truncated)',
+      });
+    }
+
+    final rawSummary = _safeToString(val);
+    final defaultSummary = "Instance of '\${val.runtimeType}'";
+    final summary = rawSummary == defaultSummary
+        ? '(\${children.length} \${children.length == 1 ? 'field' : 'fields'})'
+        : _truncate(rawSummary, 160);
+    return <String, Object?>{
+      'type': _cleanTypeName(val.runtimeType.toString()),
+      'summary': summary,
+      'children': children,
+    };
+  }
 
   Map<String, Object?> visit(Object? val, int depth, {String? key}) {
     if (val == null) {
@@ -1970,7 +2046,28 @@ Map<String, Object?> _buildValueTree(Object? value) {
         'summary': _pp_convert.jsonEncode(_truncate(val, 160)),
       };
     }
-    if (depth >= 6 || budget <= 0) {
+    if (val is Enum) {
+      return <String, Object?>{
+        if (key != null) 'key': key,
+        'type': _cleanTypeName(val.runtimeType.toString()),
+        'summary': val.name,
+      };
+    }
+    if (val is DateTime ||
+        val is Duration ||
+        val is Uri ||
+        val is RegExp ||
+        val is BigInt ||
+        val is Symbol ||
+        val is Type ||
+        val is Function) {
+      return <String, Object?>{
+        if (key != null) 'key': key,
+        'type': _cleanTypeName(val.runtimeType.toString()),
+        'summary': _truncate(_safeToString(val), 160),
+      };
+    }
+    if (depth >= 8 || budget <= 0) {
       return <String, Object?>{
         if (key != null) 'key': key,
         'type': _cleanTypeName(val.runtimeType.toString()),
@@ -2082,6 +2179,13 @@ Map<String, Object?> _buildValueTree(Object? value) {
           'type': _cleanTypeName(val.runtimeType.toString()),
           'summary': '{\${val.length} entries}',
           'children': children,
+        };
+      }
+      final inspected = inspectObjectFields(val, depth, visit);
+      if (inspected != null) {
+        return <String, Object?>{
+          if (key != null) 'key': key,
+          ...inspected,
         };
       }
       return <String, Object?>{

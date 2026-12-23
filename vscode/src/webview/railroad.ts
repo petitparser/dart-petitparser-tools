@@ -19,7 +19,6 @@ interface HostStateSnapshot {
   grammarName?: string;
   ruleName?: string;
   parserName?: string;
-  allRules: boolean;
   pinned: boolean;
 }
 
@@ -29,8 +28,9 @@ type HostMessage =
   | { type: 'error'; state: HostStateSnapshot; message: string }
   | {
       type: 'highlightParser';
-      ruleName: string;
+      ruleName?: string;
       grammarName?: string;
+      parserName?: string;
       state: HostStateSnapshot;
     }
   | { type: 'resetZoom' };
@@ -86,22 +86,29 @@ canvasRailroad.addEventListener('click', (e) => {
 });
 
 function highlightActiveParserInAllSvg(
-  ruleName: string,
+  ruleName?: string,
   grammarName?: string,
+  parserName?: string,
 ): void {
   const prev = canvasRailroad.querySelectorAll('.pp-active-rule');
   for (const el of Array.from(prev)) {
     el.classList.remove('pp-active-rule');
   }
+  if (!ruleName && !parserName) return;
   const sections = canvasRailroad.querySelectorAll<SVGGElement>(
     'g.pp-rr-rule-section',
   );
   for (const section of Array.from(sections)) {
-    const sectionGrammar = section.getAttribute('data-grammar');
-    if (
+    const matchesRule =
+      Boolean(ruleName) &&
       section.getAttribute('data-rule') === ruleName &&
-      (!grammarName || !sectionGrammar || sectionGrammar === grammarName)
-    ) {
+      (!grammarName ||
+        !section.getAttribute('data-grammar') ||
+        section.getAttribute('data-grammar') === grammarName);
+    const matchesStandalone =
+      Boolean(parserName) &&
+      section.getAttribute('data-standalone') === parserName;
+    if (matchesRule || matchesStandalone) {
       section.classList.add('pp-active-rule');
       scrollElementInCanvas(canvasRailroad, section, 'left-aligned');
       break;
@@ -130,7 +137,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 
   if (msg.type === 'highlightParser') {
-    highlightActiveParserInAllSvg(msg.ruleName, msg.grammarName);
+    highlightActiveParserInAllSvg(
+      msg.ruleName,
+      msg.grammarName,
+      msg.parserName,
+    );
     return;
   }
 
@@ -140,8 +151,12 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     const svg = parseSafeSvgElement(msg.railroad.svg);
     // Default zoom is 100% (no auto-fit).
     railroadCanvas.setSvg(svg, { fit: false });
-    if (msg.state.allRules && msg.state.ruleName) {
-      highlightActiveParserInAllSvg(msg.state.ruleName, msg.state.grammarName);
+    if (msg.state.ruleName || msg.state.parserName) {
+      highlightActiveParserInAllSvg(
+        msg.state.ruleName,
+        msg.state.grammarName,
+        msg.state.parserName,
+      );
     } else {
       canvasRailroad.scrollLeft = 0;
     }

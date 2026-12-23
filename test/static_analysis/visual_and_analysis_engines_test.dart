@@ -328,6 +328,8 @@ final Parser<String> num = digit();
       );
       check(standaloneSvg.svg).contains('>alpha</text>');
       check(standaloneSvg.svg).contains('>num</text>');
+      check(standaloneSvg.svg).contains('data-standalone="alpha"');
+      check(standaloneSvg.svg).contains('data-standalone="num"');
       check(standaloneSvg.svg.contains('data-rule="alpha"')).isFalse;
       check(standaloneSvg.originSpans).isNotEmpty;
 

@@ -4,7 +4,6 @@ import * as vscode from 'vscode';
 import { revealSpan } from './navigation';
 import { buildRailroadHtml } from './panelTemplates';
 import {
-  canShowAllRailroadParsers,
   RailroadPanelState,
   reconcileRailroadState,
   resolveRailroadOpenState,
@@ -35,7 +34,6 @@ export class RailroadPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
   private state: RailroadPanelState = {
     filePath: '',
-    allRules: false,
     pinned: false,
   };
   private lastInspect: InspectGrammarResult | null = null;
@@ -134,25 +132,6 @@ export class RailroadPanelManager implements vscode.Disposable {
     this.updateTitle();
   }
 
-  async setAllRules(allRules: boolean): Promise<void> {
-    if (allRules && this.state.parserName) {
-      this.state = {
-        ...this.state,
-        grammarName: undefined,
-        ruleName: undefined,
-        parserName: undefined,
-        allRules: true,
-      };
-      this.syncContextKeys();
-      await this.refresh();
-      return;
-    }
-    if (this.state.allRules === allRules) return;
-    this.state.allRules = allRules;
-    this.syncContextKeys();
-    await this.refresh();
-  }
-
   async exportSvg(): Promise<void> {
     await this.handleExportSvg();
   }
@@ -168,16 +147,6 @@ export class RailroadPanelManager implements vscode.Disposable {
       'petitparser.railroad.pinned',
       this.state.pinned,
     );
-    void vscode.commands.executeCommand(
-      'setContext',
-      'petitparser.railroad.allParsers',
-      this.state.allRules,
-    );
-    void vscode.commands.executeCommand(
-      'setContext',
-      'petitparser.railroad.canShowAllParsers',
-      canShowAllRailroadParsers(this.state, this.lastInspect),
-    );
   }
 
   /**
@@ -191,18 +160,41 @@ export class RailroadPanelManager implements vscode.Disposable {
       Boolean(this.state.filePath) &&
       path.resolve(this.state.filePath) === path.resolve(target.filePath);
 
+    if (sameFile && !this.state.grammarName) {
+      this.state = {
+        ...this.state,
+        ruleName: target.ruleName,
+        parserName: target.parserName,
+      };
+      this.updateTitle();
+      if (target.ruleName || target.parserName) {
+        void this.panel.webview.postMessage({
+          type: 'highlightParser',
+          grammarName: target.grammarName,
+          ruleName: target.ruleName,
+          parserName: target.parserName,
+          state: this.state,
+        });
+      }
+      return;
+    }
+
     if (
       sameFile &&
-      this.state.allRules &&
-      !this.state.grammarName &&
-      !this.state.parserName
+      !target.parserName &&
+      Boolean(target.grammarName) &&
+      this.state.grammarName === target.grammarName
     ) {
+      if (this.state.ruleName === target.ruleName) {
+        return;
+      }
+      this.state = {
+        ...this.state,
+        ruleName: target.ruleName,
+        parserName: undefined,
+      };
+      this.updateTitle();
       if (target.ruleName) {
-        this.state = {
-          ...this.state,
-          ruleName: target.ruleName,
-        };
-        this.updateTitle();
         void this.panel.webview.postMessage({
           type: 'highlightParser',
           grammarName: target.grammarName,
@@ -213,55 +205,7 @@ export class RailroadPanelManager implements vscode.Disposable {
       return;
     }
 
-    if (target.parserName) {
-      if (sameFile && this.state.parserName === target.parserName) {
-        return;
-      }
-      this.state = {
-        ...this.state,
-        filePath: target.filePath,
-        grammarName: undefined,
-        ruleName: undefined,
-        parserName: target.parserName,
-      };
-      await this.refresh();
-      return;
-    }
-
-    if (
-      sameFile &&
-      !this.state.parserName &&
-      this.state.grammarName === target.grammarName &&
-      this.state.ruleName === target.ruleName
-    ) {
-      return;
-    }
-
-    const sameGrammar =
-      sameFile &&
-      !this.state.parserName &&
-      Boolean(target.grammarName) &&
-      this.state.grammarName === target.grammarName;
-
-    this.state = {
-      ...this.state,
-      filePath: target.filePath,
-      grammarName: target.grammarName,
-      ruleName: target.ruleName,
-      parserName: undefined,
-    };
-
-    if (sameGrammar && this.state.allRules && target.ruleName) {
-      this.updateTitle();
-      void this.panel.webview.postMessage({
-        type: 'highlightParser',
-        grammarName: target.grammarName,
-        ruleName: target.ruleName,
-        state: this.state,
-      });
-      return;
-    }
-
+    this.state = resolveRailroadOpenState(this.state, target);
     await this.refresh();
   }
 
@@ -299,30 +243,19 @@ export class RailroadPanelManager implements vscode.Disposable {
           await revealSpan(span);
         }
         this.state.ruleName = msg.ruleName;
-        if (this.state.allRules) {
-          this.updateTitle();
-          this.onParserSelected?.({
-            filePath: this.state.filePath,
-            grammarName: effectiveGrammar,
-            ruleName: msg.ruleName,
-          });
-          void this.panel?.webview.postMessage({
-            type: 'highlightParser',
-            grammarName: effectiveGrammar,
-            ruleName: msg.ruleName,
-            state: this.state,
-          });
-        } else {
-          if (msg.grammarName) {
-            this.state.grammarName = msg.grammarName;
-          }
-          this.onParserSelected?.({
-            filePath: this.state.filePath,
-            grammarName: this.state.grammarName,
-            ruleName: msg.ruleName,
-          });
-          await this.refresh();
-        }
+        this.state.parserName = undefined;
+        this.updateTitle();
+        this.onParserSelected?.({
+          filePath: this.state.filePath,
+          grammarName: effectiveGrammar,
+          ruleName: msg.ruleName,
+        });
+        void this.panel?.webview.postMessage({
+          type: 'highlightParser',
+          grammarName: effectiveGrammar,
+          ruleName: msg.ruleName,
+          state: this.state,
+        });
         break;
       }
     }
@@ -353,9 +286,7 @@ export class RailroadPanelManager implements vscode.Disposable {
       const railroad = await this.serverClient.railroadSvg({
         filePath: this.state.filePath,
         grammarName: this.state.grammarName,
-        ruleName: this.state.allRules ? undefined : this.state.ruleName,
-        parserName: this.state.parserName,
-        allRules: this.state.allRules,
+        allRules: true,
         includeStyles: true,
         idPrefix: 'pp-rr',
       });
@@ -415,15 +346,9 @@ export class RailroadPanelManager implements vscode.Disposable {
     }
 
     const base =
-      this.state.parserName ??
-      (this.state.grammarName && this.state.ruleName && !this.state.allRules
-        ? `${this.state.grammarName}-${this.state.ruleName}`
-        : (this.state.grammarName ??
-          (path.basename(
-            this.state.filePath,
-            path.extname(this.state.filePath),
-          ) ||
-            'railroad')));
+      this.state.grammarName ??
+      (path.basename(this.state.filePath, path.extname(this.state.filePath)) ||
+        'railroad');
     const uri = await vscode.window.showSaveDialog({
       defaultUri: vscode.Uri.file(
         path.join(path.dirname(this.state.filePath), `${base}.svg`),
@@ -440,12 +365,7 @@ export class RailroadPanelManager implements vscode.Disposable {
   private updateTitle(): void {
     if (!this.panel) return;
     const label =
-      this.state.parserName ??
-      (this.state.grammarName
-        ? this.state.ruleName && !this.state.allRules
-          ? `${this.state.grammarName}.${this.state.ruleName}`
-          : this.state.grammarName
-        : path.basename(this.state.filePath || 'Railroad'));
+      this.state.grammarName ?? path.basename(this.state.filePath || 'Railroad');
     this.panel.title = `Railroad: ${label}`;
   }
 }

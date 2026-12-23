@@ -194,6 +194,16 @@ export function findWorstBacktrackCliff(
   return null;
 }
 
+function isOutcomeExitStep(
+  step: RunDebugStepPayload,
+  outcome: 'success' | 'failure',
+): boolean {
+  if (step.phase !== 'exit') return false;
+  return outcome === 'success'
+    ? step.outcome === 'success'
+    : step.outcome === 'failure' || step.outcome === 'aborted';
+}
+
 /**
  * Finds the previous or next `'exit'` step matching `outcome` strictly before
  * or after `currentIndex`. Treats `'aborted'` steps as failures.
@@ -205,22 +215,38 @@ export function findAdjacentOutcomeStepIndex(
   direction: 'prev' | 'next',
 ): number | null {
   if (steps.length === 0) return null;
-  const matches = (step: RunDebugStepPayload): boolean => {
-    if (step.phase !== 'exit') return false;
-    return outcome === 'success'
-      ? step.outcome === 'success'
-      : step.outcome === 'failure' || step.outcome === 'aborted';
-  };
   if (direction === 'next') {
     const start = currentIndex === null ? 0 : currentIndex + 1;
     for (let i = Math.max(0, start); i < steps.length; i++) {
-      if (matches(steps[i])) return i;
+      if (isOutcomeExitStep(steps[i], outcome)) return i;
     }
     return null;
   }
   const start = currentIndex === null ? steps.length - 1 : currentIndex - 1;
   for (let i = Math.min(steps.length - 1, start); i >= 0; i--) {
-    if (matches(steps[i])) return i;
+    if (isOutcomeExitStep(steps[i], outcome)) return i;
+  }
+  return null;
+}
+
+/**
+ * Finds the first or last `'exit'` step matching `outcome`.
+ * Treats `'aborted'` steps as failures.
+ */
+export function findBoundaryOutcomeStepIndex(
+  steps: readonly RunDebugStepPayload[],
+  outcome: 'success' | 'failure',
+  boundary: 'first' | 'last',
+): number | null {
+  if (steps.length === 0) return null;
+  if (boundary === 'first') {
+    for (let i = 0; i < steps.length; i++) {
+      if (isOutcomeExitStep(steps[i], outcome)) return i;
+    }
+    return null;
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (isOutcomeExitStep(steps[i], outcome)) return i;
   }
   return null;
 }
