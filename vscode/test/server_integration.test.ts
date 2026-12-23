@@ -240,17 +240,17 @@ class Holder {
         { filePath: virtualGrammarPath },
       );
       assert.ok(lenses.lenses.some((l) => l.kind === 'grammarClass' && l.grammarName === 'CalcGrammar'));
-      const exprLens = lenses.lenses.find((l) => l.kind === 'production' && l.ruleName === 'expr');
+      const exprLens = lenses.lenses.find((l) => l.kind === 'parser' && l.ruleName === 'expr');
       assert.ok(exprLens);
       assert.equal(exprLens.incomingCount, 1);
       assert.equal(exprLens.outgoingCount, 1);
       assert.equal(exprLens.callSiteCount, 1);
-      const numberLens = lenses.lenses.find((l) => l.kind === 'production' && l.ruleName === 'number');
+      const numberLens = lenses.lenses.find((l) => l.kind === 'parser' && l.ruleName === 'number');
       assert.ok(numberLens);
       assert.equal(numberLens.incomingCount, 1);
       assert.equal(numberLens.outgoingCount, 0);
       assert.equal(numberLens.callSiteCount, 2);
-      const paramLens = lenses.lenses.find((l) => l.kind === 'parametrizedProduction' && l.ruleName === 'spaced' && l.parameterCount === 1);
+      const paramLens = lenses.lenses.find((l) => l.kind === 'parametrizedParser' && l.ruleName === 'spaced' && l.parameterCount === 1);
       assert.ok(paramLens);
       assert.equal(paramLens.incomingCount, 0);
       assert.ok(lenses.lenses.some((l) => l.kind === 'standalone' && l.parserName === 'standaloneWord'));
@@ -265,7 +265,7 @@ class Holder {
       assert.equal(inspect.grammars[0].name, 'CalcGrammar');
       assert.equal(inspect.standaloneParsers.length, 2);
 
-      // RuleSets: normal rule + parametrized production structured error
+      // RuleSets: normal rule + parametrized parser structured error
       const exprSets = await client.sendRequest<RuleSetsResult>(
         'petitparser/ruleSets',
         { filePath: virtualGrammarPath, ruleName: 'expr' },
@@ -283,7 +283,7 @@ class Holder {
       );
       assert.equal(paramSets.ok, false);
       if (!paramSets.ok) {
-        assert.equal(paramSets.errorKind, 'parametrized_production');
+        assert.equal(paramSets.errorKind, 'parametrized_parser');
         assert.equal(paramSets.parameterCount, 1);
       }
 
@@ -357,7 +357,7 @@ class Holder {
         'hasExternalMixin',
       ]);
       assertPayloadContract(
-        'codeLens.production',
+        'codeLens.parser',
         exprLens,
         [
           'kind',
@@ -373,7 +373,7 @@ class Holder {
           'callSiteCount',
         ],
       );
-      assertPayloadContract('codeLens.parametrizedProduction', paramLens, [
+      assertPayloadContract('codeLens.parametrizedParser', paramLens, [
         'kind',
         'grammarName',
         'ruleName',

@@ -76,7 +76,7 @@ void main() {
       await collection.dispose();
     });
 
-    test('audits all 21 configurations for zero crashes, zero false positives, implicit uri productions, and Run readiness', () async {
+    test('audits all 21 configurations for zero crashes, zero false positives, implicit uri parsers, and Run readiness', () async {
       final root = examplesRoot!;
       final unexpectedWarnings = <String>[];
       final benchmarkRows = <String>[];
@@ -115,7 +115,7 @@ void main() {
           // called from test/bibtex/definition_test.dart (not within lib/).
           final isKnownExternalEntry =
               rel == 'lib/src/bibtex/definition.dart' &&
-              issue.kind == GraphIssueKind.unusedProduction &&
+              issue.kind == GraphIssueKind.unusedParser &&
               issue.message.contains("'entry'");
           if (!isKnownExternalEntry) {
             unexpectedWarnings.add(label);
@@ -344,7 +344,7 @@ void main() {
         final gResolved = evalResolved.grammars.first;
 
         print(
-          '  $rel (${importedPaths.length} imported libs, ${gResolved.rules.length} productions):\n'
+          '  $rel (${importedPaths.length} imported libs, ${gResolved.rules.length} parsers):\n'
           '    [1] Single-library (OpaqueParser):  ${swSingle.elapsedMilliseconds} ms | '
           'opaque=${countOpaqueRules(gSingle, analysisSingle[gSingle]!)}/${gSingle.rules.length} | warnings=${issuesSingle.length}\n'
           '    [2] Sync getParsedUnit prototype:   ${swParsed.elapsedMilliseconds} ms | '

@@ -7,9 +7,9 @@ import 'package:analyzer_plugin/utilities/range_factory.dart';
 
 import 'fix_kinds.dart';
 
-/// Quick fix deleting an unused production method in a `GrammarDefinition`.
-class DeleteUnusedProduction extends ResolvedCorrectionProducer {
-  DeleteUnusedProduction({required super.context});
+/// Quick fix deleting an unused parser method in a `GrammarDefinition`.
+class DeleteUnusedParser extends ResolvedCorrectionProducer {
+  DeleteUnusedParser({required super.context});
 
   String _methodName = '';
 
@@ -18,7 +18,7 @@ class DeleteUnusedProduction extends ResolvedCorrectionProducer {
       CorrectionApplicability.singleLocation;
 
   @override
-  FixKind get fixKind => PetitParserFixKinds.deleteUnusedProduction;
+  FixKind get fixKind => PetitParserFixKinds.deleteUnusedParser;
 
   @override
   List<String> get fixArguments => [_methodName];

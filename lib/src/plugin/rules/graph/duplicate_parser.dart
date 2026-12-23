@@ -9,8 +9,7 @@ class DuplicateParserRule extends PetitParserGraphRule {
   static const LintCode code = LintCode(
     'duplicate_parser',
     '{0}',
-    correctionMessage:
-        'Extract and reuse a shared production or parser instance.',
+    correctionMessage: 'Extract and reuse a shared parser instance.',
   );
 
   DuplicateParserRule()

@@ -247,7 +247,7 @@ Parser<Object?> buildExpr() {
       check(issues).isEmpty;
     });
 
-    test('evaluates parametrized ref1..ref9 productions, preserves MapParser.hasSideEffects, and caps recursion depth', () async {
+    test('evaluates parametrized ref1..ref9 parsers, preserves MapParser.hasSideEffects, and caps recursion depth', () async {
       final units = await _resolveFiles(tempDir, {
         'parametrized.dart': r'''
 import 'package:petitparser/petitparser.dart';
@@ -263,7 +263,7 @@ class ParametrizedGrammar extends GrammarDefinition<Object?> {
   Parser<String> sideEffectRule(Parser<String> p) =>
       p.map((v) => v, hasSideEffects: true);
 
-  // Pathological recursive parametrized production must degrade cleanly via maxParametrizedDepth.
+  // Pathological recursive parametrized parser must degrade cleanly via maxParametrizedDepth.
   Parser<Object?> runaway(Parser<Object?> p) => ref1(runaway, p.optional());
   Parser<Object?> unreachableParametrizedCaller() => ref1(runaway, char('x'));
 }
@@ -279,7 +279,7 @@ class ParametrizedGrammar extends GrammarDefinition<Object?> {
       check(mapParsers).length.equals(1);
       check(mapParsers.single.hasSideEffects).isTrue;
 
-      // Parametrized recursion cap degraded runaway production to OpaqueParser without
+      // Parametrized recursion cap degraded runaway parser to OpaqueParser without
       // stack overflow.
       final callerKey = grammar.rules.keys.singleWhere(
         (k) => k.name == 'unreachableParametrizedCaller',

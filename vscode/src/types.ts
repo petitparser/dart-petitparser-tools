@@ -95,7 +95,7 @@ export interface GrammarRuleSummaryPayload {
   definitionSpan?: SpanPayload;
 }
 
-export interface ParametrizedProductionPayload {
+export interface ParametrizedParserPayload {
   name: string;
   parameterCount: number;
   callSiteCount: number;
@@ -113,7 +113,7 @@ export interface GrammarPayload {
   startRule?: string;
   skippedActionKinds: string[];
   rules: GrammarRuleSummaryPayload[];
-  parametrizedProductions: ParametrizedProductionPayload[];
+  parametrizedParsers: ParametrizedParserPayload[];
 }
 
 export interface StandaloneParserPayload {
@@ -163,7 +163,7 @@ export interface RuleSetsFoundResult {
 
 export interface RuleSetsErrorResult {
   ok: false;
-  errorKind: 'parametrized_production' | 'rule_not_found' | string;
+  errorKind: 'parametrized_parser' | 'rule_not_found' | string;
   message: string;
   grammarName: string;
   ruleName?: string;
@@ -423,8 +423,8 @@ export interface CodeLensItemPayload {
   kind:
     | 'grammarClass'
     | 'grammarMixin'
-    | 'production'
-    | 'parametrizedProduction'
+    | 'parser'
+    | 'parametrizedParser'
     | 'standalone';
   grammarName?: string;
   ruleName?: string;

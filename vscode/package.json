@@ -1,7 +1,7 @@
 {
   "name": "petitparser-tools",
   "displayName": "PetitParser Tools",
-  "description": "Railroad diagrams, production dependencies, production inspector, interactive Run panel & debugger, parser discovery, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
+  "description": "Railroad diagrams, parser dependencies, parser inspector, interactive Run panel & debugger, parser discovery, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
   "publisher": "lukas-renggli",
   "version": "0.3.0",
   "license": "MIT",
@@ -44,8 +44,8 @@
   },
   "activationEvents": [
     "onLanguage:dart",
-    "onView:petitparser.productions",
-    "onView:petitparser.productionInspector",
+    "onView:petitparser.parsers",
+    "onView:petitparser.parserInspector",
     "onCommand:petitparser.enableInProject",
     "onCommand:petitparser.enableInProjectWithRecommendation",
     "onCommand:petitparser.configureAnalyzerLints",
@@ -53,11 +53,10 @@
     "onCommand:petitparser.openRailroad",
     "onCommand:petitparser.openDependencies",
     "onCommand:petitparser.openRun",
-    "onCommand:petitparser.inspectProduction",
+    "onCommand:petitparser.inspectParser",
     "onCommand:petitparser.debugInDart",
     "onCommand:petitparser.configureLiveFactory",
     "onCommand:petitparser.restartLiveRunner",
-    "onCommand:petitparser.scanWorkspaceParsers",
     "onCommand:petitparser.importGrammar"
   ],
   "main": "./dist/extension.js",
@@ -74,23 +73,23 @@
     "views": {
       "petitparser": [
         {
-          "id": "petitparser.productions",
-          "name": "Parsers & Productions"
+          "id": "petitparser.parsers",
+          "name": "Parsers"
         },
         {
-          "id": "petitparser.productionInspector",
-          "name": "Production Inspector"
+          "id": "petitparser.parserInspector",
+          "name": "Parser Inspector"
         }
       ]
     },
     "viewsWelcome": [
       {
-        "view": "petitparser.productions",
-        "contents": "Open a Dart file importing `package:petitparser` to inspect parsers, productions, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Scan Workspace for Parsers](command:petitparser.scanWorkspaceParsers)\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "view": "petitparser.parsers",
+        "contents": "Open a Dart file importing `package:petitparser` to inspect grammars, parsers, and standalone parsers. Recommendations appear in the **Problems** panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
-        "view": "petitparser.productionInspector",
-        "contents": "Move the editor cursor onto a production or select one in **Parsers & Productions** to inspect calling/called productions, first/following consumers, nullability, and cycles."
+        "view": "petitparser.parserInspector",
+        "contents": "Move the editor cursor onto a parser or select one in **Parsers** to inspect properties, first/following consumers, and incoming/outgoing references."
       }
     ],
     "mcpServerDefinitionProviders": [
@@ -145,8 +144,8 @@
         "icon": "$(debug-alt)"
       },
       {
-        "command": "petitparser.inspectProduction",
-        "title": "Inspect Production",
+        "command": "petitparser.inspectParser",
+        "title": "Inspect Parser",
         "category": "PetitParser",
         "icon": "$(inspect)"
       },
@@ -157,22 +156,28 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "petitparser.filterProductions",
-        "title": "Filter Parsers & Productions",
+        "command": "petitparser.parserInspector.pin",
+        "title": "Pin",
+        "category": "PetitParser",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "petitparser.parserInspector.unpin",
+        "title": "Unpin",
+        "category": "PetitParser",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "petitparser.filterParsers",
+        "title": "Filter Parsers",
         "category": "PetitParser",
         "icon": "$(filter)"
       },
       {
-        "command": "petitparser.clearProductionsFilter",
-        "title": "Clear Productions Filter",
+        "command": "petitparser.clearParsersFilter",
+        "title": "Clear Parsers Filter",
         "category": "PetitParser",
         "icon": "$(clear-all)"
-      },
-      {
-        "command": "petitparser.scanWorkspaceParsers",
-        "title": "Scan Workspace for Parsers",
-        "category": "PetitParser",
-        "icon": "$(search)"
       },
       {
         "command": "petitparser.importGrammar",
@@ -198,26 +203,26 @@
         "category": "PetitParser"
       },
       {
-        "command": "petitparser.railroad.showAllProductions",
-        "title": "Show All Productions",
+        "command": "petitparser.railroad.showAllParsers",
+        "title": "Show All Parsers",
         "category": "PetitParser",
         "icon": "$(list-flat)"
       },
       {
-        "command": "petitparser.railroad.showSingleProduction",
-        "title": "Show Single Production",
+        "command": "petitparser.railroad.showSingleParser",
+        "title": "Show Single Parser",
         "category": "PetitParser",
         "icon": "$(list-selection)"
       },
       {
         "command": "petitparser.railroad.pin",
-        "title": "Pin Railroad",
+        "title": "Pin",
         "category": "PetitParser",
         "icon": "$(pin)"
       },
       {
         "command": "petitparser.railroad.unpin",
-        "title": "Unpin Railroad",
+        "title": "Unpin",
         "category": "PetitParser",
         "icon": "$(pinned)"
       },
@@ -233,13 +238,13 @@
       },
       {
         "command": "petitparser.dependencies.pin",
-        "title": "Pin Dependencies",
+        "title": "Pin",
         "category": "PetitParser",
         "icon": "$(pin)"
       },
       {
         "command": "petitparser.dependencies.unpin",
-        "title": "Unpin Dependencies",
+        "title": "Unpin",
         "category": "PetitParser",
         "icon": "$(pinned)"
       },
@@ -277,11 +282,11 @@
       },
       {
         "command": "petitparser.dependencies.focus.all",
-        "title": "All Productions"
+        "title": "All Parsers"
       },
       {
         "command": "petitparser.dependencies.focus.allActive",
-        "title": "✓ All Productions"
+        "title": "✓ All Parsers"
       },
       {
         "command": "petitparser.dependencies.focus.1",
@@ -321,13 +326,13 @@
       },
       {
         "command": "petitparser.run.pin",
-        "title": "Pin Run",
+        "title": "Pin",
         "category": "PetitParser",
         "icon": "$(pin)"
       },
       {
         "command": "petitparser.run.unpin",
-        "title": "Unpin Run",
+        "title": "Unpin",
         "category": "PetitParser",
         "icon": "$(pinned)"
       }
@@ -350,13 +355,13 @@
           "group": "navigation@1"
         },
         {
-          "command": "petitparser.railroad.showAllProductions",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && !petitparser.railroad.allProductions",
+          "command": "petitparser.railroad.showAllParsers",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && !petitparser.railroad.allParsers",
           "group": "navigation@1"
         },
         {
-          "command": "petitparser.railroad.showSingleProduction",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && petitparser.railroad.allProductions",
+          "command": "petitparser.railroad.showSingleParser",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && petitparser.railroad.allParsers",
           "group": "navigation@1"
         },
         {
@@ -506,12 +511,12 @@
       ],
       "commandPalette": [
         {
-          "command": "petitparser.railroad.showAllProductions",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && !petitparser.railroad.allProductions"
+          "command": "petitparser.railroad.showAllParsers",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && !petitparser.railroad.allParsers"
         },
         {
-          "command": "petitparser.railroad.showSingleProduction",
-          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllProductions && petitparser.railroad.allProductions"
+          "command": "petitparser.railroad.showSingleParser",
+          "when": "activeWebviewPanelId == 'petitparser.railroad' && petitparser.railroad.canShowAllParsers && petitparser.railroad.allParsers"
         },
         {
           "command": "petitparser.railroad.pin",
@@ -616,64 +621,77 @@
         {
           "command": "petitparser.run.unpin",
           "when": "activeWebviewPanelId == 'petitparser.run' && petitparser.run.pinned"
+        },
+        {
+          "command": "petitparser.parserInspector.pin",
+          "when": "view == petitparser.parserInspector && !petitparser.parserInspector.pinned"
+        },
+        {
+          "command": "petitparser.parserInspector.unpin",
+          "when": "view == petitparser.parserInspector && petitparser.parserInspector.pinned"
         }
       ],
       "view/title": [
         {
           "command": "petitparser.openRun",
-          "when": "view == petitparser.productions",
+          "when": "view == petitparser.parsers",
           "group": "navigation@1"
         },
         {
           "command": "petitparser.openRailroad",
-          "when": "view == petitparser.productions",
+          "when": "view == petitparser.parsers",
           "group": "navigation@2"
         },
         {
           "command": "petitparser.openDependencies",
-          "when": "view == petitparser.productions",
+          "when": "view == petitparser.parsers",
           "group": "navigation@3"
         },
         {
-          "command": "petitparser.filterProductions",
-          "when": "view == petitparser.productions",
+          "command": "petitparser.filterParsers",
+          "when": "view == petitparser.parsers",
           "group": "navigation@4"
         },
         {
-          "command": "petitparser.scanWorkspaceParsers",
-          "when": "view == petitparser.productions",
-          "group": "navigation@5"
+          "command": "petitparser.parserInspector.pin",
+          "when": "view == petitparser.parserInspector && !petitparser.parserInspector.pinned",
+          "group": "navigation@1"
+        },
+        {
+          "command": "petitparser.parserInspector.unpin",
+          "when": "view == petitparser.parserInspector && petitparser.parserInspector.pinned",
+          "group": "navigation@1"
         },
         {
           "command": "petitparser.refreshTrees",
-          "when": "view == petitparser.productions || view == petitparser.productionInspector",
-          "group": "navigation@6"
+          "when": "view == petitparser.parsers || view == petitparser.parserInspector",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [
         {
           "command": "petitparser.openRun",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
+          "when": "view == petitparser.parsers && viewItem =~ /^(grammar|parser|standalone)$/",
           "group": "inline@1"
         },
         {
           "command": "petitparser.openRailroad",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
+          "when": "view == petitparser.parsers && viewItem =~ /^(grammar|parser|standalone)$/",
           "group": "inline@2"
         },
         {
-          "command": "petitparser.inspectProduction",
-          "when": "view == petitparser.productions && viewItem == production",
+          "command": "petitparser.inspectParser",
+          "when": "view == petitparser.parsers && viewItem == parser",
           "group": "1_visualize@1"
         },
         {
           "command": "petitparser.openDependencies",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production)$/",
+          "when": "view == petitparser.parsers && viewItem =~ /^(grammar|parser)$/",
           "group": "1_visualize@2"
         },
         {
           "command": "petitparser.debugInDart",
-          "when": "view == petitparser.productions && viewItem =~ /^(grammar|production|standalone)$/",
+          "when": "view == petitparser.parsers && viewItem =~ /^(grammar|parser|standalone)$/",
           "group": "1_visualize@3"
         }
       ],
@@ -696,22 +714,22 @@
           "group": "petitparser@1"
         },
         {
-          "command": "petitparser.inspectProduction",
+          "command": "petitparser.debugInDart",
           "when": "resourceLangId == dart",
           "group": "petitparser@2"
         },
         {
-          "command": "petitparser.openRailroad",
+          "command": "petitparser.inspectParser",
           "when": "resourceLangId == dart",
           "group": "petitparser@3"
         },
         {
-          "command": "petitparser.openDependencies",
+          "command": "petitparser.openRailroad",
           "when": "resourceLangId == dart",
           "group": "petitparser@4"
         },
         {
-          "command": "petitparser.debugInDart",
+          "command": "petitparser.openDependencies",
           "when": "resourceLangId == dart",
           "group": "petitparser@5"
         }
@@ -723,7 +741,7 @@
         "petitparser.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show inline CodeLens actions and badges (nullable, cyclic, warnings) above grammar declarations, productions, and standalone parsers."
+          "description": "Show inline CodeLens actions and badges (ε, ↻, warnings) above grammar declarations, parsers, and standalone parsers."
         },
         "petitparser.onboarding.promptToEnableAnalyzerPlugin": {
           "type": "boolean",

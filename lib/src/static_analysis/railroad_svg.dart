@@ -26,7 +26,7 @@ final class RailroadSvgResult {
 /// Direct-from-[Parser] theme-aware Railroad Diagram SVG renderer.
 ///
 /// Walks the symbolically evaluated (or optimized) [Parser] graph directly
-/// without any intermediate PEG IR, stopping at evaluator-owned production
+/// without any intermediate PEG IR, stopping at evaluator-owned parser
 /// boundary wrappers (`origins.ruleWrappers`) checked by exact object identity.
 ///
 /// Every visual color is declared via CSS custom properties (`--pp-*`) with
@@ -136,7 +136,7 @@ abstract final class RailroadSvgRenderer {
 }
 ''';
 
-  /// Renders a single production rule [ruleKey] from [grammar] as a standalone
+  /// Renders a single parser rule [ruleKey] from [grammar] as a standalone
   /// Railroad SVG.
   static RailroadSvgResult renderRule(
     EvaluatedGrammar grammar,
@@ -147,7 +147,7 @@ abstract final class RailroadSvgRenderer {
     final wrapper = grammar.rules[ruleKey];
     if (wrapper == null) {
       return _emptySvg(
-        "Production '${ruleKey.name}' not found",
+        "Parser '${ruleKey.name}' not found",
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );
@@ -238,7 +238,7 @@ abstract final class RailroadSvgRenderer {
     );
   }
 
-  /// Renders all productions in [grammar] stacked vertically inside a single
+  /// Renders all parsers in [grammar] stacked vertically inside a single
   /// SVG with one deduplicated `<style>` block.
   static RailroadSvgResult renderGrammar(
     EvaluatedGrammar grammar, {
@@ -247,7 +247,7 @@ abstract final class RailroadSvgRenderer {
   }) {
     if (grammar.rules.isEmpty) {
       return _emptySvg(
-        "No productions in '${grammar.name}'",
+        "No parsers in '${grammar.name}'",
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );
@@ -444,7 +444,7 @@ final class _RenderContext {
   }) {
     final span = edgeSpan ?? origins.spanFor(parser);
 
-    // 1. Production boundary wrapper (checked by exact wrapper identity!).
+    // 1. Parser boundary wrapper (checked by exact wrapper identity!).
     if (parser is LabeledParser && origins.isRuleWrapper(parser)) {
       final key = origins.ruleKeyOf(parser);
       final name = key?.name ?? parser.label;

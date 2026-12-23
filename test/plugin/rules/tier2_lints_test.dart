@@ -8,7 +8,7 @@ import 'package:petitparser_tools/src/plugin/rules/graph/overlapping_choice.dart
 import 'package:petitparser_tools/src/plugin/rules/graph/redundant_skip_or_trim.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unmerged_character_choice.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unnecessary_flatten.dart';
-import 'package:petitparser_tools/src/plugin/rules/graph/unused_production.dart';
+import 'package:petitparser_tools/src/plugin/rules/graph/unused_parser.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unused_result.dart';
 import 'package:test_reflective_loader/test_reflective_loader.dart';
 
@@ -16,7 +16,7 @@ import '../support/petitparser_mock.dart';
 
 void main() {
   defineReflectiveSuite(() {
-    defineReflectiveTests(UnusedProductionRuleTest);
+    defineReflectiveTests(UnusedParserRuleTest);
     defineReflectiveTests(UnnecessaryFlattenRuleTest);
     defineReflectiveTests(NestedChoiceRuleTest);
     defineReflectiveTests(UnmergedCharacterChoiceRuleTest);
@@ -29,11 +29,11 @@ void main() {
 }
 
 @reflectiveTest
-class UnusedProductionRuleTest extends AnalysisRuleTest {
+class UnusedParserRuleTest extends AnalysisRuleTest {
   @override
   void setUp() {
     addPetitParserPackage(newPackage);
-    rule = UnusedProductionRule();
+    rule = UnusedParserRule();
     super.setUp();
   }
 
@@ -441,7 +441,7 @@ final p = seq2(string('token'), string('token'));
   }
 
   Future<void>
-  test_parametrizedProductionExpansionsOfSameAstNode_noFalsePositive() async {
+  test_parametrizedParserExpansionsOfSameAstNode_noFalsePositive() async {
     await assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 

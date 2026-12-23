@@ -32,7 +32,7 @@ enum GraphIssueKind {
   nullableLimit('nullable_limit', GraphIssueTier.warning),
   nullableLookahead('nullable_lookahead', GraphIssueTier.warning),
   unreachableOptional('unreachable_optional', GraphIssueTier.warning),
-  unusedProduction('unused_production', GraphIssueTier.warning),
+  unusedParser('unused_parser', GraphIssueTier.warning),
 
   // Fast opt-in graph lints.
   unnecessaryFlatten('unnecessary_flatten', GraphIssueTier.lint),
@@ -100,7 +100,7 @@ final class GraphIssue {
   /// Primary Dart source span to highlight.
   final AstSpan? primarySpan;
 
-  /// Owning production [RuleKey], if inside a `GrammarDefinition` or mixin.
+  /// Owning parser [RuleKey], if inside a `GrammarDefinition` or mixin.
   final RuleKey? owningRule;
 
   /// Offending child index (for `ChoiceParser` / `LimitedRepeatingParser`), or
@@ -162,7 +162,7 @@ final class GrammarGraphAnalysis {
   final EvaluatedGrammar grammar;
 
   /// Shared [Analyzer] rooted at `start()`, or `null` if the grammar has no
-  /// `start()` production (e.g. a mixin or abstract base class).
+  /// `start()` parser (e.g. a mixin or abstract base class).
   final Analyzer? startAnalyzer;
 
   /// On-demand scoped [Analyzer]s for rules not covered by [startAnalyzer].
@@ -207,7 +207,7 @@ final class GrammarGraphAnalysis {
       final stack = <Parser<dynamic>>[...wrapper.children];
       while (stack.isNotEmpty) {
         final current = stack.removeLast();
-        // Stop at nested production boundaries (checked by exact wrapper
+        // Stop at nested parser boundaries (checked by exact wrapper
         // identity, never by `.label` string).
         if (current is LabeledParser && wrappers.contains(current)) {
           continue;
@@ -233,7 +233,7 @@ final class GrammarGraphAnalysis {
 /// parsers are interpolated into human-readable English strings. To attach
 /// exact AST spans and clickable multi-location `contextMessages` (for example,
 /// highlighting shadowed choice branch `j` with a context link to earlier
-/// branch `i`, or listing every production hop in a `left_recursion` cycle)
+/// branch `i`, or listing every parser hop in a `left_recursion` cycle)
 /// without brittle regex parsing of `description`, this class runs thin
 /// structured checks directly against a single shared `Analyzer` instance per
 /// graph.
@@ -253,7 +253,7 @@ final class GrammarGraphAnalysis {
 ///    so the analyzer plugin and IDE server require no downstream changes.
 abstract final class GraphCorrectnessLinter {
   /// Runs all default-on correctness graph warnings (11 rules, including
-  /// `unused_production`) over [evaluation], returning deduplicated
+  /// `unused_parser`) over [evaluation], returning deduplicated
   /// [GraphIssue]s with exact primary and related spans.
   static List<GraphIssue> lint(
     SymbolicEvaluationResult evaluation, {
@@ -461,9 +461,9 @@ abstract final class GraphCorrectnessLinter {
     final visitedParsers = Set<Parser<dynamic>>.identity();
     final reportedCycles = <Set<Parser<dynamic>>>[];
 
-    // Check unreachable / unused productions on concrete `GrammarDefinition`
+    // Check unreachable / unused parsers on concrete `GrammarDefinition`
     // subclasses that have a local `start()` and no opaque external mixins.
-    _checkUnusedProductions(grammar, analysis, origins, output);
+    _checkUnusedParsers(grammar, analysis, origins, output);
 
     // Emit unresolved user `undefined()` settables captured before internal
     // placeholder resolution.
@@ -626,7 +626,7 @@ abstract final class GraphCorrectnessLinter {
     }
     reportedCycles.add(cycleIdentitySet);
 
-    // Prefer labeling the cycle by participating grammar productions.
+    // Prefer labeling the cycle by participating grammar parsers.
     final cycleRuleWrappers = <LabeledParser<dynamic>>[
       for (final node in cycle)
         if (node is LabeledParser && origins.ruleWrappers.contains(node)) node,
@@ -653,7 +653,7 @@ abstract final class GraphCorrectnessLinter {
           GraphRelatedLocation(
             span: span,
             message:
-                "Cycle step ${i + 1}: production '${key?.name ?? wrapper.label}' "
+                "Cycle step ${i + 1}: parser '${key?.name ?? wrapper.label}' "
                 "reaches '$nextName' without consuming input.",
           ),
         );
@@ -1187,7 +1187,7 @@ abstract final class GraphCorrectnessLinter {
     );
   }
 
-  static void _checkUnusedProductions(
+  static void _checkUnusedParsers(
     EvaluatedGrammar grammar,
     GrammarGraphAnalysis analysis,
     ParserOriginMap origins,
@@ -1224,10 +1224,10 @@ abstract final class GraphCorrectnessLinter {
       final defSpan = origins.ruleDefinitions[key];
       output.add(
         GraphIssue(
-          kind: GraphIssueKind.unusedProduction,
+          kind: GraphIssueKind.unusedParser,
           parser: wrapper,
           message:
-              "Production '${key.name}' in '${grammar.name}' is never "
+              "Parser '${key.name}' in '${grammar.name}' is never "
               "reachable from 'start()'.",
           primarySpan: defSpan,
           owningRule: key,
@@ -1633,7 +1633,7 @@ abstract final class GraphCorrectnessLinter {
       if (group.first is SettableParser) continue;
 
       if (hasRecordedOrigins) {
-        // Deduplicate by exact `AstSpan` so parametrized production expansions of
+        // Deduplicate by exact `AstSpan` so parametrized parser expansions of
         // the exact same source node are never flagged as duplicates of
         // themselves, and skip internal unattributed default nodes (such as
         // implicit `EpsilonParser` inside `SkipParser`).
@@ -1667,7 +1667,7 @@ abstract final class GraphCorrectnessLinter {
             message:
                 '${entries.length} structurally identical instances of this '
                 'parser exist in the grammar; extract and reuse a shared '
-                'production or parser instance.',
+                'parser instance.',
             primarySpan: repeated.key,
             owningRule: owningRuleOf(repeated.value),
             relatedParsers: [

@@ -12,7 +12,7 @@ import 'worker_isolate.dart';
 /// Thin MCP stdio server delegating directly to [PetitParserIdeService].
 ///
 /// Exposes read-only static grammar introspection, program-wide parser
-/// discovery + dependency resolution + recommendations, production inspection,
+/// discovery + dependency resolution + recommendations, parser inspection,
 /// dependency graph exports, and safe Static Mode execution by default (never
 /// executing arbitrary user Dart code unless explicitly opted in via
 /// [allowLive] / `--allow-live`).
@@ -32,7 +32,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
          ),
          instructions:
              'Static PetitParser grammar analysis, program-wide parser '
-             'discovery, dependency resolution, recommendations, production '
+             'discovery, dependency resolution, recommendations, parser '
              'inspection, dependency graphs, safe Static Mode execution over '
              'standard Dart files, and importing external grammars (ANTLR4, '
              'ABNF, Yacc/Bison, Tree-sitter) via petitparser_import_grammar'
@@ -128,9 +128,9 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         name: 'petitparser_inspect_grammar',
         description:
             'Inspect GrammarDefinition classes, mixins, and implicit grammars '
-            '(with full async cross-library mixin resolution), productions, '
-            'nullability, cycles, unreachable productions, parametrized '
-            'productions, standalone parsers, and opaque/skipped-action sites '
+            '(with full async cross-library mixin resolution), parsers, '
+            'nullability, cycles, unreachable parsers, parametrized '
+            'parsers, standalone parsers, and opaque/skipped-action sites '
             'for a .dart file.',
         inputSchema: Schema.object(
           properties: {
@@ -159,15 +159,15 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
         name: 'petitparser_rule_sets',
         description:
             'Compute attributed first and following consumers (with owning '
-            'Dart production names and source spans), calling and called '
-            'productions, and call-site spans for a specific production.',
+            'Dart parser names and source spans), calling and called '
+            'parsers, and call-site spans for a specific parser.',
         inputSchema: Schema.object(
           properties: {
             'filePath': Schema.string(
               description: 'Absolute path to the .dart file.',
             ),
             'ruleName': Schema.string(
-              description: 'Unqualified production method name to inspect.',
+              description: 'Unqualified parser method name to inspect.',
             ),
             'grammarName': Schema.string(
               description: 'Optional GrammarDefinition/mixin class name.',
@@ -190,7 +190,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
       Tool(
         name: 'petitparser_dependency_graph',
         description:
-            'Extract a grammar production dependency graph with Tarjan SCC '
+            'Extract a grammar parser dependency graph with Tarjan SCC '
             'cycles, optional ±hop neighborhood scoping around a focusRule, '
             'and JSON / Mermaid / DOT / SVG outputs.',
         inputSchema: Schema.object(
@@ -203,7 +203,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             ),
             'focusRule': Schema.string(
               description:
-                  'Optional production name for ±hop neighborhood scoping.',
+                  'Optional parser name for ±hop neighborhood scoping.',
             ),
             'maxHops': Schema.int(
               description: 'Hop radius when focusRule is provided (default 1).',
@@ -255,7 +255,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description: 'Optional GrammarDefinition/mixin class name.',
             ),
             'ruleName': Schema.string(
-              description: 'Optional non-parametrized production name.',
+              description: 'Optional non-parametrized parser name.',
             ),
             'parserName': Schema.string(
               description: 'Optional standalone parser name.',
@@ -277,7 +277,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
             ),
             'labeledOnly': Schema.bool(
               description:
-                  'Focus trace/profile on production boundaries while keeping '
+                  'Focus trace/profile on parser boundaries while keeping '
                   'leaf-level farthest failures (default true).',
             ),
             'maxSteps': Schema.int(
@@ -361,7 +361,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description: 'Override generated GrammarDefinition class name.',
             ),
             'startRule': Schema.string(
-              description: 'Override start production name.',
+              description: 'Override start parser name.',
             ),
             'triviaStrategy': Schema.string(
               description: '"trim" (default) or "preserve".',

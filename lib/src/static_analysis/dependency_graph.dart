@@ -651,7 +651,7 @@ final class FastLayeredLayout<V> extends GraphLayout<V> {
   }
 }
 
-/// Compact stress-majorization layout tuned for rectangular production labels.
+/// Compact stress-majorization layout tuned for rectangular parser labels.
 ///
 /// Upstream [StressLayout] scales its step length by `avgExtent + vertexDistance`
 /// multiplied by `sqrt(2 * n) / maxGraphDist`, which inflates distances for wide
@@ -727,7 +727,7 @@ final class _CompactStressLayout<V> extends GraphLayout<V> {
       final avgW = totalW / vertices.length;
       final avgH = totalH / vertices.length;
       // Target median center-to-center distance matching layered/tree density
-      // for wide horizontal production boxes.
+      // for wide horizontal parser boxes.
       final targetLength = math.max(
         avgW * 0.72 + avgH * 0.28 + horizontalGap,
         92.0,
@@ -912,7 +912,7 @@ abstract final class DependencyGraphSvgRenderer {
   }) {
     if (model.nodes.isEmpty) {
       return _emptySvg(
-        "No productions in '${model.grammarName}'",
+        "No parsers in '${model.grammarName}'",
         includeStyles: includeStyles,
         idPrefix: idPrefix,
       );

@@ -3,8 +3,8 @@
 import 'package:analysis_server_plugin/src/correction/fix_generators.dart'; // ignore: implementation_imports
 import 'package:analyzer_plugin/utilities/assist/assist.dart';
 import 'package:petitparser_tools/src/plugin/assists/assist_kinds.dart';
-import 'package:petitparser_tools/src/plugin/assists/extract_production.dart';
-import 'package:petitparser_tools/src/plugin/assists/inline_production.dart';
+import 'package:petitparser_tools/src/plugin/assists/extract_parser.dart';
+import 'package:petitparser_tools/src/plugin/assists/inline_parser.dart';
 import 'package:petitparser_tools/src/plugin/assists/move_choice_branch.dart';
 import 'package:petitparser_tools/src/plugin/assists/wrap_in_grammar_definition.dart';
 import 'package:test_reflective_loader/test_reflective_loader.dart';
@@ -13,8 +13,8 @@ import '../support/assist_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
-    defineReflectiveTests(ExtractProductionAssistTest);
-    defineReflectiveTests(InlineProductionAssistTest);
+    defineReflectiveTests(ExtractParserAssistTest);
+    defineReflectiveTests(InlineParserAssistTest);
     defineReflectiveTests(MoveChoiceBranchUpAssistTest);
     defineReflectiveTests(MoveChoiceBranchDownAssistTest);
     defineReflectiveTests(WrapInGrammarDefinitionAssistTest);
@@ -22,11 +22,11 @@ void main() {
 }
 
 @reflectiveTest
-class ExtractProductionAssistTest extends PetitParserAssistTest {
+class ExtractParserAssistTest extends PetitParserAssistTest {
   @override
-  AssistKind get kind => PetitParserAssistKinds.extractProduction;
+  AssistKind get kind => PetitParserAssistKinds.extractParser;
   @override
-  ProducerGenerator get assistGenerator => ExtractProductionAssist.new;
+  ProducerGenerator get assistGenerator => ExtractParserAssist.new;
 
   Future<void> test_extractsZeroArgExpressionIntoSiblingMethod() async {
     await resolveTestCode(r'''
@@ -140,11 +140,11 @@ class G extends pp.GrammarDefinition<Object?> {
 }
 
 @reflectiveTest
-class InlineProductionAssistTest extends PetitParserAssistTest {
+class InlineParserAssistTest extends PetitParserAssistTest {
   @override
-  AssistKind get kind => PetitParserAssistKinds.inlineProduction;
+  AssistKind get kind => PetitParserAssistKinds.inlineParser;
   @override
-  ProducerGenerator get assistGenerator => InlineProductionAssist.new;
+  ProducerGenerator get assistGenerator => InlineParserAssist.new;
 
   Future<void> test_inlinesNonRecursiveRuleWithPrecedenceParens() async {
     await resolveTestCode(r'''

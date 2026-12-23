@@ -23,12 +23,12 @@ abstract final class PetitParserFixKinds {
   static const wrapWithRef = FixKind(
     'petitparser.fix.wrapWithRef',
     DartFixKindPriority.standard,
-    "Wrap production call with '{0}'",
+    "Wrap parser call with '{0}'",
   );
   static const wrapWithRefMulti = FixKind(
     'petitparser.fix.wrapWithRef.multi',
     DartFixKindPriority.inFile,
-    'Wrap direct production calls with refN everywhere in file',
+    'Wrap direct parser calls with refN everywhere in file',
   );
 
   static const replaceRefWithTypedRef = FixKind(
@@ -127,10 +127,10 @@ abstract final class PetitParserFixKinds {
     "Merge adjacent character alternatives into 'anyOf(...)'",
   );
 
-  static const deleteUnusedProduction = FixKind(
-    'petitparser.fix.deleteUnusedProduction',
+  static const deleteUnusedParser = FixKind(
+    'petitparser.fix.deleteUnusedParser',
     DartFixKindPriority.standard,
-    "Delete unused production '{0}'",
+    "Delete unused parser '{0}'",
   );
 
   static const removeNullableLookahead = FixKind(

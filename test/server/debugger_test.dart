@@ -306,7 +306,7 @@ void main() {
       check(gramExec.stdout as String).contains('FULL MATCH');
       check(gramExec.stdout as String).contains('AstResult(B:42)');
 
-      // 2. Specific production rule (`evenNumber`) with optimized: true.
+      // 2. Specific parser rule (`evenNumber`) with optimized: true.
       final rulePrepared = await service.prepareDebugHarness(
         filePath: grammarFile,
         grammarName: 'DebugGrammar',

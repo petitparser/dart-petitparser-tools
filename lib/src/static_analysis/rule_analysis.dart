@@ -8,13 +8,13 @@ import 'symbolic_evaluator.dart';
 
 /// Structured outcome of looking up a rule by name in [RuleAnalysis].
 ///
-/// Explicitly distinguishes parametrized productions (`ref1`..`ref9`) and
+/// Explicitly distinguishes parametrized parsers (`ref1`..`ref9`) and
 /// unknown rule names rather than silently falling back to `start()`.
 sealed class RuleLookupResult {
   const RuleLookupResult();
 }
 
-/// The rule exists and is a callable non-parametrized production.
+/// The rule exists and is a callable non-parametrized parser.
 final class RuleLookupFound extends RuleLookupResult {
   const RuleLookupFound(this.key, this.wrapper);
 
@@ -22,7 +22,7 @@ final class RuleLookupFound extends RuleLookupResult {
   final LabeledParser<dynamic> wrapper;
 }
 
-/// The rule exists but is a parametrized production (`ref1`..`ref9`) and
+/// The rule exists but is a parametrized parser (`ref1`..`ref9`) and
 /// cannot be executed or inspected as a standalone entry rule.
 final class RuleLookupParametrized extends RuleLookupResult {
   const RuleLookupParametrized({
@@ -36,10 +36,10 @@ final class RuleLookupParametrized extends RuleLookupResult {
   final int callSiteCount;
 
   String get message =>
-      "Production '${key.name}' is a parametrized production taking "
+      "Parser '${key.name}' is a parametrized parser taking "
       '$parameterCount parameter${parameterCount == 1 ? '' : 's'} '
       '($callSiteCount call site${callSiteCount == 1 ? '' : 's'}) and cannot '
-      'be invoked as a standalone entry production.';
+      'be invoked as a standalone entry parser.';
 }
 
 /// No rule with the requested name exists in the grammar.
@@ -53,12 +53,12 @@ final class RuleLookupNotFound extends RuleLookupResult {
   final List<String> availableRules;
 
   String get message =>
-      "Production '$requestedName' was not found. Available productions: "
+      "Parser '$requestedName' was not found. Available parsers: "
       '${availableRules.join(', ')}.';
 }
 
 /// A terminal parser in a rule's FIRST or FOLLOW set, attributed to its owning
-/// Dart production and source span.
+/// Dart parser and source span.
 final class AttributedTerminal {
   const AttributedTerminal({
     required this.parser,
@@ -77,15 +77,15 @@ final class AttributedTerminal {
   /// `true` if this entry represents the empty-string / end-of-input sentinel.
   final bool isEpsilon;
 
-  /// Defining production [RuleKey] that owns [parser], if known.
+  /// Defining parser [RuleKey] that owns [parser], if known.
   final RuleKey? owningRule;
 
   /// Exact Dart source span for [parser], if recorded in [ParserOriginMap].
   final AstSpan? span;
 }
 
-/// Lightweight summary for a single production rule (safe for CodeLens and
-/// Productions TreeView badges without forcing FIRST/FOLLOW fixpoints).
+/// Lightweight summary for a single parser rule (safe for CodeLens and
+/// Parsers TreeView badges without forcing FIRST/FOLLOW fixpoints).
 final class RuleSummary {
   const RuleSummary({
     required this.key,
@@ -134,7 +134,7 @@ final class RuleAnalysis {
   final Map<RuleKey, List<AttributedTerminal>> _followSetCache = {};
 
   /// Looks up a rule by its unqualified [name], explicitly distinguishing
-  /// parametrized productions and missing names instead of falling back to
+  /// parametrized parsers and missing names instead of falling back to
   /// `start`.
   ///
   /// When both a superclass rule (for `ref0(super.name)`) and a subclass
@@ -180,7 +180,7 @@ final class RuleAnalysis {
       });
 
   /// Returns `true` if [ruleKey] is reachable from `start()` (or `false` if the
-  /// grammar has no `start()` production).
+  /// grammar has no `start()` parser).
   bool isReachableFromStart(RuleKey ruleKey) {
     final startAnalyzer = graphAnalysis.startAnalyzer;
     final wrapper = grammar.rules[ruleKey];
@@ -188,7 +188,7 @@ final class RuleAnalysis {
     return startAnalyzer.parsers.contains(wrapper);
   }
 
-  /// Returns `true` if the body of [ruleKey] (within its own production
+  /// Returns `true` if the body of [ruleKey] (within its own parser
   /// boundary) directly contains an [OpaqueParser].
   bool hasOpaque(RuleKey ruleKey) => _hasOpaqueCache.putIfAbsent(ruleKey, () {
     final wrapper = grammar.rules[ruleKey];
@@ -206,7 +206,7 @@ final class RuleAnalysis {
     return false;
   });
 
-  /// Direct production callees referenced inside [ruleKey]'s own body
+  /// Direct parser callees referenced inside [ruleKey]'s own body
   /// (stopping at evaluator-owned `ruleWrappers` by exact identity).
   List<RuleKey> directCallees(RuleKey ruleKey) =>
       _calleesCache.putIfAbsent(ruleKey, () {
@@ -232,7 +232,7 @@ final class RuleAnalysis {
         return List.unmodifiable(found);
       });
 
-  /// Direct production callers that reference [ruleKey].
+  /// Direct parser callers that reference [ruleKey].
   List<RuleKey> directCallers(RuleKey ruleKey) {
     final callers = _callersCache ??= _buildCallersIndex();
     return callers[ruleKey] ?? const [];

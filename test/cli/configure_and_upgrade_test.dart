@@ -271,7 +271,7 @@ plugins:
             '--enable',
             'duplicate_parser',
             '--disable',
-            'unused_production',
+            'unused_parser',
             '--severity',
             'shadowed_choice=info',
             '--path',
@@ -286,7 +286,7 @@ plugins:
         check(inspection.diagnostics['character_repeater']).equals(true);
         check(inspection.diagnostics['left_recursion']).equals('error');
         check(inspection.diagnostics['duplicate_parser']).equals(true);
-        check(inspection.diagnostics['unused_production']).equals(false);
+        check(inspection.diagnostics['unused_parser']).equals(false);
         check(inspection.diagnostics['shadowed_choice']).equals('info');
 
         // 2. Reset a single rule via --severity <rule>=default.
@@ -388,7 +388,7 @@ plugins:
 
       // 3b. Option 3 on a default-on warning rule toggles it off (false), then
       // toggling again resets it back to default (removed).
-      final answersWarnOff = ['3', 'unused_production'].iterator;
+      final answersWarnOff = ['3', 'unused_parser'].iterator;
       check(
         await runPetitParserTools(
           ['configure', '--path', tempDir.path],
@@ -398,9 +398,9 @@ plugins:
         ),
       ).equals(0);
       insp = OptionsPatcher.inspectPlugin(optionsFile.readAsStringSync());
-      check(insp.diagnostics['unused_production']).equals(false);
+      check(insp.diagnostics['unused_parser']).equals(false);
 
-      final answersWarnOn = ['3', 'unused_production'].iterator;
+      final answersWarnOn = ['3', 'unused_parser'].iterator;
       check(
         await runPetitParserTools(
           ['configure', '--path', tempDir.path],
@@ -410,7 +410,7 @@ plugins:
         ),
       ).equals(0);
       insp = OptionsPatcher.inspectPlugin(optionsFile.readAsStringSync());
-      check(insp.diagnostics.containsKey('unused_production')).isFalse;
+      check(insp.diagnostics.containsKey('unused_parser')).isFalse;
 
       // 4. Choose option 6 (cancel) makes no edits.
       final beforeCancel = optionsFile.readAsStringSync();

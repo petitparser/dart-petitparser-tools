@@ -80,7 +80,7 @@ class ExprGrammar extends GrammarDefinition {
 
   Parser prefixOnly() => digit().plus().flatten();
 
-  Parser parametrizedProduction(Parser p) => p.trim();
+  Parser parametrizedParser(Parser p) => p.trim();
 }
 ''',
       });
@@ -171,13 +171,13 @@ class ExprGrammar extends GrammarDefinition {
       check(optResult.isSuccess).isTrue;
       check(optResult.optimized).isTrue;
 
-      // 5. Parametrized production & missing rule throw explicit ArgumentErrors
+      // 5. Parametrized parser & missing rule throw explicit ArgumentErrors
       // instead of silently falling back to `start()`.
       check(
         () => StaticRunner.runGrammar(
           grammar,
           '1',
-          ruleName: 'parametrizedProduction',
+          ruleName: 'parametrizedParser',
         ),
       ).throws<ArgumentError>();
       check(
@@ -742,7 +742,7 @@ Parser<dynamic> fnB() => char('b').seq(ref0(fnA)).or(char('y'));
       }
 
       // Circular standalone functions are synthesized into a cyclic implicit
-      // grammar with productions `fnA` and `fnB`.
+      // grammar with parsers `fnA` and `fnB`.
       final circUnit = units
           .firstWhere((u) => u.path.endsWith('circular.dart'))
           .unit;
@@ -756,7 +756,7 @@ Parser<dynamic> fnB() => char('b').seq(ref0(fnA)).or(char('y'));
       check(circGraph.stronglyConnectedComponents).isNotEmpty;
     });
 
-    test('direct variable/field/function references become productions and '
+    test('direct variable/field/function references become parsers and '
         'parametrized helpers resolve statically', () async {
       final units = await _resolveFiles(tempDir, {
         'uri_like.dart': r'''
@@ -808,7 +808,7 @@ class ParamGrammar extends GrammarDefinition<Object?> {
 ''',
       });
 
-      // 1. uri_like.dart -> implicit grammar with all 6 productions.
+      // 1. uri_like.dart -> implicit grammar with all 6 parsers.
       final uriUnit = units
           .firstWhere((u) => u.path.endsWith('uri_like.dart'))
           .unit;
@@ -852,7 +852,7 @@ class ParamGrammar extends GrammarDefinition<Object?> {
       check(dep.nodes.length).equals(6);
       check(dep.edges.length).equals(5);
 
-      // Run executes cleanly with production trace boundaries.
+      // Run executes cleanly with parser trace boundaries.
       final playRes = StaticRunner.runGrammar(
         uriGrammar,
         'https://example.com/a?b=1#c',
@@ -884,7 +884,7 @@ class ParamGrammar extends GrammarDefinition<Object?> {
       final identKey = paramGrammar.rules.keys.firstWhere(
         (k) => k.name == '_ident',
       );
-      // Locally-declared field promoted to auxiliary production must be in
+      // Locally-declared field promoted to auxiliary parser must be in
       // declaredRuleKeys (not falsely flagged as inherited).
       check(paramGrammar.declaredRuleKeys).contains(identKey);
       final paramPlay = StaticRunner.runGrammar(paramGrammar, '( hello )');
@@ -893,7 +893,7 @@ class ParamGrammar extends GrammarDefinition<Object?> {
       check(paramPlay.isFullMatch).isTrue;
     });
 
-    test('links implicit grammar productions transitively through parametrized helper functions', () async {
+    test('links implicit grammar parsers transitively through parametrized helper functions', () async {
       final units = await _resolveFiles(tempDir, {
         'transitive_implicit.dart': r'''
 import 'package:petitparser/petitparser.dart';

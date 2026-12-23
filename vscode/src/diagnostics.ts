@@ -17,7 +17,7 @@ export {
 /**
  * Publishes PetitParser discovery recommendations to VS Code's standard
  * **Problems** window (`DiagnosticCollection`) instead of cluttering the
- * **Parsers & Productions** TreeView.
+ * **Parsers** TreeView.
  */
 export class RecommendationDiagnosticsManager implements vscode.Disposable {
   private readonly collection =

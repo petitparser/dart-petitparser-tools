@@ -32,7 +32,7 @@ final class AstSpan {
   /// Span length in UTF-16 code units.
   final int length;
 
-  /// Optional short human-readable label (e.g., production name).
+  /// Optional short human-readable label (e.g., parser name).
   final String? label;
 
   /// Exclusive end offset in UTF-16 code units.
@@ -52,7 +52,7 @@ final class AstSpan {
   String toString() => '$filePath:$offset+$length';
 }
 
-/// Stable identifier for a production rule or standalone parser declaration.
+/// Stable identifier for a parser rule or standalone parser declaration.
 final class RuleKey {
   const RuleKey({required this.name, this.enclosingName, this.filePath});
 
@@ -97,16 +97,16 @@ final class ParserOriginMap {
   /// Span of the Dart expression that constructed a [Parser] node.
   final Map<Parser<dynamic>, AstSpan> nodeOrigins = Map.identity();
 
-  /// Span of each production method's or variable's declaring name.
+  /// Span of each parser method's or variable's declaring name.
   final Map<RuleKey, AstSpan> ruleDefinitions = {};
 
-  /// Canonical [LabeledParser] wrapper for each evaluated production rule.
+  /// Canonical [LabeledParser] wrapper for each evaluated parser rule.
   final Map<RuleKey, LabeledParser<dynamic>> labeledRules = {};
 
-  /// Identity set of evaluator-created production boundary wrappers.
+  /// Identity set of evaluator-created parser boundary wrappers.
   ///
   /// Tracking boundary wrappers by exact identity guarantees that user-written
-  /// `.labeled('foo')` calls inside another production can never hijack rule
+  /// `.labeled('foo')` calls inside another parser can never hijack rule
   /// attribution.
   final Set<LabeledParser<dynamic>> ruleWrappers = Set.identity();
 
@@ -186,13 +186,13 @@ final class ParserOriginMap {
     (refCallSites[key] ??= []).add(span);
   }
 
-  /// Returns `true` if [parser] is an evaluator-created production boundary
+  /// Returns `true` if [parser] is an evaluator-created parser boundary
   /// wrapper (and NOT a user-written `.labeled(...)` call).
   bool isRuleWrapper(Parser<dynamic> parser) =>
       parser is LabeledParser && ruleWrappers.contains(parser);
 
   /// Returns the [RuleKey] for [wrapper] if it is an evaluator-created
-  /// production wrapper, or `null` otherwise.
+  /// parser wrapper, or `null` otherwise.
   RuleKey? ruleKeyOf(Parser<dynamic> parser) =>
       parser is LabeledParser ? ruleKeyForWrapper[parser] : null;
 

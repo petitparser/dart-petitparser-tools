@@ -26,7 +26,7 @@ export interface DependenciesPanelState {
 type IncomingDependenciesMessage =
   | { type: 'ready' }
   | { type: 'jumpToSpan'; span: SpanPayload }
-  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload };
+  | { type: 'jumpToParser'; ruleName: string; fallbackSpan?: SpanPayload };
 
 export class DependenciesPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -40,15 +40,15 @@ export class DependenciesPanelManager implements vscode.Disposable {
   private lastDepGraph: DependencyGraphResult | null = null;
   private renderCounter = 0;
   private webviewReady = false;
-  private onProductionSelected?: (target: ParserTarget) => void;
+  private onParserSelected?: (target: ParserTarget) => void;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly serverClient: PetitParserServerClient,
   ) {}
 
-  setOnProductionSelected(handler: (target: ParserTarget) => void): void {
-    this.onProductionSelected = handler;
+  setOnParserSelected(handler: (target: ParserTarget) => void): void {
+    this.onParserSelected = handler;
   }
 
   get isOpen(): boolean {
@@ -182,11 +182,11 @@ export class DependenciesPanelManager implements vscode.Disposable {
 
   /**
    * Follows editor/sidebar selection automatically across files, grammars, and
-   * productions unless pinned.
+   * parsers unless pinned.
    */
   async followSelection(target: ParserTarget): Promise<void> {
     if (!this.panel || this.state.pinned) return;
-    // Standalone single parsers don't have a multi-production dependency graph;
+    // Standalone single parsers don't have a multi-parser dependency graph;
     // preserve the current grammar graph when cursor touches a standalone parser.
     if (target.parserName && !target.grammarName) return;
 
@@ -212,7 +212,7 @@ export class DependenciesPanelManager implements vscode.Disposable {
     if (sameGrammar && this.state.hops === 'all' && target.ruleName) {
       this.updateTitle();
       void this.panel.webview.postMessage({
-        type: 'highlightProduction',
+        type: 'highlightParser',
         ruleName: target.ruleName,
         state: this.state,
       });
@@ -247,13 +247,13 @@ export class DependenciesPanelManager implements vscode.Disposable {
       case 'jumpToSpan':
         await revealSpan(msg.span);
         break;
-      case 'jumpToProduction': {
-        const span = this.findProductionSpan(msg.ruleName) ?? msg.fallbackSpan;
+      case 'jumpToParser': {
+        const span = this.findParserSpan(msg.ruleName) ?? msg.fallbackSpan;
         if (span) {
           await revealSpan(span);
         }
         this.state.ruleName = msg.ruleName;
-        this.onProductionSelected?.({
+        this.onParserSelected?.({
           filePath: this.state.filePath,
           grammarName: this.state.grammarName,
           ruleName: msg.ruleName,
@@ -261,7 +261,7 @@ export class DependenciesPanelManager implements vscode.Disposable {
         if (this.state.hops === 'all') {
           this.updateTitle();
           void this.panel?.webview.postMessage({
-            type: 'highlightProduction',
+            type: 'highlightParser',
             ruleName: msg.ruleName,
             state: this.state,
           });
@@ -296,7 +296,7 @@ export class DependenciesPanelManager implements vscode.Disposable {
           type: 'error',
           state: this.state,
           message:
-            'Dependencies requires a GrammarDefinition, mixin, or multi-production parser in this file.',
+            'Dependencies requires a GrammarDefinition, mixin, or multi-parser definition in this file.',
         });
         return;
       }
@@ -349,7 +349,7 @@ export class DependenciesPanelManager implements vscode.Disposable {
     }
   }
 
-  private findProductionSpan(ruleName: string): SpanPayload | undefined {
+  private findParserSpan(ruleName: string): SpanPayload | undefined {
     if (!this.lastInspect) return undefined;
     const grammar =
       this.lastInspect.grammars.find(
@@ -358,7 +358,7 @@ export class DependenciesPanelManager implements vscode.Disposable {
     if (!grammar) return undefined;
     return (
       grammar.rules.find((r) => r.name === ruleName)?.definitionSpan ??
-      grammar.parametrizedProductions.find((m) => m.name === ruleName)
+      grammar.parametrizedParsers.find((m) => m.name === ruleName)
         ?.definitionSpan
     );
   }

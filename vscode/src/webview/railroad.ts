@@ -2,6 +2,7 @@ import type { RailroadSvgResult, SpanPayload } from '../types';
 import {
   parseSafeSvgElement,
   resolveSvgClickAction,
+  scrollElementInCanvas,
   SvgCanvasController,
 } from './canvasController';
 
@@ -27,7 +28,7 @@ type HostMessage =
   | { type: 'data'; state: HostStateSnapshot; railroad: RailroadSvgResult }
   | { type: 'error'; state: HostStateSnapshot; message: string }
   | {
-      type: 'highlightProduction';
+      type: 'highlightParser';
       ruleName: string;
       state: HostStateSnapshot;
     }
@@ -65,7 +66,7 @@ canvasRailroad.addEventListener('click', (e) => {
   if (!action) return;
   if (action.kind === 'jumpToRule') {
     vscode.postMessage({
-      type: 'jumpToProduction',
+      type: 'jumpToParser',
       ruleName: action.ruleName,
       fallbackSpan: action.fallbackSpan,
     });
@@ -77,7 +78,7 @@ canvasRailroad.addEventListener('click', (e) => {
   }
 });
 
-function highlightActiveProductionInAllSvg(ruleName: string): void {
+function highlightActiveParserInAllSvg(ruleName: string): void {
   const prev = canvasRailroad.querySelectorAll('.pp-active-rule');
   for (const el of Array.from(prev)) {
     el.classList.remove('pp-active-rule');
@@ -88,7 +89,7 @@ function highlightActiveProductionInAllSvg(ruleName: string): void {
   for (const section of Array.from(sections)) {
     if (section.getAttribute('data-rule') === ruleName) {
       section.classList.add('pp-active-rule');
-      section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      scrollElementInCanvas(canvasRailroad, section, 'left-aligned');
       break;
     }
   }
@@ -114,8 +115,8 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     return;
   }
 
-  if (msg.type === 'highlightProduction') {
-    highlightActiveProductionInAllSvg(msg.ruleName);
+  if (msg.type === 'highlightParser') {
+    highlightActiveParserInAllSvg(msg.ruleName);
     return;
   }
 
@@ -126,7 +127,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     // Default zoom is 100% (no auto-fit).
     railroadCanvas.setSvg(svg, { fit: false });
     if (msg.state.allRules && msg.state.ruleName) {
-      highlightActiveProductionInAllSvg(msg.state.ruleName);
+      highlightActiveParserInAllSvg(msg.state.ruleName);
+    } else {
+      canvasRailroad.scrollLeft = 0;
     }
   }
 });

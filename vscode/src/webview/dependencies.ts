@@ -2,6 +2,7 @@ import type { DependencyGraphResult, SpanPayload } from '../types';
 import {
   parseSafeSvgElement,
   resolveSvgClickAction,
+  scrollElementInCanvas,
   SvgCanvasController,
 } from './canvasController';
 
@@ -31,7 +32,7 @@ type HostMessage =
     }
   | { type: 'error'; state: HostStateSnapshot; message: string }
   | {
-      type: 'highlightProduction';
+      type: 'highlightParser';
       ruleName: string;
       state: HostStateSnapshot;
     }
@@ -69,7 +70,7 @@ canvasDependencies.addEventListener('click', (e) => {
   if (!action) return;
   if (action.kind === 'jumpToRule') {
     vscode.postMessage({
-      type: 'jumpToProduction',
+      type: 'jumpToParser',
       ruleName: action.ruleName,
       fallbackSpan: action.fallbackSpan,
     });
@@ -81,7 +82,7 @@ canvasDependencies.addEventListener('click', (e) => {
   }
 });
 
-function highlightActiveProductionNode(ruleName: string): void {
+function highlightActiveParserNode(ruleName: string): void {
   const prev = canvasDependencies.querySelectorAll('.pp-active-rule');
   for (const el of Array.from(prev)) {
     el.classList.remove('pp-active-rule');
@@ -90,6 +91,7 @@ function highlightActiveProductionNode(ruleName: string): void {
   for (const node of Array.from(nodes)) {
     if (node.getAttribute('data-rule') === ruleName) {
       node.classList.add('pp-active-rule');
+      scrollElementInCanvas(canvasDependencies, node, 'if-needed');
       break;
     }
   }
@@ -115,8 +117,8 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     return;
   }
 
-  if (msg.type === 'highlightProduction') {
-    highlightActiveProductionNode(msg.ruleName);
+  if (msg.type === 'highlightParser') {
+    highlightActiveParserNode(msg.ruleName);
     return;
   }
 
@@ -129,7 +131,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     // Default zoom is 100% (no auto-fit).
     dependencyCanvas.setSvg(svg, { fit: false });
     if (msg.state.ruleName) {
-      highlightActiveProductionNode(msg.state.ruleName);
+      highlightActiveParserNode(msg.state.ruleName);
     }
   }
 });

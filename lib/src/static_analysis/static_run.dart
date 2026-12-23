@@ -29,7 +29,7 @@ final class StaticRunConfig {
   final int maxSteps;
 
   /// When `true` (default), trace/profile/backtrack focus on evaluator-owned
-  /// labeled production rules while still intercepting leaf parsers on failure
+  /// labeled parser rules while still intercepting leaf parsers on failure
   /// for exact farthest-failure diagnosis.
   final bool labeledOnly;
 
@@ -75,7 +75,7 @@ final class RunFatalError {
   /// Human-readable description of the fatal issue.
   final String message;
 
-  /// Owning production rule key, if inside a `GrammarDefinition`.
+  /// Owning parser rule key, if inside a `GrammarDefinition`.
   final RuleKey? owningRule;
 
   /// Exact Dart source span of the offending parser, if available.
@@ -115,7 +115,7 @@ final class RunTraceNode {
   final List<RunTraceNode> children;
 }
 
-/// A farthest-failure diagnostic candidate with its active production stack.
+/// A farthest-failure diagnostic candidate with its active parser stack.
 final class RunFailureCandidate {
   const RunFailureCandidate({
     required this.position,
@@ -262,10 +262,10 @@ final class RunDebugStep {
   /// Human-readable rule or combinator label.
   final String label;
 
-  /// Evaluator-owned production [RuleKey], if [isRule] is `true`.
+  /// Evaluator-owned parser [RuleKey], if [isRule] is `true`.
   final RuleKey? ruleKey;
 
-  /// Whether this step corresponds to an evaluator-owned production rule.
+  /// Whether this step corresponds to an evaluator-owned parser rule.
   final bool isRule;
 
   /// Input offset where the activation began.
@@ -281,7 +281,7 @@ final class RunDebugStep {
   /// Event outcome (`pending` on `enter`, or `success`/`failure`/`aborted`).
   final RunDebugStepOutcome outcome;
 
-  /// Snapshot of the active production call stack at this event.
+  /// Snapshot of the active parser call stack at this event.
   final List<String> ruleStack;
 
   /// Number of times this parser has been invoked at [startPosition] (`> 1`
@@ -583,7 +583,7 @@ abstract final class StaticRunner {
   /// `'start'`, or the sole rule if absent).
   ///
   /// Throws [ArgumentError] with an explicit structured message if [ruleName]
-  /// is a parametrized production (`ref1`..`ref9`) or does not exist—never
+  /// is a parametrized parser (`ref1`..`ref9`) or does not exist—never
   /// silently falling back to `start()`.
   static StaticRunResult runGrammar(
     EvaluatedGrammar grammar,
@@ -632,7 +632,7 @@ abstract final class StaticRunner {
       targetWrapper = first.value;
     } else {
       throw ArgumentError(
-        "Grammar '${grammar.name}' has no non-parametrized productions to execute.",
+        "Grammar '${grammar.name}' has no non-parametrized parsers to execute.",
       );
     }
 
@@ -907,7 +907,7 @@ abstract final class StaticRunner {
   }
 
   /// Optimizes a cloned copy of [root] using upstream [optimize] rules (with
-  /// [FastRemoveDuplicate]) while preserving evaluator-owned production
+  /// [FastRemoveDuplicate]) while preserving evaluator-owned parser
   /// [LabelParser] wrappers and their source spans.
   static ({Parser<dynamic> optimizedRoot, ParserOriginMap optimizedOrigins})
   _optimizePreservingLabels(

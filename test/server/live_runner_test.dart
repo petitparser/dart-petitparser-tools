@@ -380,7 +380,7 @@ void main() {
       check((param['suggestedFactories'] as List).cast<String>())
           .contains('ParametrizedGrammar.standard()');
 
-      // 8. Private rule & parametrized production -> ineligible.
+      // 8. Private rule & parametrized parser -> ineligible.
       final privRule = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
@@ -389,14 +389,13 @@ void main() {
       check(privRule['eligible']).equals(false);
       check(privRule['reasonKind']).equals('private_rule');
 
-      final parametrizedProduction = await service.checkLiveEligibility(
+      final parametrizedParser = await service.checkLiveEligibility(
         filePath: richFile,
         grammarName: 'RichCalcGrammar',
         ruleName: 'spaced',
       );
-      check(parametrizedProduction['eligible']).equals(false);
-      check(parametrizedProduction['reasonKind'])
-          .equals('parametrized_production');
+      check(parametrizedParser['eligible']).equals(false);
+      check(parametrizedParser['reasonKind']).equals('parametrized_parser');
 
       // 9. Standalone parsers: top-level var, getter, zero-arg fn, param fn, private, class fields.
       check(
@@ -1256,7 +1255,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
       }
     });
 
-    test('runs Live Mode and Debug Harness cleanly on implicit top-level grammars, SeparatedRepeatingParser, bounded repeaters, and public field auxiliary productions', () async {
+    test('runs Live Mode and Debug Harness cleanly on implicit top-level grammars, SeparatedRepeatingParser, bounded repeaters, and public field auxiliary parsers', () async {
       final service = PetitParserIdeService();
       addTearDown(service.dispose);
       final uriLikeFile = p.join(pkgDir.path, 'lib', 'implicit_uri.dart');
@@ -1354,7 +1353,7 @@ class FieldAuxGrammar extends GrammarDefinition<String> {
       check(boundedLive['fatalErrors'] as List).isEmpty;
       check(boundedLive['isSuccess']).equals(true);
 
-      // 3. Public Parser field promoted to auxiliary production on a
+      // 3. Public Parser field promoted to auxiliary parser on a
       // GrammarDefinition (e.g. BibTeXDefinition.type) runs in Live Mode
       // and generates a targeted Debug Harness (not silently falling back to start).
       final fieldLive = await service.runParser(

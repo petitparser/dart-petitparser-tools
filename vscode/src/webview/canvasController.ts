@@ -89,6 +89,141 @@ export function clampScale(scale: number): number {
   return Math.min(MAX_ZOOM_SCALE, Math.max(MIN_ZOOM_SCALE, scale));
 }
 
+export interface ScrollRectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface ComputedCanvasScroll {
+  scrollLeft: number;
+  scrollTop: number;
+  shouldScroll: boolean;
+}
+
+/**
+ * Pure scroll-target calculator for Railroad and Dependency Graph viewports:
+ * - `horizontal: 'start'` (Railroad) always aligns `scrollLeft` to `0` so the
+ *   beginning of the parser definition stays visible, while centering vertically.
+ * - `horizontal: 'nearest'` (Dependencies) leaves the viewport untouched when
+ *   the element is already visible (within `margin` px), and otherwise centers
+ *   the element inside the viewport.
+ */
+export function computeHorizontalAlignedScroll(params: {
+  viewportRect: ScrollRectLike;
+  elementRect: ScrollRectLike;
+  scrollLeft: number;
+  scrollTop: number;
+  horizontal: 'start' | 'nearest';
+  margin?: number;
+}): ComputedCanvasScroll {
+  const { viewportRect, elementRect, scrollLeft, scrollTop, horizontal } =
+    params;
+  const margin = params.margin ?? 16;
+
+  if (horizontal === 'start') {
+    const centeredTop = Math.max(
+      0,
+      scrollTop +
+        (elementRect.top - viewportRect.top) -
+        (viewportRect.height - elementRect.height) / 2,
+    );
+    return {
+      scrollLeft: 0,
+      scrollTop: centeredTop,
+      shouldScroll: true,
+    };
+  }
+
+  const elRight = elementRect.left + elementRect.width;
+  const elBottom = elementRect.top + elementRect.height;
+  const vpRight = viewportRect.left + viewportRect.width;
+  const vpBottom = viewportRect.top + viewportRect.height;
+
+  const isHorizontallyVisible =
+    elementRect.left >= viewportRect.left + margin &&
+    elRight <= vpRight - margin;
+  const isVerticallyVisible =
+    elementRect.top >= viewportRect.top + margin &&
+    elBottom <= vpBottom - margin;
+
+  if (isHorizontallyVisible && isVerticallyVisible) {
+    return { scrollLeft, scrollTop, shouldScroll: false };
+  }
+
+  const centeredLeft = Math.max(
+    0,
+    scrollLeft +
+      (elementRect.left - viewportRect.left) -
+      (viewportRect.width - elementRect.width) / 2,
+  );
+  const centeredTop = Math.max(
+    0,
+    scrollTop +
+      (elementRect.top - viewportRect.top) -
+      (viewportRect.height - elementRect.height) / 2,
+  );
+
+  return {
+    scrollLeft: centeredLeft,
+    scrollTop: centeredTop,
+    shouldScroll: true,
+  };
+}
+
+/**
+ * Scrolls `element` inside `viewport` using either left-aligned mode (Railroad)
+ * or scroll-into-view-if-needed mode (Dependencies).
+ */
+export function scrollElementInCanvas(
+  viewport: HTMLElement,
+  element: Element,
+  mode: 'left-aligned' | 'if-needed',
+): void {
+  const vpRect =
+    typeof viewport.getBoundingClientRect === 'function'
+      ? viewport.getBoundingClientRect()
+      : null;
+  const elRect =
+    typeof element.getBoundingClientRect === 'function'
+      ? element.getBoundingClientRect()
+      : null;
+
+  if (vpRect && elRect && vpRect.width > 0 && vpRect.height > 0) {
+    const target = computeHorizontalAlignedScroll({
+      viewportRect: vpRect,
+      elementRect: elRect,
+      scrollLeft: viewport.scrollLeft ?? 0,
+      scrollTop: viewport.scrollTop ?? 0,
+      horizontal: mode === 'left-aligned' ? 'start' : 'nearest',
+    });
+    if (!target.shouldScroll) return;
+    if (typeof viewport.scrollTo === 'function') {
+      viewport.scrollTo({
+        left: target.scrollLeft,
+        top: target.scrollTop,
+        behavior: 'smooth',
+      });
+      return;
+    }
+    viewport.scrollLeft = target.scrollLeft;
+    viewport.scrollTop = target.scrollTop;
+    return;
+  }
+
+  if (typeof element.scrollIntoView === 'function') {
+    element.scrollIntoView({
+      behavior: 'smooth',
+      block: mode === 'left-aligned' ? 'center' : 'nearest',
+      inline: mode === 'left-aligned' ? 'start' : 'nearest',
+    });
+  }
+  if (mode === 'left-aligned') {
+    viewport.scrollLeft = 0;
+  }
+}
+
 export function shouldStartDrag(dx: number, dy: number): boolean {
   return Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
 }

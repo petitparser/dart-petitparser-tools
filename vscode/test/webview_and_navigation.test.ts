@@ -33,6 +33,7 @@ import {
   clampScale,
   computeAnchoredZoom,
   computeHeatmapLevel,
+  computeHorizontalAlignedScroll,
   resolveSvgClickAction,
   sanitizeSvgStyleText,
   shouldStartDrag,
@@ -44,7 +45,7 @@ import {
   formatInputPosition,
   formatInputRange,
   formatMicros,
-  formatProductionStack,
+  formatParserStack,
   formatSourceLocation,
 } from '../src/webview/runFormat';
 import {
@@ -183,7 +184,7 @@ describe('findRuleAtPosition and findTargetAtPosition cursor synchronization', (
             },
           },
         ],
-        parametrizedProductions: [
+        parametrizedParsers: [
           {
             name: 'token',
             parameterCount: 1,
@@ -300,7 +301,7 @@ describe('findRuleAtPosition and findTargetAtPosition cursor synchronization', (
               },
             },
           ],
-          parametrizedProductions: [
+          parametrizedParsers: [
             {
               name: 'token',
               parameterCount: 1,
@@ -405,6 +406,44 @@ describe('buildRecommendationDiagnosticSpecs (Problems window integration)', () 
 });
 
 describe('SvgCanvasController zoom & drag math', () => {
+  it('computes left-aligned Railroad scroll and if-needed Dependencies scroll', () => {
+    const vp = { left: 0, top: 0, width: 400, height: 300 };
+    const offscreenRight = { left: 600, top: 500, width: 200, height: 80 };
+    const rrScroll = computeHorizontalAlignedScroll({
+      viewportRect: vp,
+      elementRect: offscreenRight,
+      scrollLeft: 250,
+      scrollTop: 100,
+      horizontal: 'start',
+    });
+    assert.equal(rrScroll.shouldScroll, true);
+    assert.equal(rrScroll.scrollLeft, 0);
+    assert.equal(rrScroll.scrollTop, 490);
+
+    const alreadyVisible = { left: 80, top: 60, width: 120, height: 40 };
+    const depNoScroll = computeHorizontalAlignedScroll({
+      viewportRect: vp,
+      elementRect: alreadyVisible,
+      scrollLeft: 50,
+      scrollTop: 30,
+      horizontal: 'nearest',
+    });
+    assert.equal(depNoScroll.shouldScroll, false);
+    assert.equal(depNoScroll.scrollLeft, 50);
+    assert.equal(depNoScroll.scrollTop, 30);
+
+    const depScroll = computeHorizontalAlignedScroll({
+      viewportRect: vp,
+      elementRect: offscreenRight,
+      scrollLeft: 50,
+      scrollTop: 30,
+      horizontal: 'nearest',
+    });
+    assert.equal(depScroll.shouldScroll, true);
+    assert.equal(depScroll.scrollLeft, 550);
+    assert.equal(depScroll.scrollTop, 420);
+  });
+
   it('clamps scale within safe bounds', () => {
     assert.equal(clampScale(0.01), 0.2);
     assert.equal(clampScale(10), 4.0);
@@ -579,39 +618,39 @@ describe('SVG click routing and backtrack heatmap levels', () => {
   });
 });
 
-describe('CodeLens formatting (Run / Inspect / Railroad / Dependencies order & Parametrized Production)', () => {
+describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies order & single-char badges)', () => {
   const dummySpan = { filePath: '/repo/calc.dart', offset: 10, length: 4 };
 
-  it('orders actions as Run, Inspect, Railroad, Dependencies (plus Debug) with no Sample or Play', () => {
-    const prodSpecs = buildCodeLensSpecs('/repo/calc.dart', {
-      kind: 'production',
+  it('orders actions as Run, Debug, Inspect, Railroad, Dependencies with ε and ↻ badges', () => {
+    const parserSpecs = buildCodeLensSpecs('/repo/calc.dart', {
+      kind: 'parser',
       grammarName: 'CalcGrammar',
       ruleName: 'number',
       span: dummySpan,
       incomingCount: 1,
       outgoingCount: 0,
       callSiteCount: 2,
-      isNullable: false,
-      isCyclic: false,
+      isNullable: true,
+      isCyclic: true,
       isLeftRecursive: false,
       warningCount: 1,
     });
-    const prodTitles = prodSpecs.map((s) => s.title);
-    assert.deepEqual(prodTitles, [
+    const parserTitles = parserSpecs.map((s) => s.title);
+    assert.deepEqual(parserTitles, [
       '$(play) Run',
+      '$(debug-alt) Debug',
       '$(inspect) Inspect',
       '$(git-branch) Railroad',
       '$(references) Dependencies',
-      '$(debug-alt) Debug',
-      '1 in · 0 out',
-      '1 warning',
+      'ε ↻ · 1 warning',
     ]);
     assert.equal(
-      prodSpecs.some(
+      parserSpecs.some(
         (s) =>
           s.title.includes('Sample') ||
           s.title.includes('Play') ||
-          s.title.includes('Optimizer'),
+          s.title.includes('Optimizer') ||
+          s.title.includes(' in · '),
       ),
       false,
     );
@@ -625,9 +664,9 @@ describe('CodeLens formatting (Run / Inspect / Railroad / Dependencies order & P
       classSpecs.map((s) => s.title),
       [
         '$(play) Run',
+        '$(debug-alt) Debug',
         '$(git-branch) Railroad',
         '$(references) Dependencies',
-        '$(debug-alt) Debug',
       ],
     );
 
@@ -648,13 +687,13 @@ describe('CodeLens formatting (Run / Inspect / Railroad / Dependencies order & P
     });
     assert.deepEqual(
       standaloneSpecs.map((s) => s.title),
-      ['$(play) Run', '$(git-branch) Railroad', '$(debug-alt) Debug'],
+      ['$(play) Run', '$(debug-alt) Debug', '$(git-branch) Railroad'],
     );
   });
 
-  it('labels parametrized productions without macro terminology', () => {
+  it('labels parametrized parsers without macro terminology or in counts', () => {
     const specs = buildCodeLensSpecs('/repo/calc.dart', {
-      kind: 'parametrizedProduction',
+      kind: 'parametrizedParser',
       grammarName: 'CalcGrammar',
       ruleName: 'spaced',
       parameterCount: 1,
@@ -663,8 +702,8 @@ describe('CodeLens formatting (Run / Inspect / Railroad / Dependencies order & P
       span: dummySpan,
     });
     assert.equal(specs.length, 1);
-    assert.equal(specs[0].title, 'parametrized production (1) · 3 in');
-    assert.equal(specs[0].command, 'petitparser.inspectProduction');
+    assert.equal(specs[0].title, 'parametrized parser (1)');
+    assert.equal(specs[0].command, 'petitparser.inspectParser');
     assert.equal(specs[0].tooltip?.toLowerCase().includes('macro'), false);
   });
 });
@@ -1362,8 +1401,17 @@ function bootWebviewBundle(params: {
   class MockDOMParser {
     parseFromString(markup: string) {
       const svg = new MockElement('svg');
-      const vbMatch = /\bviewBox="([^"]+)"/.exec(markup);
-      if (vbMatch) svg.setAttribute('viewBox', vbMatch[1]);
+      const openTagMatch = /<svg\b([^>]*)>/i.exec(markup);
+      if (openTagMatch) {
+        const attrs = openTagMatch[1];
+        const vbMatch = /\bviewBox="([^"]+)"/.exec(attrs);
+        if (vbMatch) svg.setAttribute('viewBox', vbMatch[1]);
+        const dataAttrRegex = /\b(data-[a-zA-Z0-9-]+)="([^"]*)"/g;
+        let dataMatch: RegExpExecArray | null;
+        while ((dataMatch = dataAttrRegex.exec(attrs)) !== null) {
+          svg.setAttribute(dataMatch[1], dataMatch[2]);
+        }
+      }
       return {
         documentElement: markup.includes('<svg') ? svg : null,
         querySelector: () => null,
@@ -1474,17 +1522,17 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     assert.equal(formatCompactInputRange(1, 1, 1, 6, 0, 5).text, '1:1–6');
     assert.equal(formatCompactInputRange(1, 3, 2, 4, 2, 12).text, '1:3–2:4');
 
-    assert.deepEqual(formatProductionStack([]), { text: '—', tooltip: '' });
-    assert.deepEqual(formatProductionStack(['start']), {
+    assert.deepEqual(formatParserStack([]), { text: '—', tooltip: '' });
+    assert.deepEqual(formatParserStack(['start']), {
       text: 'start',
       tooltip: 'start',
     });
-    assert.deepEqual(formatProductionStack(['start', 'expr']), {
+    assert.deepEqual(formatParserStack(['start', 'expr']), {
       text: 'start → expr',
       tooltip: 'start → expr',
     });
     assert.deepEqual(
-      formatProductionStack(['start', 'stmt', 'expr', 'term', 'number']),
+      formatParserStack(['start', 'stmt', 'expr', 'term', 'number']),
       {
         text: 'start → … → number',
         tooltip: 'start → stmt → expr → term → number',
@@ -1540,18 +1588,30 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     const commands = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
     const editorTitle = pkg.contributes.menus['editor/title'] ?? [];
 
-    // Railroad: all/single icon + pin/unpin icon in navigation, export in dropdown
-    assert.equal(commands.get('petitparser.railroad.showAllProductions')?.icon, '$(list-flat)');
-    assert.equal(commands.get('petitparser.railroad.showSingleProduction')?.icon, '$(list-selection)');
+    // Railroad: all/single icon + Pin/Unpin icon in navigation, export in dropdown
+    assert.equal(commands.get('petitparser.railroad.showAllParsers')?.icon, '$(list-flat)');
+    assert.equal(commands.get('petitparser.railroad.showSingleParser')?.icon, '$(list-selection)');
     assert.equal(commands.get('petitparser.railroad.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.railroad.pin')?.title, 'Pin');
     assert.equal(commands.get('petitparser.railroad.unpin')?.icon, '$(pinned)');
-    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.showAllProductions' && m.group?.startsWith('navigation')));
+    assert.equal(commands.get('petitparser.railroad.unpin')?.title, 'Unpin');
+    assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.showAllParsers' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.pin' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.railroad.exportSvg' && !m.group?.startsWith('navigation')));
 
-    // Dependencies: pin/unpin in navigation, Layout/Focus submenus & exports in dropdown
+    // Parser Inspector: Pin/Unpin in view/title, workspace scan removed
+    assert.equal(commands.get('petitparser.parserInspector.pin')?.title, 'Pin');
+    assert.equal(commands.get('petitparser.parserInspector.unpin')?.title, 'Unpin');
+    assert.equal(commands.has('petitparser.scanWorkspaceParsers'), false);
+    const viewTitle = pkg.contributes.menus['view/title'] ?? [];
+    assert.ok(viewTitle.some((m) => m.command === 'petitparser.parserInspector.pin' && m.group?.startsWith('navigation')));
+    assert.ok(viewTitle.some((m) => m.command === 'petitparser.parserInspector.unpin' && m.group?.startsWith('navigation')));
+
+    // Dependencies: Pin/Unpin in navigation, Layout/Focus submenus & exports in dropdown
     assert.equal(commands.get('petitparser.dependencies.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.dependencies.pin')?.title, 'Pin');
     assert.equal(commands.get('petitparser.dependencies.unpin')?.icon, '$(pinned)');
+    assert.equal(commands.get('petitparser.dependencies.unpin')?.title, 'Unpin');
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.pin' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.submenu === 'petitparser.dependencies.layoutMenu' && !m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.submenu === 'petitparser.dependencies.focusMenu' && !m.group?.startsWith('navigation')));
@@ -1559,11 +1619,26 @@ describe('Run location formatting, sortable table helpers, and package.json edit
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.exportDot' && !m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.dependencies.exportMermaid' && !m.group?.startsWith('navigation')));
 
-    // Run: pin/unpin in navigation
+    // Run: Pin/Unpin in navigation
     assert.equal(commands.get('petitparser.run.pin')?.icon, '$(pin)');
+    assert.equal(commands.get('petitparser.run.pin')?.title, 'Pin');
     assert.equal(commands.get('petitparser.run.unpin')?.icon, '$(pinned)');
+    assert.equal(commands.get('petitparser.run.unpin')?.title, 'Unpin');
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.run.pin' && m.group?.startsWith('navigation')));
     assert.ok(editorTitle.some((m) => m.command === 'petitparser.run.unpin' && m.group?.startsWith('navigation')));
+
+    // editor/context order: Run, Debug, Inspect, Railroad, Dependencies
+    const editorCtx = (pkg.contributes.menus['editor/context'] ?? [])
+      .filter((m) => m.when === 'resourceLangId == dart')
+      .sort((a, b) => (a.group ?? '').localeCompare(b.group ?? ''))
+      .map((m) => m.command);
+    assert.deepEqual(editorCtx, [
+      'petitparser.openRun',
+      'petitparser.debugInDart',
+      'petitparser.inspectParser',
+      'petitparser.openRailroad',
+      'petitparser.openDependencies',
+    ]);
     assert.equal(commands.has('petitparser.generateSample'), false);
     assert.equal(commands.has('petitparser.openPlay'), false);
   });
@@ -1592,21 +1667,21 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(html.includes('@container (min-width: 540px)'));
     assert.ok(html.includes('container-type: inline-size;'));
     assert.ok(html.includes('height: 100%;'));
-    // Verify controls appear before progress, which appears before stack/bottom
+    // Verify Debug controls appear directly before active step body (no progress chart or orange note)
+    assert.equal(html.includes('id="run-dbg-note"'), false);
+    assert.equal(html.includes('id="run-dbg-progress-section"'), false);
+    assert.ok(html.includes('id="run-progress-chart"'));
+    assert.ok(html.includes('id="run-progress-step"'));
     assert.ok(
       html.indexOf('id="run-dbg-controls"') <
-        html.indexOf('id="run-dbg-progress-section"'),
-    );
-    assert.ok(
-      html.indexOf('id="run-dbg-progress-section"') <
-        html.indexOf('id="run-dbg-bottom"'),
+        html.indexOf('id="run-dbg-body"'),
     );
     // Sticky header table uses border-collapse: separate and flush scrollports
     assert.ok(SHARED_WEBVIEW_CSS.includes('border-collapse: separate;'));
     assert.ok(SHARED_WEBVIEW_CSS.includes('z-index: 2;'));
     assert.ok(html.includes('pp-panel-scroll-flush'));
 
-    // Tab order: Result, Debug, Trace, Diagnose, Profile, Backtrack
+    // Tab order: Result, Debug, Trace, Diagnose, Profile, Backtrack, Progress
     const tabMatches = [...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(tabMatches, [
       'result',
@@ -1615,6 +1690,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       'diagnose',
       'profile',
       'backtrack',
+      'progress',
     ]);
 
     const env = bootWebviewBundle({
@@ -1774,7 +1850,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         ],
         heatmap: [{ start: 0, end: 3, intensity: 2, redundantVisits: 3 }],
         progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
-        progressSvg: '<svg viewBox="0 0 560 180"></svg>',
+        progressSvg:
+          '<svg viewBox="0 0 560 180" data-vb-w="560" data-vb-h="180" data-pad-left="44" data-pad-right="16" data-pad-top="16" data-pad-bottom="28" data-max-step="2" data-max-pos="3"></svg>',
         debugSteps: [
           {
             index: 0,
@@ -1830,17 +1907,24 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
     assert.equal(backdrop.textContent, '1+2');
 
-    // Result tab fills space with floating upper-right icon toggle between Text and Tree views
+    // Result tab defaults to Tree view, with Tree icon FIRST and Text icon SECOND
+    // pinned consistently to the upper-right of the bordered .pp-result-box
     const resultContainer = env.byId.get('run-content-result')!;
     assert.ok(resultContainer.querySelector('.pp-result-box') !== null);
     assert.ok(resultContainer.querySelector('.pp-result-value-fill') !== null);
     assert.ok(resultContainer.querySelector('.pp-result-view-toggle') !== null);
-    assert.equal(resultContainer.textContent.includes('Record(3)'), false);
-    const viewButtons = resultContainer.querySelectorAll('.pp-view-icon-btn');
-    assert.equal(viewButtons.length, 2);
-    viewButtons[1].dispatch('click');
     assert.ok(resultContainer.querySelector('[role="tree"]') !== null);
     assert.ok(resultContainer.textContent.includes('Record(3)'));
+    const viewButtons = resultContainer.querySelectorAll('.pp-view-icon-btn');
+    assert.equal(viewButtons.length, 2);
+    assert.equal(viewButtons[0].title, 'Tree view');
+    assert.equal(viewButtons[1].title, 'Text view');
+    assert.equal(viewButtons[0].getAttribute('aria-checked'), 'true');
+    assert.equal(viewButtons[1].getAttribute('aria-checked'), 'false');
+    // Toggle to Text view
+    viewButtons[1].dispatch('click');
+    assert.equal(resultContainer.querySelector('[role="tree"]'), null);
+    assert.equal(resultContainer.textContent.includes('Record(3)'), false);
 
     // Labeled productions toggle in header posts setLabeledOnly
     env.byId.get('run-labeled-only')!.dispatch('click');
@@ -1853,20 +1937,20 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       labeledOnly: false,
     });
 
-    // Switch to Debug tab: flat layout, Progress SVG middle, compact Stack bottom,
-    // Prev/Next Success/Failure icons, and NEVER posts debugStepChanged/debugClear!
+    // Switch to Debug tab: flat controls + status icon & stack directly below (no progress SVG or orange note),
+    // Prev/Next Success/Failure icons, tooltips on all controls, and NEVER posts debugStepChanged/debugClear!
     const postedBeforeDebug = env.postedMessages.length;
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
     assert.equal(env.byId.get('run-dbg-controls')?.hidden, false);
-    assert.equal(env.byId.get('run-dbg-progress-section')?.hidden, false);
-    assert.equal(env.byId.get('run-dbg-progress-wrap')?.children.length, 1);
-    assert.equal(env.byId.get('run-dbg-bottom')?.hidden, false);
+    assert.equal(env.byId.get('run-dbg-body')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-next-ok')?.disabled, false);
     assert.equal(env.byId.get('run-dbg-prev-ok')?.disabled, true);
     assert.equal(env.byId.get('run-dbg-next-fail')?.disabled, true);
     assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-row-actions') !== null);
+    assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-status-icon') !== null);
+    assert.ok(env.byId.get('run-dbg-stack')?.textContent.includes('Stack:'));
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
     // Debug tab highlights active step cleanly without bleeding Backtrack heatmap
     assert.equal(backdrop.querySelector('.pp-heat-2'), null);
@@ -1969,6 +2053,37 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     redSortBtn.dispatch('click');
     const btRowsDesc = btTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
     assert.deepEqual(btRowsDesc, ['number', 'expr']);
+
+    // Switch to Progress tab: scrubbable SVG chart, synchronized cursor & step bar, and backdrop highlight
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-progress'),
+    });
+    const progressChart = env.byId.get('run-progress-chart')!;
+    const progressStep = env.byId.get('run-progress-step')!;
+    assert.equal(progressChart.hidden, false);
+    assert.equal(env.byId.get('run-progress-empty')?.hidden, true);
+    assert.equal(progressStep.hidden, false);
+    const progressSvg = progressChart.querySelector('svg')!;
+    assert.ok(progressSvg.classList.contains('pp-progress-scrubbable'));
+    assert.ok(progressSvg.querySelector('.pp-prog-cursor-line') !== null);
+    assert.ok(progressSvg.querySelector('.pp-prog-cursor-dot') !== null);
+    assert.ok(progressStep.textContent.includes('1 / 2'));
+    assert.ok(progressStep.textContent.includes('start'));
+    assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
+
+    // Scrub chart toward step 2 (right edge of plot area: padLeft=44, plotW=500)
+    progressSvg.clientWidth = 560;
+    progressSvg.clientHeight = 180;
+    progressSvg.dispatch('pointerdown', { clientX: 544, pointerId: 1 });
+    assert.ok(progressStep.textContent.includes('2 / 2'));
+    assert.ok(progressStep.textContent.includes('number'));
+    assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
+
+    // Clicking Open in Debugger icon on Progress step bar switches to Debug tab
+    const progDebugBtn = progressStep.querySelectorAll('.pp-row-action-btn')[0];
+    progDebugBtn.dispatch('click');
+    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
 
     // Re-running preserves user sort preference on Profile (Calls descending) and enables Clear/History
     env.byId.get('run-input')!.value = '99';
@@ -2075,14 +2190,26 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       env.byId.get('run-content-result')!.querySelector('.pp-inline-table-wrap') !==
         null,
     );
-    // Debug tab shows read-only Progress timeline even when debugSteps is empty
+    // Debug tab shows empty state when debugSteps is empty (no progress chart)
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
     });
     assert.equal(env.byId.get('run-dbg-controls')?.hidden, true);
-    assert.equal(env.byId.get('run-dbg-bottom')?.hidden, true);
-    assert.equal(env.byId.get('run-dbg-progress-section')?.hidden, false);
-    assert.equal(env.byId.get('run-dbg-progress-wrap')?.children.length, 1);
+    assert.equal(env.byId.get('run-dbg-body')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-empty')?.hidden, false);
+    // Progress tab shows read-only SVG when debugSteps is empty
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-progress'),
+    });
+    assert.equal(env.byId.get('run-progress-chart')?.hidden, false);
+    assert.equal(
+      env.byId
+        .get('run-progress-chart')
+        ?.querySelector('svg')
+        ?.classList.contains('pp-progress-scrubbable'),
+      false,
+    );
+    assert.equal(env.byId.get('run-progress-step')?.hidden, true);
 
     // Partial match highlights matched (green) + trailing (yellow) directly in backdrop
     env.byId.get('run-tablist')!.dispatch('click', {
@@ -2289,6 +2416,14 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(backdrop.querySelector('.pp-hl-fail-eof') !== null);
     assert.equal(backdrop.textContent, '1+\n2');
 
+    // Progress tab shows empty state when progressSvg is empty
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-progress'),
+    });
+    assert.equal(env.byId.get('run-progress-empty')?.hidden, false);
+    assert.equal(env.byId.get('run-progress-chart')?.hidden, true);
+    assert.equal(env.byId.get('run-progress-step')?.hidden, true);
+
     // Tiny nonzero Profile bar counts stay visible (minimum sliver >= 1.5)
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-profile'),
@@ -2300,7 +2435,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(Number.parseFloat(tinyBars[1].getAttribute('width') ?? '0') >= 1.5);
   });
 
-  it('dist/webview/run.js migrates persisted legacy progress tab to debug tab', () => {
+  it('dist/webview/run.js restores persisted progress tab directly', () => {
     const html = buildRunHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n1b',
@@ -2311,8 +2446,8 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       bundlePath: path.join(distWebviewDir, 'run.js'),
       persistedState: { tab: 'progress', history: [] },
     });
-    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
-    assert.equal(env.byId.get('run-panel-debug')?.hidden, false);
+    assert.equal(env.byId.get('run-tab-progress')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('run-panel-progress')?.hidden, false);
   });
 
   it('dist/webview/railroad.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {

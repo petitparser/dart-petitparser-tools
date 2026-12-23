@@ -10,10 +10,10 @@ import '../../static_analysis/static_analysis.dart';
 import '../fixes/choice_ast_helpers.dart';
 import 'assist_kinds.dart';
 
-/// Quick assist inlining a non-recursive `ref0(helper)` production call site
-/// with the target production's body expression.
-class InlineProductionAssist extends ResolvedCorrectionProducer {
-  InlineProductionAssist({required super.context});
+/// Quick assist inlining a non-recursive `ref0(helper)` parser call site
+/// with the target parser's body expression.
+class InlineParserAssist extends ResolvedCorrectionProducer {
+  InlineParserAssist({required super.context});
 
   String _targetName = '';
 
@@ -22,7 +22,7 @@ class InlineProductionAssist extends ResolvedCorrectionProducer {
       CorrectionApplicability.singleLocation;
 
   @override
-  AssistKind get assistKind => PetitParserAssistKinds.inlineProduction;
+  AssistKind get assistKind => PetitParserAssistKinds.inlineParser;
 
   @override
   List<String> get assistArguments => [_targetName];

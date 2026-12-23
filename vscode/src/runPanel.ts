@@ -223,7 +223,7 @@ export class RunPanelManager implements vscode.Disposable {
 
   /**
    * Follows editor/sidebar selection automatically across files, grammars,
-   * productions, and standalone parsers when the Run panel is unpinned.
+   * parsers, and standalone parsers when the Run panel is unpinned.
    */
   async followSelection(target: ParserTarget): Promise<void> {
     if (!this.panel || this.state.pinned) return;

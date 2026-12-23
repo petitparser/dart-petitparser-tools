@@ -11,24 +11,24 @@ import {
   GrammarRuleSummaryPayload,
   InspectGrammarResult,
   looksLikePetitParserDart,
-  ParametrizedProductionPayload,
+  ParametrizedParserPayload,
   RuleSetsResult,
   SpanPayload,
   StandaloneParserPayload,
 } from './types';
 
 // =============================================================================
-// TreeView 1: Parsers & Productions (Grammars, Productions, Standalone/Inline)
+// TreeView 1: Parsers (Grammars, Member Parsers, Standalone/Inline Parsers)
 // =============================================================================
 
-export type ProductionsNode =
+export type ParsersNode =
   | {
       kind: 'section';
       id: string;
       label: string;
       description?: string;
       icon: string;
-      children: ProductionsNode[];
+      children: ParsersNode[];
       collapsibleState?: vscode.TreeItemCollapsibleState;
     }
   | {
@@ -37,26 +37,16 @@ export type ProductionsNode =
       grammar: GrammarPayload;
     }
   | {
-      kind: 'discoveredGrammar';
+      kind: 'parser';
       filePath: string;
       grammarName: string;
-      displayName: string;
-      isMixin: boolean;
-      detail: string;
-      span: SpanPayload;
-      badges: string[];
+      parser: GrammarRuleSummaryPayload;
     }
   | {
-      kind: 'production';
+      kind: 'parametrizedParser';
       filePath: string;
       grammarName: string;
-      production: GrammarRuleSummaryPayload;
-    }
-  | {
-      kind: 'parametrizedProduction';
-      filePath: string;
-      grammarName: string;
-      production: ParametrizedProductionPayload;
+      parser: ParametrizedParserPayload;
     }
   | {
       kind: 'standalone';
@@ -76,21 +66,17 @@ export type ProductionsNode =
       icon?: string;
     };
 
-export class ProductionsTreeDataProvider
-  implements vscode.TreeDataProvider<ProductionsNode>
+export class ParsersTreeDataProvider
+  implements vscode.TreeDataProvider<ParsersNode>
 {
   private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<
-    ProductionsNode | undefined
+    ParsersNode | undefined
   >();
   public readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event;
 
   private activeFilePath: string | null = null;
   private activeInspect: InspectGrammarResult | null = null;
   private activeDiscovery: DiscoverParsersResult | null = null;
-  private workspaceDiscovery: {
-    directoryPath: string;
-    result: DiscoverParsersResult;
-  } | null = null;
   private filterQuery = '';
   private lastError: string | null = null;
 
@@ -113,11 +99,6 @@ export class ProductionsTreeDataProvider
 
   setFilter(query: string): void {
     this.filterQuery = query.trim().toLowerCase();
-    this.onDidChangeTreeDataEmitter.fire(undefined);
-  }
-
-  clearWorkspaceScan(): void {
-    this.workspaceDiscovery = null;
     this.onDidChangeTreeDataEmitter.fire(undefined);
   }
 
@@ -160,29 +141,17 @@ export class ProductionsTreeDataProvider
       if (this.activeFilePath !== filePath) return;
       this.lastError = String(err);
       this.serverClient.output.appendLine(
-        `[tree:productions] Failed for ${filePath}: ${this.lastError}`,
+        `[tree:parsers] Failed for ${filePath}: ${this.lastError}`,
       );
     }
     this.onDidChangeTreeDataEmitter.fire(undefined);
-  }
-
-  async scanWorkspace(directoryPath: string): Promise<DiscoverParsersResult> {
-    const result = await this.serverClient.discoverParsers({
-      directoryPath,
-      includeDependencies: true,
-      includeSharedSubparserRecommendations: true,
-    });
-    this.workspaceDiscovery = { directoryPath, result };
-    this.diagnostics?.updateForWorkspace(result.recommendations);
-    this.onDidChangeTreeDataEmitter.fire(undefined);
-    return result;
   }
 
   dispose(): void {
     this.onDidChangeTreeDataEmitter.dispose();
   }
 
-  getTreeItem(element: ProductionsNode): vscode.TreeItem {
+  getTreeItem(element: ParsersNode): vscode.TreeItem {
     switch (element.kind) {
       case 'section': {
         const item = new vscode.TreeItem(
@@ -208,8 +177,8 @@ export class ProductionsTreeDataProvider
             : g.isAbstract
               ? 'abstract grammar'
               : 'grammar';
-        const prodCount = g.rules.length;
-        item.description = `${kindLabel} · ${prodCount} production${prodCount === 1 ? '' : 's'}`;
+        const parserCount = g.rules.length;
+        item.description = `${kindLabel} · ${parserCount} parser${parserCount === 1 ? '' : 's'}`;
         item.iconPath = new vscode.ThemeIcon(
           g.isImplicit
             ? 'symbol-variable'
@@ -240,54 +209,26 @@ export class ProductionsTreeDataProvider
         item.tooltip = tooltipParts.join('\n');
         return item;
       }
-      case 'discoveredGrammar': {
-        const item = new vscode.TreeItem(
-          element.displayName,
-          vscode.TreeItemCollapsibleState.None,
-        );
-        const desc = [element.detail, ...element.badges]
-          .filter(Boolean)
-          .join(' · ');
-        item.description = desc;
-        item.iconPath = new vscode.ThemeIcon(
-          element.isMixin ? 'symbol-interface' : 'symbol-class',
-        );
-        item.contextValue = 'grammar';
-        item.tooltip = `${element.displayName}\n${desc}\n${element.filePath}`;
-        item.command = {
-          title: 'Select Grammar',
-          command: 'petitparser._selectGrammar',
-          arguments: [
-            {
-              filePath: element.filePath,
-              grammarName: element.grammarName,
-              span: element.span,
-            },
-          ],
-        };
-        return item;
-      }
-      case 'production': {
-        const p = element.production;
+      case 'parser': {
+        const p = element.parser;
         const item = new vscode.TreeItem(
           p.name,
           vscode.TreeItemCollapsibleState.None,
         );
         const badges: string[] = [];
-        if (p.isLeftRecursive) badges.push('left-rec');
-        else if (p.isCyclic) badges.push('cycle');
         if (p.isNullable) badges.push('ε');
+        if (p.isLeftRecursive || p.isCyclic) badges.push('↻');
         if (!p.isReachableFromStart) badges.push('unreachable');
         if (p.hasOpaque) badges.push('opaque');
         if (!p.isDeclaredHere) badges.push('inherited');
 
-        item.description = badges.join(' · ');
-        item.iconPath = productionStatusIcon(p);
-        item.contextValue = 'production';
-        item.tooltip = buildProductionTooltip(p);
+        item.description = badges.join(' ');
+        item.iconPath = parserStatusIcon(p);
+        item.contextValue = 'parser';
+        item.tooltip = buildParserTooltip(p);
         item.command = {
-          title: 'Select Production',
-          command: 'petitparser._selectAndRevealProduction',
+          title: 'Select Parser',
+          command: 'petitparser._selectAndRevealParser',
           arguments: [
             {
               filePath: element.filePath,
@@ -299,18 +240,18 @@ export class ProductionsTreeDataProvider
         };
         return item;
       }
-      case 'parametrizedProduction': {
-        const m = element.production;
+      case 'parametrizedParser': {
+        const m = element.parser;
         const item = new vscode.TreeItem(
           m.name,
           vscode.TreeItemCollapsibleState.None,
         );
-        item.description = `parametrized (${m.parameterCount}) · ${m.callSiteCount} call${m.callSiteCount === 1 ? '' : 's'}`;
+        item.description = `parametrized (${m.parameterCount})`;
         item.iconPath = new vscode.ThemeIcon('symbol-function');
-        item.contextValue = 'parametrizedProduction';
+        item.contextValue = 'parametrizedParser';
         item.command = {
-          title: 'Select Parametrized Production',
-          command: 'petitparser._selectAndRevealProduction',
+          title: 'Select Parametrized Parser',
+          command: 'petitparser._selectAndRevealParser',
           arguments: [
             {
               filePath: element.filePath,
@@ -365,7 +306,7 @@ export class ProductionsTreeDataProvider
     }
   }
 
-  getChildren(element?: ProductionsNode): ProductionsNode[] {
+  getChildren(element?: ParsersNode): ParsersNode[] {
     if (!element) {
       return this.buildRootNodes();
     }
@@ -373,34 +314,34 @@ export class ProductionsTreeDataProvider
       return element.children;
     }
     if (element.kind === 'grammar') {
-      const nodes: ProductionsNode[] = [];
-      for (const production of element.grammar.rules) {
-        if (this.matchesFilter(production.name, element.grammar.name)) {
+      const nodes: ParsersNode[] = [];
+      for (const parser of element.grammar.rules) {
+        if (this.matchesFilter(parser.name, element.grammar.name)) {
           nodes.push({
-            kind: 'production',
+            kind: 'parser',
             filePath: element.filePath,
             grammarName: element.grammar.name,
-            production,
+            parser,
           });
         }
       }
       const matchingParametrized =
-        element.grammar.parametrizedProductions.filter((m) =>
+        element.grammar.parametrizedParsers.filter((m) =>
           this.matchesFilter(m.name, element.grammar.name),
         );
       if (matchingParametrized.length > 0) {
         nodes.push({
           kind: 'section',
           id: `parametrized:${element.filePath}:${element.grammar.name}`,
-          label: 'Parametrized Productions',
+          label: 'Parametrized Parsers',
           description: `${matchingParametrized.length}`,
           icon: 'symbol-method',
           collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
-          children: matchingParametrized.map((production) => ({
-            kind: 'parametrizedProduction',
+          children: matchingParametrized.map((parser) => ({
+            kind: 'parametrizedParser',
             filePath: element.filePath,
             grammarName: element.grammar.name,
-            production,
+            parser,
           })),
         });
       }
@@ -409,15 +350,15 @@ export class ProductionsTreeDataProvider
     return [];
   }
 
-  private buildRootNodes(): ProductionsNode[] {
-    const roots: ProductionsNode[] = [];
+  private buildRootNodes(): ParsersNode[] {
+    const roots: ParsersNode[] = [];
 
     if (this.filterQuery) {
       roots.push({
         kind: 'info',
         id: 'active-filter',
         label: `Filter: "${this.filterQuery}"`,
-        description: 'Run "Clear Productions Filter" to reset',
+        description: 'Run "Clear Parsers Filter" to reset',
         icon: 'filter',
       });
     }
@@ -433,13 +374,13 @@ export class ProductionsTreeDataProvider
     }
 
     if (this.activeInspect && this.activeFilePath) {
-      // 1. Grammars (GrammarDefinitions, mixins, and implicit multi-production parsers).
+      // 1. Grammars (GrammarDefinitions, mixins, and implicit multi-parser definitions).
       for (const grammar of this.activeInspect.grammars) {
         const hasMatch =
           !this.filterQuery ||
           this.matchesFilter(grammar.name) ||
           grammar.rules.some((r) => this.matchesFilter(r.name, grammar.name)) ||
-          grammar.parametrizedProductions.some((m) =>
+          grammar.parametrizedParsers.some((m) =>
             this.matchesFilter(m.name, grammar.name),
           );
         if (hasMatch) {
@@ -471,27 +412,6 @@ export class ProductionsTreeDataProvider
       }
     }
 
-    // 3. Optional Workspace Discovery section (populated by `Scan Workspace`).
-    // Recommendations are published to VS Code's Problems window.
-    if (this.workspaceDiscovery) {
-      const { directoryPath, result } = this.workspaceDiscovery;
-      const wsParsers = result.parsers.filter((p) =>
-        this.matchesFilter(p.displayName, p.name, p.kind, p.filePath),
-      );
-
-      if (wsParsers.length > 0) {
-        roots.push({
-          kind: 'section',
-          id: `workspace:${directoryPath}`,
-          label: `Workspace Scan (${path.basename(directoryPath)})`,
-          description: `${wsParsers.length} parser${wsParsers.length === 1 ? '' : 's'} · ${result.summary.clusterCount} cluster${result.summary.clusterCount === 1 ? '' : 's'}`,
-          icon: 'folder-library',
-          collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-          children: wsParsers.map((p) => discoveredParserToNode(p, directoryPath)),
-        });
-      }
-    }
-
     return roots;
   }
 
@@ -500,8 +420,8 @@ export class ProductionsTreeDataProvider
     standalones: StandaloneParserPayload[],
     discovered: DiscoveredParserPayload[],
     grammars: GrammarPayload[],
-  ): ProductionsNode[] {
-    const nodes: ProductionsNode[] = [];
+  ): ParsersNode[] {
+    const nodes: ParsersNode[] = [];
     const seenKeys = new Set<string>();
 
     // Exclude declarations already promoted into an implicit grammar.
@@ -569,22 +489,23 @@ export class ProductionsTreeDataProvider
 }
 
 // =============================================================================
-// TreeView 2: Cursor-Synced Production Inspector
-// Order: Calling productions, Called productions, First consumers, Following consumers, Properties
+// TreeView 2: Parser Inspector (Pin support; Properties first, then 4 SVG groups)
 // =============================================================================
 
-export type ProductionInspectorGroupIcon =
-  | { kind: 'theme'; id: string }
-  | { kind: 'svg'; name: 'first-consumers' | 'following-consumers' };
+export type ParserInspectorSvgIcon =
+  | 'first-consumers'
+  | 'following-consumers'
+  | 'incoming-references'
+  | 'outgoing-references';
 
-export type ProductionInspectorNode =
+export type ParserInspectorNode =
   | {
       kind: 'group';
       id: string;
       label: string;
       description?: string;
-      icon: ProductionInspectorGroupIcon;
-      children: ProductionInspectorNode[];
+      icon: { kind: 'theme'; id: string } | { kind: 'svg'; name: ParserInspectorSvgIcon };
+      children: ParserInspectorNode[];
       collapsibleState?: vscode.TreeItemCollapsibleState;
     }
   | {
@@ -599,8 +520,8 @@ export type ProductionInspectorNode =
       terminal: AttributedTerminalPayload;
     }
   | {
-      kind: 'refProduction';
-      direction: 'caller' | 'callee';
+      kind: 'refParser';
+      direction: 'incoming' | 'outgoing';
       ruleName: string;
       grammarName: string;
       filePath: string;
@@ -612,11 +533,11 @@ export type ProductionInspectorNode =
       span: SpanPayload;
     };
 
-export class ProductionInspectorTreeDataProvider
-  implements vscode.TreeDataProvider<ProductionInspectorNode>
+export class ParserInspectorTreeDataProvider
+  implements vscode.TreeDataProvider<ParserInspectorNode>
 {
   private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<
-    ProductionInspectorNode | undefined
+    ParserInspectorNode | undefined
   >();
   public readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event;
 
@@ -627,6 +548,7 @@ export class ProductionInspectorTreeDataProvider
   } | null = null;
   private currentResult: RuleSetsResult | null = null;
   private lastError: string | null = null;
+  private pinned = false;
   private requestCounter = 0;
 
   constructor(
@@ -642,14 +564,41 @@ export class ProductionInspectorTreeDataProvider
     return this.target;
   }
 
-  clear(): void {
+  get isPinned(): boolean {
+    return this.pinned;
+  }
+
+  setPinned(pinned: boolean): void {
+    this.pinned = pinned;
+    this.syncContextKeys();
+  }
+
+  syncContextKeys(): void {
+    void vscode.commands.executeCommand(
+      'setContext',
+      'petitparser.parserInspector.pinned',
+      this.pinned,
+    );
+  }
+
+  clear(options: { force?: boolean } = {}): void {
+    if (this.pinned && !options.force) return;
     this.target = null;
     this.currentResult = null;
     this.lastError = null;
     this.onDidChangeTreeDataEmitter.fire(undefined);
   }
 
-  async inspectProduction(target: {
+  async followParser(target: {
+    filePath: string;
+    grammarName?: string;
+    ruleName: string;
+  }): Promise<void> {
+    if (this.pinned) return;
+    await this.inspectParser(target);
+  }
+
+  async inspectParser(target: {
     filePath: string;
     grammarName?: string;
     ruleName: string;
@@ -691,38 +640,36 @@ export class ProductionInspectorTreeDataProvider
     if (!this.target) return;
     const saved = { ...this.target };
     this.currentResult = null;
-    await this.inspectProduction(saved);
+    await this.inspectParser(saved);
   }
 
   dispose(): void {
     this.onDidChangeTreeDataEmitter.dispose();
   }
 
-  private resolveGroupIcon(
-    icon: ProductionInspectorGroupIcon,
-  ): vscode.ThemeIcon | { light: vscode.Uri; dark: vscode.Uri } {
-    if (icon.kind === 'theme') {
-      return new vscode.ThemeIcon(icon.id);
-    }
+  private resolveSvgIcon(name: ParserInspectorSvgIcon): {
+    light: vscode.Uri;
+    dark: vscode.Uri;
+  } {
     return {
       light: vscode.Uri.joinPath(
         this.extensionUri,
         'resources',
         'icons',
         'light',
-        `${icon.name}.svg`,
+        `${name}.svg`,
       ),
       dark: vscode.Uri.joinPath(
         this.extensionUri,
         'resources',
         'icons',
         'dark',
-        `${icon.name}.svg`,
+        `${name}.svg`,
       ),
     };
   }
 
-  getTreeItem(element: ProductionInspectorNode): vscode.TreeItem {
+  getTreeItem(element: ParserInspectorNode): vscode.TreeItem {
     switch (element.kind) {
       case 'group': {
         const item = new vscode.TreeItem(
@@ -731,7 +678,10 @@ export class ProductionInspectorTreeDataProvider
         );
         item.id = element.id;
         item.description = element.description;
-        item.iconPath = this.resolveGroupIcon(element.icon);
+        item.iconPath =
+          element.icon.kind === 'theme'
+            ? new vscode.ThemeIcon(element.icon.id)
+            : this.resolveSvgIcon(element.icon.name);
         return item;
       }
       case 'property': {
@@ -769,17 +719,19 @@ export class ProductionInspectorTreeDataProvider
         }
         return item;
       }
-      case 'refProduction': {
+      case 'refParser': {
         const item = new vscode.TreeItem(
           element.ruleName,
           vscode.TreeItemCollapsibleState.None,
         );
-        item.iconPath = new vscode.ThemeIcon(
-          element.direction === 'caller' ? 'call-incoming' : 'call-outgoing',
+        item.iconPath = this.resolveSvgIcon(
+          element.direction === 'incoming'
+            ? 'incoming-references'
+            : 'outgoing-references',
         );
         item.command = {
-          title: 'Inspect Referenced Production',
-          command: 'petitparser.inspectProduction',
+          title: 'Inspect Referenced Parser',
+          command: 'petitparser.inspectParser',
           arguments: [
             {
               filePath: element.filePath,
@@ -806,7 +758,7 @@ export class ProductionInspectorTreeDataProvider
     }
   }
 
-  getChildren(element?: ProductionInspectorNode): ProductionInspectorNode[] {
+  getChildren(element?: ParserInspectorNode): ParserInspectorNode[] {
     if (element) {
       return element.kind === 'group' ? element.children : [];
     }
@@ -828,12 +780,12 @@ export class ProductionInspectorTreeDataProvider
 
     const res = this.currentResult;
     if (!res.ok) {
-      const nodes: ProductionInspectorNode[] = [
+      const nodes: ParserInspectorNode[] = [
         {
           kind: 'property',
           label:
-            res.errorKind === 'parametrized_production'
-              ? 'Parametrized Production'
+            res.errorKind === 'parametrized_parser'
+              ? 'Parametrized Parser'
               : 'Notice',
           value: res.message,
           icon: 'info',
@@ -845,7 +797,7 @@ export class ProductionInspectorTreeDataProvider
           id: 'parametrized-callsites',
           label: 'Call sites',
           description: `${res.callSites.length}`,
-          icon: { kind: 'theme', id: 'references' },
+          icon: { kind: 'svg', name: 'incoming-references' },
           children: res.callSites.map((span, idx) => ({
             kind: 'callSite',
             label: formatSpanLocation(span, idx),
@@ -856,18 +808,18 @@ export class ProductionInspectorTreeDataProvider
       return nodes;
     }
 
-    const callingChildren: ProductionInspectorNode[] = [
+    const incomingChildren: ParserInspectorNode[] = [
       ...res.callers.map(
-        (name): ProductionInspectorNode => ({
-          kind: 'refProduction',
-          direction: 'caller',
+        (name): ParserInspectorNode => ({
+          kind: 'refParser',
+          direction: 'incoming',
           ruleName: name,
           grammarName: res.grammarName,
           filePath: this.target!.filePath,
         }),
       ),
       ...res.callSites.map(
-        (span, idx): ProductionInspectorNode => ({
+        (span, idx): ParserInspectorNode => ({
           kind: 'callSite',
           label: formatSpanLocation(span, idx),
           span,
@@ -875,10 +827,12 @@ export class ProductionInspectorTreeDataProvider
       ),
     ];
 
-    const propChildren: ProductionInspectorNode[] = [
+    // Properties directly at the top level, followed by First consumers,
+    // Following consumers, Incoming references, and Outgoing references.
+    return [
       {
         kind: 'property',
-        label: 'Production',
+        label: 'Parser',
         value: `${res.grammarName}.${res.ruleName}()`,
         icon: 'symbol-method',
         span: res.definitionSpan,
@@ -901,7 +855,7 @@ export class ProductionInspectorTreeDataProvider
         value: res.isLeftRecursive
           ? `Left-recursive (${res.leftRecursionCycle.join(' → ')})`
           : res.isCyclic
-            ? 'Cyclic'
+            ? 'Cyclic (↻)'
             : 'Acyclic',
         icon: res.isLeftRecursive
           ? 'error'
@@ -917,60 +871,17 @@ export class ProductionInspectorTreeDataProvider
           : 'Complete static model',
         icon: res.hasOpaque ? 'beaker' : 'verified',
       },
-    ];
-
-    const groups: ProductionInspectorNode[] = [
-      {
-        kind: 'group',
-        id: `callers:${res.grammarName}:${res.ruleName}`,
-        label: 'Calling productions',
-        description:
-          res.callers.length === 0 && res.callSites.length === 0
-            ? '0'
-            : `${res.callers.length} production${res.callers.length === 1 ? '' : 's'} · ${res.callSites.length} site${res.callSites.length === 1 ? '' : 's'}`,
-        icon: { kind: 'theme', id: 'call-incoming' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-        children:
-          callingChildren.length > 0
-            ? callingChildren
-            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
-      },
-      {
-        kind: 'group',
-        id: `callees:${res.grammarName}:${res.ruleName}`,
-        label: 'Called productions',
-        description: `${res.callees.length}`,
-        icon: { kind: 'theme', id: 'call-outgoing' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-        children:
-          res.callees.length > 0
-            ? res.callees.map((name) => ({
-                kind: 'refProduction',
-                direction: 'callee',
-                ruleName: name,
-                grammarName: res.grammarName,
-                filePath: this.target!.filePath,
-              }))
-            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
-      },
       {
         kind: 'group',
         id: `first:${res.grammarName}:${res.ruleName}`,
         label: 'First consumers',
         description: `${res.firstSet.length}`,
         icon: { kind: 'svg', name: 'first-consumers' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
         children:
           res.firstSet.length > 0
             ? res.firstSet.map((terminal) => ({ kind: 'terminal', terminal }))
-            : [
-                {
-                  kind: 'property',
-                  label: '(empty)',
-                  value: '',
-                  icon: 'dash',
-                },
-              ],
+            : [{ kind: 'property', label: '(empty)', value: '', icon: 'dash' }],
       },
       {
         kind: 'group',
@@ -982,26 +893,42 @@ export class ProductionInspectorTreeDataProvider
         children:
           res.followSet.length > 0
             ? res.followSet.map((terminal) => ({ kind: 'terminal', terminal }))
-            : [
-                {
-                  kind: 'property',
-                  label: '(empty)',
-                  value: '',
-                  icon: 'dash',
-                },
-              ],
+            : [{ kind: 'property', label: '(empty)', value: '', icon: 'dash' }],
       },
       {
         kind: 'group',
-        id: `props:${res.grammarName}:${res.ruleName}`,
-        label: 'Properties',
-        icon: { kind: 'theme', id: 'info' },
-        collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
-        children: propChildren,
+        id: `incoming:${res.grammarName}:${res.ruleName}`,
+        label: 'Incoming references',
+        description:
+          res.callers.length === 0 && res.callSites.length === 0
+            ? '0'
+            : `${res.callers.length} parser${res.callers.length === 1 ? '' : 's'} · ${res.callSites.length} site${res.callSites.length === 1 ? '' : 's'}`,
+        icon: { kind: 'svg', name: 'incoming-references' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        children:
+          incomingChildren.length > 0
+            ? incomingChildren
+            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
+      },
+      {
+        kind: 'group',
+        id: `outgoing:${res.grammarName}:${res.ruleName}`,
+        label: 'Outgoing references',
+        description: `${res.callees.length}`,
+        icon: { kind: 'svg', name: 'outgoing-references' },
+        collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+        children:
+          res.callees.length > 0
+            ? res.callees.map((name) => ({
+                kind: 'refParser',
+                direction: 'outgoing',
+                ruleName: name,
+                grammarName: res.grammarName,
+                filePath: this.target!.filePath,
+              }))
+            : [{ kind: 'property', label: '(none)', value: '', icon: 'dash' }],
       },
     ];
-
-    return groups;
   }
 }
 
@@ -1009,84 +936,47 @@ export class ProductionInspectorTreeDataProvider
 // Formatting helpers
 // =============================================================================
 
-function productionStatusIcon(
-  production: GrammarRuleSummaryPayload,
+function parserStatusIcon(
+  parser: GrammarRuleSummaryPayload,
 ): vscode.ThemeIcon {
-  if (production.isLeftRecursive) {
+  if (parser.isLeftRecursive) {
     return new vscode.ThemeIcon(
       'error',
       new vscode.ThemeColor('problemsErrorIcon.foreground'),
     );
   }
-  if (!production.isReachableFromStart) {
+  if (!parser.isReachableFromStart) {
     return new vscode.ThemeIcon('circle-slash');
   }
-  if (production.isCyclic) {
+  if (parser.isCyclic) {
     return new vscode.ThemeIcon(
       'sync',
       new vscode.ThemeColor('problemsWarningIcon.foreground'),
     );
   }
-  if (production.isNullable) {
+  if (parser.isNullable) {
     return new vscode.ThemeIcon('circle-outline');
   }
   return new vscode.ThemeIcon('symbol-method');
 }
 
-function buildProductionTooltip(production: GrammarRuleSummaryPayload): string {
-  const lines = [`${production.displayName}()`];
+function buildParserTooltip(parser: GrammarRuleSummaryPayload): string {
+  const lines = [`${parser.displayName}()`];
   const flags: string[] = [];
-  if (production.isNullable) flags.push('nullable (ε)');
-  if (production.isLeftRecursive) flags.push('left-recursive');
-  else if (production.isCyclic) flags.push('cyclic');
-  if (!production.isReachableFromStart) flags.push('unreachable from start()');
-  if (production.hasOpaque) flags.push('contains OpaqueParser');
-  if (!production.isDeclaredHere) flags.push('inherited from mixin/superclass');
+  if (parser.isNullable) flags.push('nullable (ε)');
+  if (parser.isLeftRecursive) flags.push('left-recursive (↻)');
+  else if (parser.isCyclic) flags.push('cyclic (↻)');
+  if (!parser.isReachableFromStart) flags.push('unreachable from start()');
+  if (parser.hasOpaque) flags.push('contains OpaqueParser');
+  if (!parser.isDeclaredHere) flags.push('inherited from mixin/superclass');
   if (flags.length > 0) lines.push(`Status: ${flags.join(', ')}`);
-  if (production.callers.length > 0) {
-    lines.push(`Calling productions: ${production.callers.join(', ')}`);
+  if (parser.callers.length > 0) {
+    lines.push(`Incoming references: ${parser.callers.join(', ')}`);
   }
-  if (production.callees.length > 0) {
-    lines.push(`Called productions: ${production.callees.join(', ')}`);
+  if (parser.callees.length > 0) {
+    lines.push(`Outgoing references: ${parser.callees.join(', ')}`);
   }
   return lines.join('\n');
-}
-
-function discoveredParserToNode(
-  p: DiscoveredParserPayload,
-  workspaceRoot: string,
-): ProductionsNode {
-  const rel = path.relative(workspaceRoot, p.filePath).replace(/\\/g, '/');
-  const badges: string[] = [rel];
-  if (p.isInsideLoop) badges.push('in loop');
-  if (p.isRebuiltPerCall) badges.push('rebuilt/call');
-  if (p.hasOpaque) badges.push('opaque');
-
-  if (p.kind === 'grammarClass' || p.kind === 'grammarMixin') {
-    const prodCount = p.ruleCount;
-    return {
-      kind: 'discoveredGrammar',
-      filePath: p.filePath,
-      grammarName: p.name,
-      displayName: p.displayName,
-      isMixin: p.kind === 'grammarMixin',
-      detail: `${p.kind} · ${prodCount} production${prodCount === 1 ? '' : 's'}`,
-      span: p.span,
-      badges,
-    };
-  }
-
-  const qualifiedName = p.enclosingName ? `${p.enclosingName}.${p.name}` : p.name;
-  return {
-    kind: 'standalone',
-    filePath: p.filePath,
-    parserName: qualifiedName,
-    displayName: p.displayName,
-    detail: p.kind,
-    span: p.span,
-    badges,
-    canVisualize: p.kind !== 'inlineExpression' && p.kind !== 'localVariable',
-  };
 }
 
 function formatSpanLocation(span: SpanPayload, index: number): string {

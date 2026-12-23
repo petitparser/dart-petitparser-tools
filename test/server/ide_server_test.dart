@@ -265,7 +265,7 @@ mixin LexicalTokens on GrammarDefinition {
         p.absolute(p.join(pkgDir.path, 'lib', 'grammar.dart')),
       );
 
-      // Rule sets: valid rule, parametrized production, missing rule.
+      // Rule sets: valid rule, parametrized parser, missing rule.
       final exprSets = await service.ruleSets(
         filePath: grammarPath,
         ruleName: 'expr',
@@ -279,7 +279,7 @@ mixin LexicalTokens on GrammarDefinition {
         ruleName: 'token',
       );
       check(parametrizedSets['ok']).equals(false);
-      check(parametrizedSets['errorKind']).equals('parametrized_production');
+      check(parametrizedSets['errorKind']).equals('parametrized_parser');
       check(parametrizedSets['parameterCount']).equals(1);
 
       final missingSets = await service.ruleSets(
@@ -325,7 +325,7 @@ mixin LexicalTokens on GrammarDefinition {
       final lensList = (lenses['lenses'] as List).cast<Map<String, Object?>>();
       check(lensList.isNotEmpty).isTrue;
       final startLens = lensList.firstWhere(
-        (l) => l['kind'] == 'production' && l['ruleName'] == 'start',
+        (l) => l['kind'] == 'parser' && l['ruleName'] == 'start',
       );
       check(startLens['incomingCount']).equals(0);
       check(startLens['outgoingCount']).equals(1);
@@ -337,7 +337,7 @@ mixin LexicalTokens on GrammarDefinition {
       final exprLensList = (exprLenses['lenses'] as List)
           .cast<Map<String, Object?>>();
       final exprLens = exprLensList.firstWhere(
-        (l) => l['kind'] == 'production' && l['ruleName'] == 'expr',
+        (l) => l['kind'] == 'parser' && l['ruleName'] == 'expr',
       );
       check(exprLens['incomingCount']).isA<int>();
       check(exprLens['outgoingCount']).isA<int>().isGreaterOrEqual(1);
@@ -839,7 +839,7 @@ class SlowGrammar extends GrammarDefinition {
         ) as Map<String, Object?>;
         check(runDebugJson['debugSteps'] as List).isNotEmpty;
 
-        // Call petitparser_rule_sets on parametrized production returns structured
+        // Call petitparser_rule_sets on parametrized parser returns structured
         // non-crashing response.
         final setsCall = await conn.callTool(
           CallToolRequest(
@@ -850,7 +850,7 @@ class SlowGrammar extends GrammarDefinition {
         final setsJson = jsonDecode(
           (setsCall.content.first as TextContent).text,
         ) as Map<String, Object?>;
-        check(setsJson['errorKind']).equals('parametrized_production');
+        check(setsJson['errorKind']).equals('parametrized_parser');
 
         await conn.shutdown();
         await mcpServer.shutdown();

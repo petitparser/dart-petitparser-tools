@@ -355,7 +355,7 @@ header.pp-run-header {
   flex: none;
 }
 
-/* Result Tab: Full-Height Value Area with Floating Upper-Right Icon Toggle */
+/* Result Tab: Full-Height Value Area with Consistent Upper-Right Icon Toggle */
 .pp-result-container {
   flex: 1 1 auto;
   min-height: 0;
@@ -373,11 +373,14 @@ header.pp-run-header {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: 1px solid var(--pp-border);
+  border-radius: 4px;
+  background: var(--pp-surface-bg);
 }
 .pp-result-view-toggle {
   position: absolute;
   top: 6px;
-  right: 14px;
+  right: 6px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -420,7 +423,7 @@ header.pp-run-header {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 8px 68px 8px 10px;
+  padding: 8px 66px 8px 10px;
   margin: 0;
   border: 1px solid var(--pp-border);
   border-radius: 4px;
@@ -428,6 +431,10 @@ header.pp-run-header {
   font-family: var(--pp-font-mono);
   font-size: 12px;
   line-height: 1.5;
+}
+.pp-result-box > .pp-result-value-fill {
+  border: 0;
+  border-radius: 0;
 }
 pre.pp-result-value-fill {
   white-space: pre-wrap;
@@ -739,7 +746,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   white-space: nowrap;
 }
 
-/* Diagnose production stack */
+/* Diagnose parser stack */
 .pp-diag-stack {
   white-space: nowrap;
 }
@@ -781,7 +788,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   fill: var(--pp-warning);
 }
 
-/* Debug Tab: Flat Layout (Controls Top, Progress Middle, Compact Stack Bottom) */
+/* Debug Tab: Flat Layout (Controls Top, Status Icon + Stack Directly Below) */
 .pp-debug-layout {
   display: flex;
   flex-direction: column;
@@ -851,49 +858,14 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.pp-dbg-note {
-  font-size: 11px;
-  color: var(--pp-warning);
-  padding-inline-start: 4px;
-}
-.pp-dbg-progress-section {
-  flex: 1 1 0;
-  min-height: 90px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  padding: 6px 12px;
-  background: var(--pp-surface-bg);
-}
-.pp-progress-wrap {
-  flex: 1 1 0;
+.pp-dbg-body {
+  flex: 1 1 auto;
   min-height: 0;
-  width: 100%;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.pp-progress-wrap svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  max-height: 100%;
-}
-.pp-progress-scrubbable {
-  cursor: crosshair;
-  touch-action: none;
-}
-.pp-dbg-bottom {
-  flex: 0 0 auto;
-  max-height: 88px;
   overflow-y: auto;
-  border-top: 1px solid var(--pp-border);
-  padding: 6px 12px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   background: var(--pp-surface-bg);
 }
 .pp-dbg-meta-row {
@@ -949,6 +921,43 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   font-size: 11px;
   white-space: nowrap;
 }
+
+/* Progress Tab: Full-Height Scrubbable Chart + Compact Step Bar */
+.pp-progress-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: var(--pp-surface-bg);
+}
+.pp-progress-chart-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 10px 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pp-progress-chart-wrap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+.pp-progress-scrubbable {
+  cursor: crosshair;
+  touch-action: none;
+}
+.pp-progress-step-bar {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-top: 1px solid var(--pp-border);
+  background: var(--pp-surface-bg);
+}
 @media (forced-colors: active) {
   .pp-switch-thumb,
   .pp-input-caret::after,
@@ -972,7 +981,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
       <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Live mode: compiles and executes your project's real Dart parser (including .map(), .where(), and custom Parser subclasses) in a warm runner. Requires a trusted workspace.">Live</button>
     </div>
     <span id="run-mode-badge" class="pp-badge" hidden></span>
-    <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Show only labeled productions in trace, profile, and debug steps">
+    <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Show only labeled parsers in trace, profile, and debug steps">
       <span class="pp-switch-track" aria-hidden="true"><span class="pp-switch-thumb"></span></span>
       <span>Labeled only</span>
     </button>
@@ -992,10 +1001,10 @@ table.pp-table tbody tr.pp-row-clickable:hover {
       <span id="run-status-meta" class="pp-input-meta" aria-live="polite"></span>
     </div>
     <div class="pp-toolbar pp-input-toolbar">
-      <select id="run-history" aria-label="Recent inputs" disabled>
+      <select id="run-history" aria-label="Recent inputs" title="Load a recent input" disabled>
         <option value="">History...</option>
       </select>
-      <button type="button" id="run-clear" disabled>Clear</button>
+      <button type="button" id="run-clear" title="Clear input" disabled>Clear</button>
     </div>
   </div>
   <div class="pp-input-editor" id="run-input-editor">
@@ -1014,6 +1023,7 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
   <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1">Profile</button>
   <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-progress" data-tab="progress" aria-selected="false" tabindex="-1">Progress</button>
 </div>
 
 <div id="run-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
@@ -1030,10 +1040,10 @@ table.pp-table tbody tr.pp-row-clickable:hover {
         <button type="button" id="run-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v9"/><path d="M12.5 3.5 7 8l5.5 4.5z" fill="currentColor"/></svg>
         </button>
-        <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Step backward (Alt+Left)" aria-label="Step backward">
+        <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Previous step (Alt+Left)" aria-label="Previous step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 5 8l6 4.5z" fill="currentColor"/></svg>
         </button>
-        <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Step forward (Alt+Right)" aria-label="Step forward">
+        <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Next step (Alt+Right)" aria-label="Next step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5z" fill="currentColor"/></svg>
         </button>
         <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
@@ -1053,33 +1063,28 @@ table.pp-table tbody tr.pp-row-clickable:hover {
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5 5 M7.5 5.5L3 10.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
-        <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to farthest failure" aria-label="Jump to farthest failure">
+        <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Farthest failure" aria-label="Farthest failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5v11"/><path d="M2.5 8h7.5 M7 5l3 3-3 3"/></svg>
         </button>
-        <button type="button" id="run-dbg-worst-cliff" class="pp-icon-btn pp-icon-btn-warn" title="Jump to worst backtrack cliff" aria-label="Jump to worst backtrack cliff">
+        <button type="button" id="run-dbg-worst-cliff" class="pp-icon-btn pp-icon-btn-warn" title="Worst backtrack cliff" aria-label="Worst backtrack cliff">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5l4.5-2.5 2.5 8.5 4.5-1.5"/><path d="M7.5 11.5h3v-3"/></svg>
         </button>
-        <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" aria-label="Time-travel step scrubber">
+        <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" title="Scrub execution steps" aria-label="Scrub execution steps">
         <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
-        <span id="run-dbg-note" class="pp-dbg-note" hidden></span>
       </div>
 
-      <div id="run-dbg-progress-section" class="pp-dbg-progress-section" aria-label="Progress timeline" hidden>
-        <div id="run-dbg-progress-wrap" class="pp-progress-wrap"></div>
-      </div>
-
-      <div id="run-dbg-bottom" class="pp-dbg-bottom" aria-label="Active step inspector" hidden>
+      <div id="run-dbg-body" class="pp-dbg-body" aria-label="Active step inspector" hidden>
         <div id="run-dbg-meta" class="pp-dbg-meta-row"></div>
-        <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active production call stack"></div>
+        <div id="run-dbg-stack" class="pp-dbg-stack" aria-label="Active parser call stack"></div>
       </div>
     </div>
   </div>
 
   <div role="tabpanel" id="run-panel-trace" aria-labelledby="run-tab-trace" hidden>
     <div id="run-trace-toolbar" class="pp-sub-toolbar" hidden>
-      <input type="search" id="run-trace-filter" placeholder="Filter productions..." aria-label="Filter trace nodes">
-      <button type="button" id="run-trace-expand">Expand All</button>
-      <button type="button" id="run-trace-collapse">Collapse All</button>
+      <input type="search" id="run-trace-filter" placeholder="Filter parsers..." title="Filter trace by parser name or message" aria-label="Filter trace nodes">
+      <button type="button" id="run-trace-expand" title="Expand all trace nodes">Expand All</button>
+      <button type="button" id="run-trace-collapse" title="Collapse all trace nodes">Collapse All</button>
       <span id="run-trace-count" class="pp-sub-count"></span>
     </div>
     <div class="pp-panel-scroll" id="run-content-trace"></div>
@@ -1090,11 +1095,19 @@ table.pp-table tbody tr.pp-row-clickable:hover {
   </div>
 
   <div role="tabpanel" id="run-panel-profile" aria-labelledby="run-tab-profile" hidden>
-    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-profile" role="region" aria-label="Production profile"></div>
+    <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-profile" role="region" aria-label="Parser profile"></div>
   </div>
 
   <div role="tabpanel" id="run-panel-backtrack" aria-labelledby="run-tab-backtrack" hidden>
     <div class="pp-panel-scroll pp-panel-scroll-flush" id="run-content-backtrack" role="region" aria-label="Backtrack hotspots"></div>
+  </div>
+
+  <div role="tabpanel" id="run-panel-progress" aria-labelledby="run-tab-progress" hidden>
+    <div class="pp-progress-layout" id="run-content-progress">
+      <p id="run-progress-empty" class="pp-empty">Run an input to view execution progress.</p>
+      <div id="run-progress-chart" class="pp-progress-chart-wrap" aria-label="Progress timeline" hidden></div>
+      <div id="run-progress-step" class="pp-progress-step-bar pp-dbg-meta-row" aria-label="Selected progress step" hidden></div>
+    </div>
   </div>
 </main>
 `;

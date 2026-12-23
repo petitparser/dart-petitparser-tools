@@ -8,15 +8,15 @@ import 'package:analyzer/error/error.dart';
 import '../../../static_analysis/static_analysis.dart';
 import 'petitparser_rule.dart';
 
-/// Detects direct calls to another production method inside a
+/// Detects direct calls to another parser method inside a
 /// `GrammarDefinition` subclass or `mixin ... on GrammarDefinition` instead of
 /// using `ref0(...)`..`ref9(...)`.
 class DirectCallInGrammarRule extends PetitParserAnalysisRule {
   static const LintCode code = LintCode(
     'direct_call_in_grammar',
-    "Avoid calling production '{0}' directly inside a GrammarDefinition; "
+    "Avoid calling parser '{0}' directly inside a GrammarDefinition; "
         "use '{1}' instead.",
-    correctionMessage: "Wrap the production call with '{1}'.",
+    correctionMessage: "Wrap the parser call with '{1}'.",
     severity: DiagnosticSeverity.WARNING,
   );
 
@@ -24,7 +24,7 @@ class DirectCallInGrammarRule extends PetitParserAnalysisRule {
     : super(
         name: 'direct_call_in_grammar',
         description:
-            'Detects direct calls to production methods inside '
+            'Detects direct calls to parser methods inside '
             'GrammarDefinition subclasses or mixins instead of ref0..ref9.',
       );
 
@@ -74,7 +74,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (argCount > 9) return;
     if (node.argumentList.arguments.any((a) => a is NamedArgument)) return;
 
-    // Must be inside an instance production method of a GrammarDefinition or
+    // Must be inside an instance parser method of a GrammarDefinition or
     // `mixin ... on GrammarDefinition` (not build/buildFrom or static helpers).
     final enclosingMethod = node.thisOrAncestorOfType<MethodDeclaration>();
     if (enclosingMethod == null || enclosingMethod.isStatic) return;

@@ -15,7 +15,7 @@ import 'type_checker.dart';
 /// adversarial or huge grammars.
 abstract final class EvaluationBudgets {
   /// Maximum nested expansion depth for parametrized `ref1`..`ref9`
-  /// productions.
+  /// parsers.
   static const int maxParametrizedDepth = 32;
 
   /// Maximum elements unrolled from constant lists or collection-`for` loops.
@@ -66,42 +66,42 @@ final class EvaluatedGrammar {
   /// parser fields/getters/methods rather than an explicit `GrammarDefinition`.
   final bool isImplicit;
 
-  /// `true` when at least one effective production (including `start()`) comes
+  /// `true` when at least one effective parser (including `start()`) comes
   /// from an external library outside the evaluated compilation units.
   final bool hasExternalMixin;
 
   /// Source span of the class or mixin name token.
   final AstSpan declarationSpan;
 
-  /// Evaluated non-parametrized productions mapped to their [LabeledParser]
+  /// Evaluated non-parametrized parsers mapped to their [LabeledParser]
   /// boundary wrappers.
   final Map<RuleKey, LabeledParser<dynamic>> rules;
 
-  /// Key of the `start` production, or `null` if absent (e.g., mixins or
+  /// Key of the `start` parser, or `null` if absent (e.g., mixins or
   /// abstract base classes).
   final RuleKey? startRuleKey;
 
-  /// Non-parametrized productions declared directly on this class or mixin
+  /// Non-parametrized parsers declared directly on this class or mixin
   /// (as opposed to inherited from a superclass or mixin).
   final Set<RuleKey> declaredRuleKeys;
 
-  /// Productions marked with `@override` or overriding a superclass/mixin
+  /// Parsers marked with `@override` or overriding a superclass/mixin
   /// member.
   final Set<RuleKey> overriddenRuleKeys;
 
-  /// Productions referenced from outside the grammar within the same library
+  /// Parsers referenced from outside the grammar within the same library
   /// (for example via `build(start: grammar.rule)` or
   /// `buildFrom(ref0(grammar.rule))`).
   final Set<RuleKey> externallyReferencedRuleKeys;
 
-  /// Productions transitively referenced at the Dart AST level from `start()`
+  /// Parsers transitively referenced at the Dart AST level from `start()`
   /// (or any externally referenced entry point), including references inside
-  /// parametrized productions, `switch` expressions, collection-`if` elements,
+  /// parametrized parsers, `switch` expressions, collection-`if` elements,
   /// and
   /// other constructs that symbolically evaluate to [OpaqueParser].
   final Set<RuleKey> astReachableRuleKeys;
 
-  /// Parametrized productions (`ref1`..`ref9`) mapped to their required
+  /// Parametrized parsers (`ref1`..`ref9`) mapped to their required
   /// parameter count.
   final Map<RuleKey, int> parametrizedRules;
 
@@ -116,7 +116,7 @@ final class EvaluatedGrammar {
   /// Shared origin map for this compilation unit.
   final ParserOriginMap origins;
 
-  /// The root `start` production wrapper, if present.
+  /// The root `start` parser wrapper, if present.
   LabeledParser<dynamic>? get startParser =>
       startRuleKey == null ? null : rules[startRuleKey];
 }
@@ -305,7 +305,7 @@ final class _LibraryAstIndex {
   /// escape into an un-evaluated call anywhere in the library.
   final Set<Element> mutatedOrEscapedSettables;
 
-  /// `GrammarDefinition` production methods referenced externally (e.g. via
+  /// `GrammarDefinition` parser methods referenced externally (e.g. via
   /// `build(start: d.rule)` or `ref0(d.rule)` outside the class).
   final Set<MethodElement> externallyReferencedMethods;
 
@@ -698,7 +698,7 @@ final class _GrammarContext {
   final Map<MethodElement, List<_ParametrizedInstance>> parametrizedCache = {};
   final Set<MethodElement> evaluatedMethods = {};
 
-  /// Direct variable/field/getter/zero-arg function productions referenced
+  /// Direct variable/field/getter/zero-arg function parsers referenced
   /// within this grammar (or belonging to an implicit grammar).
   final Map<Element, RuleKey> auxiliaryRuleKeys = {};
   final Map<Element, SettableParser<Object?>> auxiliaryPlaceholders = {};
@@ -827,7 +827,7 @@ final class _EvaluatorSession {
     String filePath,
   ) {
     _resetRootState();
-    final effective = _collectEffectiveProductions(classElement);
+    final effective = _collectEffectiveParsers(classElement);
     final context = _createGrammarContext(
       name: decl.namePart.typeName.lexeme,
       interfaceElement: classElement,
@@ -862,7 +862,7 @@ final class _EvaluatorSession {
         }
         continue;
       }
-      final wrapper = _evaluateGrammarProduction(method, key, context);
+      final wrapper = _evaluateGrammarParser(method, key, context);
       rules[key] = wrapper;
       if (method.enclosingElement == classElement) {
         declaredRuleKeys.add(key);
@@ -879,7 +879,7 @@ final class _EvaluatorSession {
     }
 
     // Merge any directly-referenced fields/getters/variables/functions promoted
-    // to auxiliary productions during evaluation.
+    // to auxiliary parsers during evaluation.
     if (context.auxiliaryRules.isNotEmpty) {
       rules.addAll(context.auxiliaryRules);
       for (final key in context.auxiliaryRules.keys) {
@@ -943,10 +943,10 @@ final class _EvaluatorSession {
   }
 
   /// Computes the set of [RuleKey]s transitively referenced in the Dart AST
-  /// starting from `start()` and any externally referenced production methods.
+  /// starting from `start()` and any externally referenced parser methods.
   ///
   /// This serves as a sound complement to runtime-graph reachability when a
-  /// reachable rule or parametrized production contains an [OpaqueParser] (such as
+  /// reachable rule or parametrized parser contains an [OpaqueParser] (such as
   /// a `switch` expression or collection-`if` element).
   Set<RuleKey> _computeAstReachableRuleKeys({
     required Map<String, MethodElement> effective,
@@ -966,7 +966,7 @@ final class _EvaluatorSession {
     if (seeds.isEmpty) return const {};
 
     // Index all same-library method declarations belonging to the grammar
-    // hierarchy (including non-production helpers) so AST traversal follows
+    // hierarchy (including non-parser helpers) so AST traversal follows
     // helper calls too.
     final hierarchyMethods = <MethodElement, MethodDeclaration>{};
     void addMethodsOf(InterfaceElement typeEl) {
@@ -1041,7 +1041,7 @@ final class _EvaluatorSession {
     String filePath,
   ) {
     _resetRootState();
-    final effective = _collectEffectiveProductions(mixinElement);
+    final effective = _collectEffectiveParsers(mixinElement);
     final context = _createGrammarContext(
       name: decl.name.lexeme,
       interfaceElement: mixinElement,
@@ -1080,7 +1080,7 @@ final class _EvaluatorSession {
       // (inherited constraint methods are still available in `effective` for
       // `ref0(...)` calls).
       if (method.enclosingElement != mixinElement) continue;
-      final wrapper = _evaluateGrammarProduction(method, key, context);
+      final wrapper = _evaluateGrammarParser(method, key, context);
       rules[key] = wrapper;
       declaredRuleKeys.add(key);
       if (method.name == 'start') {
@@ -1093,10 +1093,10 @@ final class _EvaluatorSession {
       if (_isParametrized(method)) continue;
       if (context.evaluatedMethods.contains(method)) continue;
       final key = context.ruleKeys[method]!;
-      _evaluateGrammarProduction(method, key, context);
+      _evaluateGrammarParser(method, key, context);
     }
 
-    // Merge any directly-referenced auxiliary productions.
+    // Merge any directly-referenced auxiliary parsers.
     if (context.auxiliaryRules.isNotEmpty) {
       rules.addAll(context.auxiliaryRules);
       for (final key in context.auxiliaryRules.keys) {
@@ -1157,7 +1157,7 @@ final class _EvaluatorSession {
       ruleKeys[method] = key;
       if (!_isParametrized(method)) {
         final placeholder = undefined<Object?>(
-          message: 'Unresolved production ${key.displayName}',
+          message: 'Unresolved parser ${key.displayName}',
         );
         placeholders[method] = placeholder;
         internalPlaceholders.add(placeholder);
@@ -1174,7 +1174,7 @@ final class _EvaluatorSession {
     );
   }
 
-  LabeledParser<dynamic> _evaluateGrammarProduction(
+  LabeledParser<dynamic> _evaluateGrammarParser(
     MethodElement method,
     RuleKey key,
     _GrammarContext grammarContext,
@@ -1193,7 +1193,7 @@ final class _EvaluatorSession {
 
     final Parser<dynamic> body;
     if (decl == null || decl.body is EmptyFunctionBody) {
-      // Imported mixin/superclass production or abstract method: degrade
+      // Imported mixin/superclass parser or abstract method: degrade
       // cleanly to OpaqueParser (zero I/O, zero false positives).
       body = _makeOpaque('external:${key.displayName}', defSpan);
     } else {
@@ -1211,7 +1211,7 @@ final class _EvaluatorSession {
     return wrapper;
   }
 
-  Map<String, MethodElement> _collectEffectiveProductions(
+  Map<String, MethodElement> _collectEffectiveParsers(
     InterfaceElement element,
   ) {
     final methods = <String, MethodElement>{};
@@ -1569,7 +1569,7 @@ final class _EvaluatorSession {
           if (compSet.contains(c.element)) c,
       ];
 
-      // Choose the primary entry production: prefer a public member with no
+      // Choose the primary entry parser: prefer a public member with no
       // incoming references, then any member with no incoming references, else
       // the first declared member.
       final root =
@@ -1606,7 +1606,7 @@ final class _EvaluatorSession {
           filePath: c.filePath,
         );
         final placeholder = undefined<Object?>(
-          message: 'Unresolved production ${key.displayName}',
+          message: 'Unresolved parser ${key.displayName}',
         );
         context.auxiliaryRuleKeys[c.element] = key;
         context.auxiliaryPlaceholders[c.element] = placeholder;
@@ -3489,9 +3489,9 @@ final class _EvaluatorSession {
       return fromVar.parser;
     }
 
-    // Check active grammar / implicit grammar auxiliary production placeholders
+    // Check active grammar / implicit grammar auxiliary parser placeholders
     // first so direct references to variables, fields, or getters become
-    // first-class labeled productions with call-site spans.
+    // first-class labeled parsers with call-site spans.
     if (grammarContext != null) {
       final auxKey =
           grammarContext.auxiliaryRuleKeys[element] ??
@@ -3602,9 +3602,9 @@ final class _EvaluatorSession {
   }
 
   /// Promotes a directly referenced variable, field, or getter inside a
-  /// [_GrammarContext] into a labeled auxiliary production so Railroad,
-  /// Dependencies, Production Inspector, and Run display it as a first-class
-  /// production even when not referenced via `ref0(...)`.
+  /// [_GrammarContext] into a labeled auxiliary parser so Railroad,
+  /// Dependencies, Parser Inspector, and Run display it as a first-class
+  /// parser even when not referenced via `ref0(...)`.
   Parser<dynamic>? _promoteAuxiliaryReference({
     required Element element,
     required Element variableElement,
@@ -3683,7 +3683,7 @@ final class _EvaluatorSession {
       filePath: declPath,
     );
     final placeholder = undefined<Object?>(
-      message: 'Unresolved production ${ruleKey.displayName}',
+      message: 'Unresolved parser ${ruleKey.displayName}',
     );
     grammarContext.auxiliaryRuleKeys[keyElement] = ruleKey;
     grammarContext.auxiliaryPlaceholders[keyElement] = placeholder;
@@ -4041,7 +4041,7 @@ final class _EvaluatorSession {
               filePath: fnPath,
             );
             final placeholder = undefined<Object?>(
-              message: 'Unresolved production ${ruleKey.displayName}',
+              message: 'Unresolved parser ${ruleKey.displayName}',
             );
             grammarContext.auxiliaryRuleKeys[element] = ruleKey;
             grammarContext.auxiliaryPlaceholders[element] = placeholder;
@@ -4621,7 +4621,7 @@ final class _EvaluatorSession {
         if (placeholder != null) {
           return placeholder;
         }
-        // Lazily evaluate an overridden superclass production targeted via
+        // Lazily evaluate an overridden superclass parser targeted via
         // `ref0(super.rule)`.
         if (isSuperRef && index.methods.containsKey(resolvedMethod)) {
           final superPath = index.methodFilePaths[resolvedMethod] ?? filePath;
@@ -4632,20 +4632,20 @@ final class _EvaluatorSession {
             filePath: superPath,
           );
           final superPlaceholder = undefined<Object?>(
-            message: 'Unresolved super production ${superKey.displayName}',
+            message: 'Unresolved super parser ${superKey.displayName}',
           );
           grammarContext.ruleKeys[resolvedMethod] = superKey;
           grammarContext.placeholders[resolvedMethod] = superPlaceholder;
           grammarContext.internalPlaceholders.add(superPlaceholder);
-          _evaluateGrammarProduction(resolvedMethod, superKey, grammarContext);
+          _evaluateGrammarParser(resolvedMethod, superKey, grammarContext);
           return superPlaceholder;
         }
         return _makeOpaque('ref:${resolvedMethod.name}', span);
       }
 
-      // Parametrized production reference (`ref1`..`ref9`).
+      // Parametrized parser reference (`ref1`..`ref9`).
       final prodArgs = args.sublist(1);
-      return _expandParametrizedProduction(
+      return _expandParametrizedParser(
         resolvedMethod,
         prodArgs,
         span: span,
@@ -4736,7 +4736,7 @@ final class _EvaluatorSession {
     return _makeOpaque('ref', span);
   }
 
-  Parser<dynamic> _expandParametrizedProduction(
+  Parser<dynamic> _expandParametrizedParser(
     MethodElement method,
     List<Expression> argExprs, {
     required AstSpan span,
@@ -4784,7 +4784,7 @@ final class _EvaluatorSession {
     }
 
     final placeholder = undefined<Object?>(
-      message: 'Parametrized production ${method.name}',
+      message: 'Parametrized parser ${method.name}',
     );
     grammarContext.internalPlaceholders.add(placeholder);
     instances.add(_ParametrizedInstance(evaluatedArgs, placeholder));
@@ -5636,7 +5636,7 @@ final class _EvaluatorSession {
               ? (_evalString(args[0], scope) ?? 'labeled')
               : 'labeled';
           // Deliberately NOT registered in `origins.ruleWrappers` so user
-          // `.labeled(...)` calls never hijack production ownership.
+          // `.labeled(...)` calls never hijack parser ownership.
           return record(target.labeled(label));
         case 'settable':
           final p = target.settable();

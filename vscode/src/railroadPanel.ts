@@ -26,7 +26,7 @@ export interface RailroadPanelState {
 type IncomingRailroadMessage =
   | { type: 'ready' }
   | { type: 'jumpToSpan'; span: SpanPayload }
-  | { type: 'jumpToProduction'; ruleName: string; fallbackSpan?: SpanPayload };
+  | { type: 'jumpToParser'; ruleName: string; fallbackSpan?: SpanPayload };
 
 export class RailroadPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -39,15 +39,15 @@ export class RailroadPanelManager implements vscode.Disposable {
   private lastRailroad: RailroadSvgResult | null = null;
   private renderCounter = 0;
   private webviewReady = false;
-  private onProductionSelected?: (target: ParserTarget) => void;
+  private onParserSelected?: (target: ParserTarget) => void;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly serverClient: PetitParserServerClient,
   ) {}
 
-  setOnProductionSelected(handler: (target: ParserTarget) => void): void {
-    this.onProductionSelected = handler;
+  setOnParserSelected(handler: (target: ParserTarget) => void): void {
+    this.onParserSelected = handler;
   }
 
   get isOpen(): boolean {
@@ -163,19 +163,19 @@ export class RailroadPanelManager implements vscode.Disposable {
     );
     void vscode.commands.executeCommand(
       'setContext',
-      'petitparser.railroad.allProductions',
+      'petitparser.railroad.allParsers',
       this.state.allRules,
     );
     void vscode.commands.executeCommand(
       'setContext',
-      'petitparser.railroad.canShowAllProductions',
+      'petitparser.railroad.canShowAllParsers',
       !this.state.parserName,
     );
   }
 
   /**
    * Follows editor/sidebar selection automatically across files, grammars,
-   * productions, and standalone parsers unless the panel is pinned.
+   * parsers, and standalone parsers unless the panel is pinned.
    */
   async followSelection(target: ParserTarget): Promise<void> {
     if (!this.panel || this.state.pinned) return;
@@ -225,7 +225,7 @@ export class RailroadPanelManager implements vscode.Disposable {
     if (sameGrammar && this.state.allRules && target.ruleName) {
       this.updateTitle();
       void this.panel.webview.postMessage({
-        type: 'highlightProduction',
+        type: 'highlightParser',
         ruleName: target.ruleName,
         state: this.state,
       });
@@ -260,13 +260,13 @@ export class RailroadPanelManager implements vscode.Disposable {
       case 'jumpToSpan':
         await revealSpan(msg.span);
         break;
-      case 'jumpToProduction': {
-        const span = this.findProductionSpan(msg.ruleName) ?? msg.fallbackSpan;
+      case 'jumpToParser': {
+        const span = this.findParserSpan(msg.ruleName) ?? msg.fallbackSpan;
         if (span) {
           await revealSpan(span);
         }
         this.state.ruleName = msg.ruleName;
-        this.onProductionSelected?.({
+        this.onParserSelected?.({
           filePath: this.state.filePath,
           grammarName: this.state.grammarName,
           ruleName: msg.ruleName,
@@ -274,7 +274,7 @@ export class RailroadPanelManager implements vscode.Disposable {
         if (this.state.allRules) {
           this.updateTitle();
           void this.panel?.webview.postMessage({
-            type: 'highlightProduction',
+            type: 'highlightParser',
             ruleName: msg.ruleName,
             state: this.state,
           });
@@ -370,7 +370,7 @@ export class RailroadPanelManager implements vscode.Disposable {
     }
   }
 
-  private findProductionSpan(ruleName: string): SpanPayload | undefined {
+  private findParserSpan(ruleName: string): SpanPayload | undefined {
     if (!this.lastInspect) return undefined;
     const grammar =
       this.lastInspect.grammars.find(
@@ -379,7 +379,7 @@ export class RailroadPanelManager implements vscode.Disposable {
     if (!grammar) return undefined;
     return (
       grammar.rules.find((r) => r.name === ruleName)?.definitionSpan ??
-      grammar.parametrizedProductions.find((m) => m.name === ruleName)
+      grammar.parametrizedParsers.find((m) => m.name === ruleName)
         ?.definitionSpan
     );
   }

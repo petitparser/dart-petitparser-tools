@@ -7,8 +7,8 @@ import { CodeLensItemPayload, looksLikePetitParserDart } from './types';
 
 /**
  * Provides inline CodeLens actions and compact status badges above
- * `GrammarDefinition` classes, mixins, production methods, parametrized
- * productions, and standalone `Parser` declarations.
+ * `GrammarDefinition` classes, mixins, parser methods, parametrized
+ * parsers, and standalone `Parser` declarations.
  */
 export class PetitParserCodeLensProvider implements vscode.CodeLensProvider {
   private readonly onDidChangeCodeLensesEmitter = new vscode.EventEmitter<void>();

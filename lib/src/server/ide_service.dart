@@ -171,7 +171,7 @@ final class PetitParserIdeService {
 
   /// Inspects all grammars (and standalone parsers) in [filePath], returning
   /// rule metadata (nullability, reachability, cycles, left-recursion, opaque,
-  /// parametrized productions, callers/callees, spans) with full cross-library
+  /// parametrized parsers, callers/callees, spans) with full cross-library
   /// mixin resolution.
   Future<Map<String, Object?>> inspectGrammar({
     required String filePath,
@@ -221,7 +221,7 @@ final class PetitParserIdeService {
   /// Returns attributed FIRST/FOLLOW sets, nullability, left-recursion cycle
   /// chain, callers, callees, and `refN` call-site spans for [ruleName].
   ///
-  /// Explicitly returns a structured error for parametrized productions or
+  /// Explicitly returns a structured error for parametrized parsers or
   /// unknown rule names rather than silently falling back to `start()`.
   Future<Map<String, Object?>> ruleSets({
     required String filePath,
@@ -242,7 +242,7 @@ final class PetitParserIdeService {
       ):
         return {
           'ok': false,
-          'errorKind': 'parametrized_production',
+          'errorKind': 'parametrized_parser',
           'message': message,
           'grammarName': grammar.name,
           'ruleName': key.name,
@@ -310,7 +310,7 @@ final class PetitParserIdeService {
   }
 
   /// Renders a theme-aware Railroad Diagram SVG (zero inline hex colors) for
-  /// a single production, all productions in a grammar, or a standalone parser.
+  /// a single parser, all parsers in a grammar, or a standalone parser.
   Future<Map<String, Object?>> railroadSvg({
     required String filePath,
     String? grammarName,
@@ -385,7 +385,7 @@ final class PetitParserIdeService {
       resolvedKey = grammar.rules.keys.first;
     } else {
       throw ArgumentError(
-        "Grammar '${grammar.name}' has no non-parametrized productions to render.",
+        "Grammar '${grammar.name}' has no non-parametrized parsers to render.",
       );
     }
 
@@ -664,7 +664,7 @@ final class PetitParserIdeService {
       );
     } else {
       final grammar = _selectGrammar(bundle, grammarName);
-      // Validate production lookup upfront so parametrized/missing errors are
+      // Validate parser lookup upfront so parametrized/missing errors are
       // surfaced cleanly with exact structured details.
       if (ruleName != null) {
         final lookup = bundle.ruleAnalyses[grammar]!.lookupByName(ruleName);
@@ -740,7 +740,7 @@ final class PetitParserIdeService {
 
     final payload = Map<String, Object?>.from(output.payload);
 
-    // Map production rule names (or standalone declaration span) back to exact
+    // Map parser rule names (or standalone declaration span) back to exact
     // Dart definition spans for clickable Trace / Diagnose / Profile /
     // Backtrack jump buttons and live editor debugger decorations.
     final ruleSpans = <String, Map<String, Object?>>{};
@@ -919,7 +919,7 @@ final class PetitParserIdeService {
   }
 
   /// Fast CodeLens metadata for [filePath]: grammars, mixins, individual
-  /// productions with lightweight nullability/cycle/parametrized/warning badges,
+  /// parsers with lightweight nullability/cycle/parametrized/warning badges,
   /// and standalone parsers.
   Future<Map<String, Object?>> codeLens({required String filePath}) async {
     final normalizedPath = p.normalize(p.absolute(filePath));
@@ -959,7 +959,7 @@ final class PetitParserIdeService {
         final outgoingCount = analysis.directCallees(key).length;
         final callSiteCount = analysis.callSitesOf(key).length;
         lenses.add({
-          'kind': 'production',
+          'kind': 'parser',
           'grammarName': grammar.name,
           'ruleName': key.name,
           'span': bundle.serializeSpan(defSpan),
@@ -977,7 +977,7 @@ final class PetitParserIdeService {
         if (defSpan == null || defSpan.filePath != normalizedPath) continue;
         final callSiteCount = analysis.callSitesOf(entry.key).length;
         lenses.add({
-          'kind': 'parametrizedProduction',
+          'kind': 'parametrizedParser',
           'grammarName': grammar.name,
           'ruleName': entry.key.name,
           'parameterCount': entry.value,
@@ -1110,7 +1110,7 @@ final class PetitParserIdeService {
             };
           }(),
       ],
-      'parametrizedProductions': [
+      'parametrizedParsers': [
         for (final entry in grammar.parametrizedRules.entries)
           {
             'name': entry.key.name,

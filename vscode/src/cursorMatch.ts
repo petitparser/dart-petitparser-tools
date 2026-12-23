@@ -10,7 +10,7 @@ export interface ActiveRuleMatch {
 
 /**
  * Pure helper mapping an editor cursor UTF-16 offset in `filePath` to the
- * enclosing or nearest declared production in `inspect`.
+ * enclosing or nearest declared parser in `inspect`.
  */
 export function findRuleAtPosition(
   inspect: InspectGrammarResult,
@@ -21,9 +21,9 @@ export function findRuleAtPosition(
   const normalized = path.resolve(filePath);
 
   // Compute non-overlapping [grammarStart, grammarEnd) ranges for grammars
-  // declared in this file so moving the cursor inside a production body
+  // declared in this file so moving the cursor inside a parser body
   // below a class/declaration still resolves to the enclosing grammar &
-  // production, while top-level standalone parsers or subsequent grammars are
+  // parser, while top-level standalone parsers or subsequent grammars are
   // never swallowed.
   const fileGrammars = inspect.grammars
     .filter((g) => path.resolve(g.filePath) === normalized && !g.isImplicit)
@@ -75,7 +75,7 @@ export function findRuleAtPosition(
     for (const rule of grammar.rules) {
       const span = rule.definitionSpan;
       if (!span || path.resolve(span.filePath) !== normalized) continue;
-      // For implicit grammars, bound each production by the next explicit
+      // For implicit grammars, bound each parser by the next explicit
       // grammar or standalone declaration so it cannot bleed into a class below.
       const nextBoundary = grammar.isImplicit
         ? topLevelBoundaryOffsets.find((off) => off > span.offset)
@@ -94,7 +94,7 @@ export function findRuleAtPosition(
       });
     }
 
-    for (const paramProd of grammar.parametrizedProductions) {
+    for (const paramProd of grammar.parametrizedParsers) {
       const span = paramProd.definitionSpan;
       if (!span || path.resolve(span.filePath) !== normalized) continue;
       candidates.push({
@@ -112,7 +112,7 @@ export function findRuleAtPosition(
 
   if (candidates.length === 0) return null;
 
-  // 1. Exact span containment (cursor directly on production name or span).
+  // 1. Exact span containment (cursor directly on parser name or span).
   for (const c of candidates) {
     if (cursorOffset >= c.startOffset && cursorOffset <= c.endOffset) {
       return {
@@ -123,7 +123,7 @@ export function findRuleAtPosition(
     }
   }
 
-  // 2. Last production declared at or before the cursor within the enclosing
+  // 2. Last parser declared at or before the cursor within the enclosing
   //    grammar body (since `definitionSpan` covers the declaration name while
   //    the cursor is inside the body below it).
   const inEnclosingGrammar = candidates
@@ -160,7 +160,7 @@ export function findRuleAtPosition(
 }
 
 /**
- * Resolves the active `ParserTarget` (production, grammar declaration, or
+ * Resolves the active `ParserTarget` (parser, grammar declaration, or
  * standalone parser) at `cursorOffset` in `filePath` for follow-selection
  * visualizers.
  */
@@ -185,7 +185,7 @@ export function findTargetAtPosition(
         ruleName: prod.ruleName,
       };
     }
-    // Cursor is inside a parametrized production of a grammar — keep the enclosing
+    // Cursor is inside a parametrized parser of a grammar — keep the enclosing
     // grammar selected rather than falling through to an unrelated standalone.
     return {
       filePath,

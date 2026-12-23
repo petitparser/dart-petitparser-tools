@@ -3,22 +3,22 @@ import 'package:analyzer/error/error.dart';
 import '../../../static_analysis/static_analysis.dart';
 import 'graph_rule_base.dart';
 
-/// Detects non-private, non-`@override` production methods in a concrete
+/// Detects non-private, non-`@override` parser methods in a concrete
 /// `GrammarDefinition` that are never reachable from `start()`.
-class UnusedProductionRule extends PetitParserGraphRule {
+class UnusedParserRule extends PetitParserGraphRule {
   static const LintCode code = LintCode(
-    'unused_production',
+    'unused_parser',
     '{0}',
     correctionMessage:
-        "Reference this production from 'start()' or remove the unused method.",
+        "Reference this parser from 'start()' or remove the unused method.",
     severity: DiagnosticSeverity.WARNING,
   );
 
-  UnusedProductionRule()
+  UnusedParserRule()
     : super(
-        name: 'unused_production',
+        name: 'unused_parser',
         description:
-            'Detects production methods in a concrete GrammarDefinition that '
+            'Detects parser methods in a concrete GrammarDefinition that '
             'are never reachable from start().',
       );
 
@@ -26,5 +26,5 @@ class UnusedProductionRule extends PetitParserGraphRule {
   LintCode get diagnosticCode => code;
 
   @override
-  GraphIssueKind get issueKind => GraphIssueKind.unusedProduction;
+  GraphIssueKind get issueKind => GraphIssueKind.unusedParser;
 }

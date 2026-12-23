@@ -4,7 +4,7 @@ import 'package:analysis_server_plugin/src/correction/fix_generators.dart'; // i
 import 'package:analyzer/error/error.dart';
 import 'package:analyzer_plugin/utilities/fixes/fixes.dart';
 import 'package:petitparser_tools/src/plugin/fixes/collapse_string_sequence.dart';
-import 'package:petitparser_tools/src/plugin/fixes/delete_unused_production.dart';
+import 'package:petitparser_tools/src/plugin/fixes/delete_unused_parser.dart';
 import 'package:petitparser_tools/src/plugin/fixes/fix_kinds.dart';
 import 'package:petitparser_tools/src/plugin/fixes/flatten_nested_choice.dart';
 import 'package:petitparser_tools/src/plugin/fixes/merge_character_choice_branches.dart';
@@ -25,7 +25,7 @@ import 'package:petitparser_tools/src/plugin/rules/graph/unmerged_character_choi
 import 'package:petitparser_tools/src/plugin/rules/graph/unnecessary_flatten.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unreachable_choice.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unreachable_optional.dart';
-import 'package:petitparser_tools/src/plugin/rules/graph/unused_production.dart';
+import 'package:petitparser_tools/src/plugin/rules/graph/unused_parser.dart';
 import 'package:test_reflective_loader/test_reflective_loader.dart';
 
 import '../support/fix_test_base.dart';
@@ -39,7 +39,7 @@ void main() {
     defineReflectiveTests(RemoveUnreachableOptionalFixTest);
     defineReflectiveTests(FlattenNestedChoiceFixTest);
     defineReflectiveTests(MergeCharacterChoiceBranchesFixTest);
-    defineReflectiveTests(DeleteUnusedProductionFixTest);
+    defineReflectiveTests(DeleteUnusedParserFixTest);
     defineReflectiveTests(RemoveNullableLookaheadFixTest);
     defineReflectiveTests(CollapseStringSequenceFixTest);
     defineReflectiveTests(RemoveRedundantSkipOrTrimFixTest);
@@ -456,17 +456,17 @@ final p = char('a', message: 'custom') | char('b');
 }
 
 @reflectiveTest
-class DeleteUnusedProductionFixTest extends PetitParserFixTest {
+class DeleteUnusedParserFixTest extends PetitParserFixTest {
   @override
-  LintCode get lintCode => UnusedProductionRule.code;
+  LintCode get lintCode => UnusedParserRule.code;
   @override
-  ProducerGenerator get fixGenerator => DeleteUnusedProduction.new;
+  ProducerGenerator get fixGenerator => DeleteUnusedParser.new;
   @override
-  FixKind get fixKind => PetitParserFixKinds.deleteUnusedProduction;
+  FixKind get fixKind => PetitParserFixKinds.deleteUnusedParser;
 
   @override
   void setUp() {
-    rule = UnusedProductionRule();
+    rule = UnusedParserRule();
     super.setUp();
   }
 

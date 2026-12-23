@@ -91,7 +91,7 @@ final class DiscoveredParser {
   /// Total distinct parser nodes reachable in this parser's evaluated graph.
   final int nodeCount;
 
-  /// Number of non-parametrized productions (`0` for standalone/inline).
+  /// Number of non-parametrized parsers (`0` for standalone/inline).
   final int ruleCount;
 
   /// `true` if constructed or built inside a `for`/`while`/`do` loop.
@@ -786,7 +786,7 @@ abstract final class ParserDiscovery {
               parserId: discovered.id,
               parserName: discovered.displayName,
               message:
-                  "Concrete grammar '${discovered.name}' has a `start()` production without `.end()`, so trailing unparsed input will silently succeed.",
+                  "Concrete grammar '${discovered.name}' has a `start()` parser without `.end()`, so trailing unparsed input will silently succeed.",
               suggestion: 'Append `.end()` to `start()` unless prefix/streaming parsing is intentional.',
               span:
                   discovered.grammar!.origins.ruleDefinitions[discovered
@@ -841,7 +841,7 @@ abstract final class ParserDiscovery {
               message: isRecursive
                   ? "Standalone parser '${discovered.displayName}' is recursive (using manual `undefined()`/`set()`/`resolve()` wiring, ${discovered.nodeCount} nodes)."
                   : "Standalone parser '${discovered.displayName}' has grown complex (${discovered.nodeCount} parser nodes).",
-              suggestion: 'Extract into a `GrammarDefinition` subclass with named productions and `ref0(...)` references for clearer structure, lazy resolution, and full visualizer support.',
+              suggestion: 'Extract into a `GrammarDefinition` subclass with named parsers and `ref0(...)` references for clearer structure, lazy resolution, and full visualizer support.',
               span: discovered.span,
             ),
           );
@@ -1084,8 +1084,8 @@ abstract final class ParserDiscovery {
     GraphIssueKind.nullableLookahead => 'Remove the always-succeeding `.and()` or always-failing `.not()` lookahead.',
     GraphIssueKind.unreachableOptional =>
       'Unwrap the redundant `.optional()` around the already-nullable parser.',
-    GraphIssueKind.unusedProduction =>
-      'Remove the unreachable production or reference it via `ref0(...)`.',
+    GraphIssueKind.unusedParser =>
+      'Remove the unreachable parser or reference it via `ref0(...)`.',
     GraphIssueKind.unnecessaryFlatten =>
       'Remove `.flatten()` around a parser that already produces a `String`.',
     GraphIssueKind.nestedChoice =>
@@ -1243,7 +1243,7 @@ final class _DependencyRefScanner extends RecursiveAstVisitor<void> {
     }
 
     // Detect `ref0`..`ref9` referencing another discovered standalone function
-    // or external grammar production.
+    // or external grammar parser.
     if (PetitParserTypeChecker.isTopLevelFunctionIn(
           methodEl,
           PetitParserTypeChecker.typedRefFunctions,

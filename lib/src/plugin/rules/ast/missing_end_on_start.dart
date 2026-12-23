@@ -8,7 +8,7 @@ import 'package:analyzer/error/error.dart';
 import '../../../static_analysis/static_analysis.dart';
 import 'petitparser_rule.dart';
 
-/// Flags concrete `GrammarDefinition` subclasses whose `start()` production
+/// Flags concrete `GrammarDefinition` subclasses whose `start()` parser
 /// does not anchor end-of-input via `.end()` or `endOfInput()`.
 class MissingEndOnStartRule extends PetitParserAnalysisRule {
   static const LintCode code = LintCode(

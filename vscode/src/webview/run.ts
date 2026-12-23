@@ -8,16 +8,13 @@ import type {
   RunValueTreeNode,
   SpanPayload,
 } from '../types';
-import {
-  computeHeatmapLevel,
-  parseSafeSvgElement,
-} from './canvasController';
+import { computeHeatmapLevel, parseSafeSvgElement } from './canvasController';
 import {
   buildDisambiguatedFileLabels,
   formatCompactInputRange,
   formatInputPosition,
   formatMicros,
-  formatProductionStack,
+  formatParserStack,
   formatSourceLocation,
 } from './runFormat';
 import {
@@ -55,7 +52,8 @@ type RunTab =
   | 'trace'
   | 'diagnose'
   | 'profile'
-  | 'backtrack';
+  | 'backtrack'
+  | 'progress';
 
 type ResultViewMode = 'text' | 'tree';
 type StatusIconKind = 'ok' | 'fail' | 'warn' | 'enter';
@@ -67,6 +65,7 @@ const VALID_RUN_TABS = new Set<RunTab>([
   'diagnose',
   'profile',
   'backtrack',
+  'progress',
 ]);
 
 const STATIC_MODE_BASE_TOOLTIP =
@@ -75,7 +74,6 @@ const LIVE_MODE_BASE_TOOLTIP =
   "Live mode: compiles and executes your project's real Dart parser (including .map(), .where(), and custom Parser subclasses) in a warm runner. Requires a trusted workspace.";
 
 function normalizePersistedTab(value: unknown): RunTab {
-  if (value === 'progress') return 'debug';
   if (typeof value === 'string' && VALID_RUN_TABS.has(value as RunTab)) {
     return value as RunTab;
   }
@@ -83,7 +81,7 @@ function normalizePersistedTab(value: unknown): RunTab {
 }
 
 function normalizeResultView(value: unknown): ResultViewMode {
-  return value === 'tree' ? 'tree' : 'text';
+  return value === 'text' ? 'text' : 'tree';
 }
 
 interface PersistedRunState {
@@ -188,14 +186,10 @@ const btnTraceCollapse = document.getElementById(
 ) as HTMLButtonElement;
 const traceCountEl = document.getElementById('run-trace-count')!;
 
-// Debug tab elements (Flat: Controls Top, Progress Middle, Compact Stack Bottom)
+// Debug tab elements (Flat: Controls Top, Status Icon + Stack Directly Below)
 const dbgEmptyEl = document.getElementById('run-dbg-empty')!;
 const dbgControlsEl = document.getElementById('run-dbg-controls')!;
-const dbgProgressSectionEl = document.getElementById(
-  'run-dbg-progress-section',
-)!;
-const dbgProgressWrapEl = document.getElementById('run-dbg-progress-wrap')!;
-const dbgBottomEl = document.getElementById('run-dbg-bottom')!;
+const dbgBodyEl = document.getElementById('run-dbg-body')!;
 const btnDbgFirst = document.getElementById(
   'run-dbg-first',
 ) as HTMLButtonElement;
@@ -222,9 +216,13 @@ const btnDbgWorstCliff = document.getElementById(
 ) as HTMLButtonElement;
 const sliderDbg = document.getElementById('run-dbg-slider') as HTMLInputElement;
 const dbgCounterEl = document.getElementById('run-dbg-counter')!;
-const dbgNoteEl = document.getElementById('run-dbg-note')!;
 const dbgMetaEl = document.getElementById('run-dbg-meta')!;
 const dbgStackEl = document.getElementById('run-dbg-stack')!;
+
+// Progress tab elements
+const progressEmptyEl = document.getElementById('run-progress-empty')!;
+const progressChartEl = document.getElementById('run-progress-chart')!;
+const progressStepEl = document.getElementById('run-progress-step')!;
 
 const contentEls: Record<RunTab, HTMLElement> = {
   result: document.getElementById('run-content-result')!,
@@ -233,6 +231,7 @@ const contentEls: Record<RunTab, HTMLElement> = {
   diagnose: document.getElementById('run-content-diagnose')!,
   profile: document.getElementById('run-content-profile')!,
   backtrack: document.getElementById('run-content-backtrack')!,
+  progress: document.getElementById('run-content-progress')!,
 };
 
 let activeTab: RunTab = persisted.tab;
@@ -268,6 +267,7 @@ const dirtyTabs = new Set<RunTab>([
   'diagnose',
   'profile',
   'backtrack',
+  'progress',
 ]);
 
 const tabsController = wireAccessibleTabs<RunTab>({
@@ -279,6 +279,7 @@ const tabsController = wireAccessibleTabs<RunTab>({
     document.getElementById('run-tab-diagnose') as HTMLButtonElement,
     document.getElementById('run-tab-profile') as HTMLButtonElement,
     document.getElementById('run-tab-backtrack') as HTMLButtonElement,
+    document.getElementById('run-tab-progress') as HTMLButtonElement,
   ],
   panels: new Map<RunTab, HTMLElement>([
     ['result', document.getElementById('run-panel-result')!],
@@ -287,6 +288,7 @@ const tabsController = wireAccessibleTabs<RunTab>({
     ['diagnose', document.getElementById('run-panel-diagnose')!],
     ['profile', document.getElementById('run-panel-profile')!],
     ['backtrack', document.getElementById('run-panel-backtrack')!],
+    ['progress', document.getElementById('run-panel-progress')!],
   ]),
   initialTab: activeTab,
   onSelect: (tab) => {
@@ -418,7 +420,7 @@ function renderInputBackdrop(): void {
     return;
   }
 
-  if (activeTab === 'debug') {
+  if (activeTab === 'debug' || activeTab === 'progress') {
     const steps = r.debugSteps ?? [];
     if (activeDebugStepIndex === null || !steps[activeDebugStepIndex]) {
       return;
@@ -859,6 +861,9 @@ function renderActiveTabIfDirty(): void {
     case 'backtrack':
       renderBacktrackTab(latestResult);
       break;
+    case 'progress':
+      renderProgressTab(latestResult);
+      break;
   }
 }
 
@@ -1029,10 +1034,7 @@ function createRowActionIcons(options: {
   return wrap;
 }
 
-function openStepInDebugger(
-  stepIndex: number | null,
-  fallbackNote?: string,
-): void {
+function openStepInDebugger(stepIndex: number | null): void {
   if (!latestResult || (latestResult.debugSteps?.length ?? 0) === 0) return;
   if (stepIndex !== null) {
     setActiveDebugStep(stepIndex, { scrollTrace: false });
@@ -1040,9 +1042,6 @@ function openStepInDebugger(
   } else {
     suppressAutoSelectDebugStep = true;
     tabsController.selectTab('debug');
-    if (fallbackNote) {
-      setDebuggerNote(fallbackNote);
-    }
   }
 }
 
@@ -1159,7 +1158,7 @@ function renderResultTab(
     btnText.addEventListener('keydown', onViewKey);
     btnTree.addEventListener('keydown', onViewKey);
 
-    viewSwitch.append(btnText, btnTree);
+    viewSwitch.append(btnTree, btnText);
     box.appendChild(viewSwitch);
 
     if (effectiveView === 'tree' && r.valueTree) {
@@ -1415,40 +1414,17 @@ function renderLiveReflectionDetails(
 }
 
 // ---------------------------------------------------------------------------
-// Debug Tab (Flat: Controls Top, Progress Middle, Compact Stack Bottom)
+// Debug Tab (Controls Top, Status Icon + Stack Directly Below)
 // ---------------------------------------------------------------------------
 
 function renderDebugTab(r: RunResult): void {
-  progressSvgEl = null;
-  progressCursorLine = null;
-  progressCursorDot = null;
-  dbgProgressWrapEl.replaceChildren();
-
   const steps = r.debugSteps ?? [];
   const fatalErrors = r.fatalErrors ?? [];
   const hasSteps = steps.length > 0;
 
-  if (r.progressSvg) {
-    const parsed = parseSafeSvgElement(r.progressSvg);
-    if (parsed) {
-      parsed.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-      if (hasSteps) {
-        parsed.classList.add('pp-progress-scrubbable');
-        wireProgressSvgScrubbing(parsed);
-      }
-      progressSvgEl = parsed;
-      dbgProgressWrapEl.appendChild(parsed);
-      dbgProgressSectionEl.hidden = false;
-    } else {
-      dbgProgressSectionEl.hidden = true;
-    }
-  } else {
-    dbgProgressSectionEl.hidden = true;
-  }
-
   if (!hasSteps) {
     dbgControlsEl.hidden = true;
-    dbgBottomEl.hidden = true;
+    dbgBodyEl.hidden = true;
     dbgEmptyEl.hidden = false;
     dbgEmptyEl.textContent =
       fatalErrors.length > 0
@@ -1459,14 +1435,13 @@ function renderDebugTab(r: RunResult): void {
 
   dbgEmptyEl.hidden = true;
   dbgControlsEl.hidden = false;
-  syncProgressSvgCursor();
   updateDebuggerButtons();
 
   if (activeDebugStepIndex !== null && steps[activeDebugStepIndex]) {
-    dbgBottomEl.hidden = false;
+    dbgBodyEl.hidden = false;
     renderDebugInspector(r, steps[activeDebugStepIndex]);
   } else {
-    dbgBottomEl.hidden = true;
+    dbgBodyEl.hidden = true;
   }
 }
 
@@ -1678,12 +1653,7 @@ function buildTraceItem(
           ? () => {
               const steps = latestResult?.debugSteps ?? [];
               const stepIdx = findStepIndexForTraceId(steps, node.id);
-              openStepInDebugger(
-                stepIdx,
-                latestResult?.debugStepsTruncated
-                  ? 'This trace event occurred past the maxDebugSteps cap; increase petitparser.run.maxDebugSteps to inspect it.'
-                  : undefined,
-              );
+              openStepInDebugger(stepIdx);
             }
           : undefined,
         debugTooltip: 'Open in debugger',
@@ -1702,12 +1672,7 @@ function buildTraceItem(
       const steps = latestResult?.debugSteps ?? [];
       if (!latestResult || steps.length === 0) return;
       const stepIdx = findStepIndexForTraceId(steps, node.id);
-      openStepInDebugger(
-        stepIdx,
-        latestResult.debugStepsTruncated
-          ? 'This trace event occurred past the maxDebugSteps cap; increase petitparser.run.maxDebugSteps to inspect it.'
-          : undefined,
-      );
+      openStepInDebugger(stepIdx);
     });
   }
 
@@ -1737,7 +1702,7 @@ function buildTraceItem(
 }
 
 // ---------------------------------------------------------------------------
-// Diagnose Tab (Sortable Table with Middle-Ellipsized Production Stack)
+// Diagnose Tab (Sortable Table with Middle-Ellipsized Parser Stack)
 // ---------------------------------------------------------------------------
 
 function renderDiagnoseTab(r: RunResult): void {
@@ -1767,7 +1732,7 @@ function renderDiagnoseTab(r: RunResult): void {
       { label: 'Input Position', type: 'number' },
       { label: 'Expected / Message', type: 'text' },
       { label: 'Parser', type: 'text' },
-      { label: 'Production Stack', type: 'text' },
+      { label: 'Parser Stack', type: 'text' },
       { label: '', type: 'text', sortable: false, className: 'pp-actions-col' },
     ]),
   );
@@ -1799,7 +1764,7 @@ function renderDiagnoseTab(r: RunResult): void {
 
     const tdStack = document.createElement('td');
     tdStack.className = 'pp-mono pp-diag-stack';
-    const stackInfo = formatProductionStack(d.ruleStack);
+    const stackInfo = formatParserStack(d.ruleStack);
     tdStack.dataset.value = stackInfo.tooltip;
     tdStack.textContent = stackInfo.text;
     if (stackInfo.tooltip) {
@@ -1951,12 +1916,12 @@ function renderProfileTab(r: RunResult): void {
   table.className = 'pp-table';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
-  caption.textContent = 'Production profile';
+  caption.textContent = 'Parser profile';
   table.appendChild(caption);
 
   table.appendChild(
     buildSortableTableHead(tableId, [
-      { label: 'Production / Parser', type: 'text' },
+      { label: 'Parser', type: 'text' },
       { label: 'Calls', type: 'number', align: 'right' },
       { label: 'Success', type: 'number', align: 'right' },
       { label: 'Failure', type: 'number', align: 'right' },
@@ -2096,7 +2061,7 @@ function renderBacktrackTab(r: RunResult): void {
 
   table.appendChild(
     buildSortableTableHead(tableId, [
-      { label: 'Production / Parser', type: 'text' },
+      { label: 'Parser', type: 'text' },
       { label: 'Redundant Visits', type: 'number', align: 'right' },
       { label: 'Max @ Offset', type: 'number', align: 'right' },
       { label: 'Worst Position', type: 'number' },
@@ -2189,6 +2154,280 @@ function renderBacktrackTab(r: RunResult): void {
 }
 
 // ---------------------------------------------------------------------------
+// Progress Tab (Full-Height Scrubbable Chart + Compact Step Bar)
+// ---------------------------------------------------------------------------
+
+function renderProgressTab(r: RunResult): void {
+  progressSvgEl = null;
+  progressCursorLine = null;
+  progressCursorDot = null;
+  progressChartEl.replaceChildren();
+
+  const fatalErrors = r.fatalErrors ?? [];
+  if (fatalErrors.length > 0) {
+    progressChartEl.hidden = true;
+    progressStepEl.hidden = true;
+    progressEmptyEl.hidden = false;
+    progressEmptyEl.textContent =
+      'Execution was blocked by fatal grammar errors; no progress data was recorded.';
+    return;
+  }
+
+  const parsed = r.progressSvg ? parseSafeSvgElement(r.progressSvg) : null;
+  if (!r.progressSvg || !parsed) {
+    progressChartEl.hidden = true;
+    progressStepEl.hidden = true;
+    progressEmptyEl.hidden = false;
+    progressEmptyEl.textContent = 'No progress data recorded.';
+    return;
+  }
+
+  parsed.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  if ((r.debugSteps?.length ?? 0) > 0) {
+    parsed.classList.add('pp-progress-scrubbable');
+    parsed.setAttribute(
+      'aria-label',
+      'Execution progress chart — click or drag to scrub steps',
+    );
+    wireProgressSvgScrubbing(parsed);
+  }
+
+  progressChartEl.appendChild(parsed);
+  progressSvgEl = parsed;
+  progressEmptyEl.hidden = true;
+  progressChartEl.hidden = false;
+  syncProgressSvgCursor();
+  renderProgressStepBar(r);
+}
+
+function renderProgressStepBar(r: RunResult): void {
+  progressStepEl.replaceChildren();
+  const steps = r.debugSteps ?? [];
+  if (steps.length === 0) {
+    progressStepEl.hidden = true;
+    return;
+  }
+
+  progressStepEl.hidden = false;
+  if (activeDebugStepIndex === null || !steps[activeDebugStepIndex]) {
+    const hint = document.createElement('span');
+    hint.className = 'pp-trace-meta';
+    hint.textContent = 'Click or drag on the chart to inspect a step.';
+    progressStepEl.appendChild(hint);
+    return;
+  }
+
+  const stepIdx = activeDebugStepIndex;
+  const step = steps[stepIdx];
+  const iconKind: StatusIconKind =
+    step.phase === 'enter'
+      ? 'enter'
+      : step.outcome === 'success'
+        ? 'ok'
+        : step.outcome === 'aborted'
+          ? 'warn'
+          : 'fail';
+  const statusIcon = createStatusIcon(iconKind);
+
+  const counterEl = document.createElement('span');
+  counterEl.className = 'pp-dbg-counter';
+  counterEl.textContent = `${(stepIdx + 1).toLocaleString()} / ${steps.length.toLocaleString()}`;
+
+  const labelEl = document.createElement('strong');
+  labelEl.className = 'pp-mono';
+  labelEl.textContent = step.label;
+
+  const startLc = offsetToLineColumn(latestInput, step.startPosition);
+  const endLc = offsetToLineColumn(latestInput, step.endPosition);
+  const range = formatCompactInputRange(
+    startLc.line,
+    startLc.column,
+    endLc.line,
+    endLc.column,
+    step.startPosition,
+    step.endPosition,
+  );
+  const posLc = offsetToLineColumn(latestInput, step.position);
+  const posRange = formatCompactInputRange(
+    posLc.line,
+    posLc.column,
+    posLc.line,
+    posLc.column,
+    step.position,
+    step.position,
+  );
+
+  const posEl = document.createElement('span');
+  posEl.className = 'pp-trace-meta';
+  if (step.phase === 'enter') {
+    posEl.textContent = posRange.text;
+    posEl.title = posRange.tooltip;
+  } else {
+    posEl.textContent = range.text;
+    posEl.title = range.tooltip;
+  }
+
+  progressStepEl.append(statusIcon, counterEl, labelEl, posEl);
+
+  if (step.durationMicros !== undefined) {
+    const durEl = document.createElement('span');
+    durEl.className = 'pp-trace-meta';
+    durEl.textContent = formatMicros(step.durationMicros);
+    progressStepEl.appendChild(durEl);
+  }
+
+  if (step.visitCount > 1) {
+    const btBadge = document.createElement('span');
+    btBadge.className = 'pp-badge pp-badge-warn';
+    btBadge.textContent = `Revisit #${step.visitCount}`;
+    btBadge.title = `Visited ${step.visitCount} times at input offset ${step.startPosition}`;
+    progressStepEl.appendChild(btBadge);
+  }
+
+  if (step.failureMessage) {
+    const failEl = document.createElement('span');
+    failEl.className = 'pp-dbg-fail-text';
+    failEl.textContent = step.failureMessage;
+    progressStepEl.appendChild(failEl);
+  } else if (step.valuePreview !== undefined) {
+    const valEl = document.createElement('span');
+    valEl.className = 'pp-dbg-val-text';
+    valEl.textContent = `→ ${step.valuePreview}`;
+    progressStepEl.appendChild(valEl);
+  }
+
+  const span = resolveStepSpan(r, step);
+  const codeLoc = span
+    ? formatSourceLocation(span, currentFileLabels)
+    : null;
+  progressStepEl.appendChild(
+    createRowActionIcons({
+      onDebug: () => openStepInDebugger(stepIdx),
+      debugTooltip: 'Open in debugger',
+      onOpenCode: span
+        ? () => vscode.postMessage({ type: 'jumpToSpan', span })
+        : undefined,
+      codeTooltip: codeLoc
+        ? `Open in code editor (${codeLoc.tooltip})`
+        : 'Open in code editor',
+    }),
+  );
+}
+
+function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
+  const scrubAtClientX = (clientX: number): void => {
+    const steps = latestResult?.debugSteps ?? [];
+    if (!latestResult || steps.length === 0) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const vbW = Number.parseFloat(svg.dataset.vbW ?? '560') || 560;
+    const vbH = Number.parseFloat(svg.dataset.vbH ?? '180') || 180;
+    const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '44') || 44;
+    const padRight = Number.parseFloat(svg.dataset.padRight ?? '16') || 16;
+    const maxStep = Number.parseFloat(svg.dataset.maxStep ?? '1') || 1;
+    const svgX = clientXToProgressSvgX(clientX, rect, vbW, vbH);
+    const targetStep = mapProgressXToStep(
+      svgX,
+      padLeft,
+      vbW - padLeft - padRight,
+      maxStep,
+    );
+    const idx = findNearestStepIndexForProgressStep(steps, targetStep);
+    if (idx !== null) {
+      setActiveDebugStep(idx, { scrollTrace: false });
+    }
+  };
+
+  let dragging = false;
+  svg.addEventListener('pointerdown', (ev: PointerEvent) => {
+    dragging = true;
+    if (typeof svg.setPointerCapture === 'function') {
+      try {
+        svg.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported in synthetic events.
+      }
+    }
+    scrubAtClientX(ev.clientX);
+  });
+  svg.addEventListener('pointermove', (ev: PointerEvent) => {
+    if (!dragging) return;
+    scrubAtClientX(ev.clientX);
+  });
+  const stopDrag = (): void => {
+    dragging = false;
+  };
+  svg.addEventListener('pointerup', stopDrag);
+  svg.addEventListener('pointercancel', stopDrag);
+}
+
+function syncProgressSvgCursor(): void {
+  if (!progressSvgEl) return;
+  const steps = latestResult?.debugSteps ?? [];
+  if (!latestResult || activeDebugStepIndex === null) {
+    if (progressCursorLine) {
+      progressCursorLine.setAttribute('visibility', 'hidden');
+    }
+    if (progressCursorDot) progressCursorDot.setAttribute('visibility', 'hidden');
+    return;
+  }
+  const step = steps[activeDebugStepIndex];
+  if (!step) return;
+
+  if (!progressCursorLine) {
+    progressCursorLine = document.createElementNS(SVG_NS, 'line');
+    progressCursorLine.setAttribute('class', 'pp-prog-cursor-line');
+    progressSvgEl.appendChild(progressCursorLine);
+  }
+  if (!progressCursorDot) {
+    progressCursorDot = document.createElementNS(SVG_NS, 'circle');
+    progressCursorDot.setAttribute('r', '4');
+    progressSvgEl.appendChild(progressCursorDot);
+  }
+
+  const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '180') || 180;
+  const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '44') || 44;
+  const padRight =
+    Number.parseFloat(progressSvgEl.dataset.padRight ?? '16') || 16;
+  const padTop = Number.parseFloat(progressSvgEl.dataset.padTop ?? '16') || 16;
+  const padBottom =
+    Number.parseFloat(progressSvgEl.dataset.padBottom ?? '28') || 28;
+  const maxStep = Math.max(
+    1,
+    Number.parseFloat(progressSvgEl.dataset.maxStep ?? '1') || 1,
+  );
+  const maxPos = Math.max(
+    1,
+    Number.parseFloat(progressSvgEl.dataset.maxPos ?? '1') || 1,
+  );
+  const plotW = Math.max(10, vbW - padLeft - padRight);
+  const plotH = Math.max(10, vbH - padTop - padBottom);
+
+  const clampedStep = Math.max(0, Math.min(step.step, maxStep));
+  const clampedPos = Math.max(0, Math.min(step.position, maxPos));
+  const x = padLeft + (clampedStep / maxStep) * plotW;
+  const y = padTop + plotH * (1 - clampedPos / maxPos);
+
+  progressCursorLine.setAttribute('x1', x.toFixed(1));
+  progressCursorLine.setAttribute('x2', x.toFixed(1));
+  progressCursorLine.setAttribute('y1', padTop.toFixed(1));
+  progressCursorLine.setAttribute('y2', (padTop + plotH).toFixed(1));
+  progressCursorLine.setAttribute('visibility', 'visible');
+
+  const dotClass =
+    step.outcome === 'failure' || step.outcome === 'aborted'
+      ? 'pp-prog-cursor-dot pp-prog-cursor-dot-fail'
+      : step.outcome === 'success'
+        ? 'pp-prog-cursor-dot pp-prog-cursor-dot-ok'
+        : 'pp-prog-cursor-dot';
+  progressCursorDot.setAttribute('class', dotClass);
+  progressCursorDot.setAttribute('cx', x.toFixed(1));
+  progressCursorDot.setAttribute('cy', y.toFixed(1));
+  progressCursorDot.setAttribute('visibility', 'visible');
+}
+
+// ---------------------------------------------------------------------------
 // Time-Travel Parser Debugger Controller
 // ---------------------------------------------------------------------------
 
@@ -2200,24 +2439,12 @@ function resolveStepSpan(
   return (r.debugSpans ?? [])[step.spanId];
 }
 
-function setDebuggerNote(text: string | null): void {
-  if (!text) {
-    dbgNoteEl.textContent = '';
-    dbgNoteEl.hidden = true;
-    return;
-  }
-  dbgNoteEl.textContent = text;
-  dbgNoteEl.hidden = false;
-}
-
 function populateDebuggerForResult(r: RunResult): void {
   activeDebugStepIndex = null;
   progressSvgEl = null;
   progressCursorLine = null;
   progressCursorDot = null;
-  dbgProgressWrapEl.replaceChildren();
-  dbgBottomEl.hidden = true;
-  setDebuggerNote(null);
+  dbgBodyEl.hidden = true;
 
   const steps = r.debugSteps ?? [];
   if (steps.length === 0) {
@@ -2232,12 +2459,9 @@ function populateDebuggerForResult(r: RunResult): void {
   sliderDbg.max = String(Math.max(0, steps.length - 1));
   sliderDbg.value = '0';
   dbgCounterEl.textContent = `${steps.length.toLocaleString()} steps${r.debugStepsTruncated ? ' (capped)' : ''}`;
-
-  if (r.debugStepsTruncated) {
-    setDebuggerNote(
-      `Step history capped at ${steps.length.toLocaleString()} events.`,
-    );
-  }
+  dbgCounterEl.title = r.debugStepsTruncated
+    ? `Step history capped at ${steps.length.toLocaleString()} events (adjust petitparser.run.maxDebugSteps)`
+    : `${steps.length.toLocaleString()} recorded steps`;
 
   updateDebuggerButtons();
 }
@@ -2266,7 +2490,6 @@ function setActiveDebugStep(
   index: number,
   options: {
     scrollTrace?: boolean;
-    note?: string | null;
   } = {},
 ): void {
   const steps = latestResult?.debugSteps ?? [];
@@ -2277,16 +2500,15 @@ function setActiveDebugStep(
 
   sliderDbg.value = String(clamped);
   dbgCounterEl.textContent = `${(clamped + 1).toLocaleString()} / ${steps.length.toLocaleString()}${latestResult.debugStepsTruncated ? ' (capped)' : ''}`;
-  if (options.note !== undefined) {
-    setDebuggerNote(options.note);
-  } else if (!latestResult.debugStepsTruncated) {
-    setDebuggerNote(null);
-  }
+  dbgCounterEl.title = latestResult.debugStepsTruncated
+    ? `Step history capped at ${steps.length.toLocaleString()} events (adjust petitparser.run.maxDebugSteps)`
+    : `Step ${(clamped + 1).toLocaleString()} of ${steps.length.toLocaleString()}`;
 
-  dbgBottomEl.hidden = false;
+  dbgBodyEl.hidden = false;
   renderDebugInspector(latestResult, step);
-  syncActiveTraceHighlight({ scrollIntoView: options.scrollTrace ?? true });
   syncProgressSvgCursor();
+  renderProgressStepBar(latestResult);
+  syncActiveTraceHighlight({ scrollIntoView: options.scrollTrace ?? true });
   updateDebuggerButtons();
   renderInputBackdrop();
 }
@@ -2438,119 +2660,6 @@ function syncActiveTraceHighlight(options: { scrollIntoView: boolean }): void {
   }
 }
 
-function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
-  const scrubAtClientX = (clientX: number): void => {
-    const steps = latestResult?.debugSteps ?? [];
-    if (!latestResult || steps.length === 0) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const vbW = Number.parseFloat(svg.dataset.vbW ?? '560') || 560;
-    const vbH = Number.parseFloat(svg.dataset.vbH ?? '180') || 180;
-    const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '44') || 44;
-    const padRight = Number.parseFloat(svg.dataset.padRight ?? '16') || 16;
-    const maxStep = Number.parseFloat(svg.dataset.maxStep ?? '1') || 1;
-    const svgX = clientXToProgressSvgX(clientX, rect, vbW, vbH);
-    const targetStep = mapProgressXToStep(
-      svgX,
-      padLeft,
-      vbW - padLeft - padRight,
-      maxStep,
-    );
-    const idx = findNearestStepIndexForProgressStep(steps, targetStep);
-    if (idx !== null) {
-      setActiveDebugStep(idx, { scrollTrace: false });
-    }
-  };
-
-  let dragging = false;
-  svg.addEventListener('pointerdown', (ev: PointerEvent) => {
-    dragging = true;
-    if (typeof svg.setPointerCapture === 'function') {
-      try {
-        svg.setPointerCapture(ev.pointerId);
-      } catch {
-        // Ignore if pointer capture is unsupported in synthetic events.
-      }
-    }
-    scrubAtClientX(ev.clientX);
-  });
-  svg.addEventListener('pointermove', (ev: PointerEvent) => {
-    if (!dragging) return;
-    scrubAtClientX(ev.clientX);
-  });
-  const stopDrag = (): void => {
-    dragging = false;
-  };
-  svg.addEventListener('pointerup', stopDrag);
-  svg.addEventListener('pointercancel', stopDrag);
-}
-
-function syncProgressSvgCursor(): void {
-  if (!progressSvgEl) return;
-  const steps = latestResult?.debugSteps ?? [];
-  if (!latestResult || activeDebugStepIndex === null) {
-    if (progressCursorLine) {
-      progressCursorLine.setAttribute('visibility', 'hidden');
-    }
-    if (progressCursorDot) progressCursorDot.setAttribute('visibility', 'hidden');
-    return;
-  }
-  const step = steps[activeDebugStepIndex];
-  if (!step) return;
-
-  if (!progressCursorLine) {
-    progressCursorLine = document.createElementNS(SVG_NS, 'line');
-    progressCursorLine.setAttribute('class', 'pp-prog-cursor-line');
-    progressSvgEl.appendChild(progressCursorLine);
-  }
-  if (!progressCursorDot) {
-    progressCursorDot = document.createElementNS(SVG_NS, 'circle');
-    progressCursorDot.setAttribute('r', '4');
-    progressSvgEl.appendChild(progressCursorDot);
-  }
-
-  const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
-  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '180') || 180;
-  const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '44') || 44;
-  const padRight =
-    Number.parseFloat(progressSvgEl.dataset.padRight ?? '16') || 16;
-  const padTop = Number.parseFloat(progressSvgEl.dataset.padTop ?? '16') || 16;
-  const padBottom =
-    Number.parseFloat(progressSvgEl.dataset.padBottom ?? '28') || 28;
-  const maxStep = Math.max(
-    1,
-    Number.parseFloat(progressSvgEl.dataset.maxStep ?? '1') || 1,
-  );
-  const maxPos = Math.max(
-    1,
-    Number.parseFloat(progressSvgEl.dataset.maxPos ?? '1') || 1,
-  );
-  const plotW = Math.max(10, vbW - padLeft - padRight);
-  const plotH = Math.max(10, vbH - padTop - padBottom);
-
-  const clampedStep = Math.max(0, Math.min(step.step, maxStep));
-  const clampedPos = Math.max(0, Math.min(step.position, maxPos));
-  const x = padLeft + (clampedStep / maxStep) * plotW;
-  const y = padTop + plotH * (1 - clampedPos / maxPos);
-
-  progressCursorLine.setAttribute('x1', x.toFixed(1));
-  progressCursorLine.setAttribute('x2', x.toFixed(1));
-  progressCursorLine.setAttribute('y1', padTop.toFixed(1));
-  progressCursorLine.setAttribute('y2', (padTop + plotH).toFixed(1));
-  progressCursorLine.setAttribute('visibility', 'visible');
-
-  const dotClass =
-    step.outcome === 'failure' || step.outcome === 'aborted'
-      ? 'pp-prog-cursor-dot pp-prog-cursor-dot-fail'
-      : step.outcome === 'success'
-        ? 'pp-prog-cursor-dot pp-prog-cursor-dot-ok'
-        : 'pp-prog-cursor-dot';
-  progressCursorDot.setAttribute('class', dotClass);
-  progressCursorDot.setAttribute('cx', x.toFixed(1));
-  progressCursorDot.setAttribute('cy', y.toFixed(1));
-  progressCursorDot.setAttribute('visibility', 'visible');
-}
-
 btnDbgFirst.addEventListener('click', () => setActiveDebugStep(0));
 btnDbgPrev.addEventListener('click', () => {
   const total = latestResult?.debugSteps?.length ?? 0;
@@ -2626,31 +2735,18 @@ btnDbgFarthestFail.addEventListener('click', () => {
     activeDebugStepIndex,
     latestResult.farthestFailurePosition,
   );
-  if (idx === null) {
-    setDebuggerNote('No failure steps recorded in this run.');
-    return;
+  if (idx !== null) {
+    setActiveDebugStep(idx);
   }
-  const step = steps[idx];
-  const lc = offsetToLineColumn(latestInput, step.position);
-  setActiveDebugStep(idx, {
-    note: `Farthest failure at ${lc.line}:${lc.column} (${step.label})`,
-  });
 });
 
 btnDbgWorstCliff.addEventListener('click', () => {
   const steps = latestResult?.debugSteps ?? [];
   if (!latestResult || steps.length === 0) return;
   const cliff = findWorstBacktrackCliff(steps, latestResult.backtrackHotspots);
-  if (!cliff) {
-    setDebuggerNote('No backtracking cliffs detected in this run.');
-    return;
+  if (cliff) {
+    setActiveDebugStep(cliff.index);
   }
-  const fromLc = offsetToLineColumn(latestInput, cliff.fromPosition);
-  const toLc = offsetToLineColumn(latestInput, cliff.toPosition);
-  const note = cliff.fallbackByVisitCount
-    ? `Backtrack hotspot at ${fromLc.line}:${fromLc.column} (${cliff.toLabel})`
-    : `Worst backtrack cliff: ${fromLc.line}:${fromLc.column} → ${toLc.line}:${toLc.column} (-${cliff.drop} chars)`;
-  setActiveDebugStep(cliff.index, { note });
 });
 
 window.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -2768,13 +2864,16 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     progressSvgEl = null;
     progressCursorLine = null;
     progressCursorDot = null;
-    dbgProgressWrapEl.replaceChildren();
+    progressChartEl.replaceChildren();
+    progressChartEl.hidden = true;
+    progressStepEl.hidden = true;
+    progressEmptyEl.hidden = false;
+    progressEmptyEl.textContent =
+      'Fix the error above and re-run to view progress.';
     dbgControlsEl.hidden = true;
-    dbgProgressSectionEl.hidden = true;
-    dbgBottomEl.hidden = true;
+    dbgBodyEl.hidden = true;
     dbgEmptyEl.hidden = false;
     dbgEmptyEl.textContent = 'Fix the error above and re-run to debug.';
-    setDebuggerNote(null);
     syncActiveTraceHighlight({ scrollIntoView: false });
     renderInputBackdrop();
     errorEl.textContent = msg.message;
@@ -2801,6 +2900,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     dirtyTabs.add('diagnose');
     dirtyTabs.add('profile');
     dirtyTabs.add('backtrack');
+    dirtyTabs.add('progress');
     renderActiveTabIfDirty();
     if (
       activeTab === 'debug' &&

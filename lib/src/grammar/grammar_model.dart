@@ -23,10 +23,10 @@ enum GrammarDiagnosticSeverity {
 
 /// Optional structural role metadata attached to a [GrammarRule].
 enum GrammarRuleRole {
-  /// A parser-level production.
+  /// A parser-level parser.
   parser,
 
-  /// A lexer/scanner token production.
+  /// A lexer/scanner token parser.
   lexer,
 
   /// A lexer fragment (helper rule, not emitted as a standalone token).
@@ -204,7 +204,7 @@ final class GrammarParameter {
   int get hashCode => Object.hash(name, defaultValue);
 }
 
-/// A named production rule inside a [GrammarModel].
+/// A named parser rule inside a [GrammarModel].
 @immutable
 final class GrammarRule {
   /// Creates a rule named [name] with expression [body].
@@ -354,7 +354,7 @@ final class GrammarModel {
   /// Entry-point rule name.
   final String startRule;
 
-  /// Ordered production rules.
+  /// Ordered parser rules.
   final List<GrammarRule> rules;
 
   /// Diagnostics collected while importing or transforming the grammar.

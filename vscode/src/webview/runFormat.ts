@@ -212,11 +212,11 @@ export function formatCompactInputRange(
 }
 
 /**
- * Formats a production call stack for Diagnose tables, middle-ellipsizing
+ * Formats a parser call stack for Diagnose tables, middle-ellipsizing
  * stacks with 3 or more entries as `$first → … → $last` while preserving the
  * complete stack in the tooltip.
  */
-export function formatProductionStack(
+export function formatParserStack(
   stack: readonly string[],
 ): FormattedLocation {
   if (stack.length === 0) {

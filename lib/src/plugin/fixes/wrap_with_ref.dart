@@ -7,7 +7,7 @@ import 'package:analyzer_plugin/utilities/range_factory.dart';
 import '../../static_analysis/static_analysis.dart';
 import 'fix_kinds.dart';
 
-/// Quick fix wrapping a direct production call `foo(a, b)` inside a
+/// Quick fix wrapping a direct parser call `foo(a, b)` inside a
 /// `GrammarDefinition` with `ref2(foo, a, b)`.
 class WrapWithRef extends ResolvedCorrectionProducer {
   WrapWithRef({required super.context});

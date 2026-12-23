@@ -61,7 +61,7 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'direct_call_in_grammar',
       kind: AnalyzerRuleKind.warning,
-      summary: 'Direct production call instead of ref0..ref9',
+      summary: 'Direct parser call instead of ref0..ref9',
     ),
     AnalyzerRuleDescriptor(
       code: 'expression_builder_misuse',
@@ -119,9 +119,9 @@ abstract final class ToolConstants {
       summary: 'optional() wrapping an already-nullable parser',
     ),
     AnalyzerRuleDescriptor(
-      code: 'unused_production',
+      code: 'unused_parser',
       kind: AnalyzerRuleKind.warning,
-      summary: 'Production unreachable from start()',
+      summary: 'Parser unreachable from start()',
     ),
   ];
 
@@ -166,7 +166,7 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'avoid_dynamic_parser_type',
       kind: AnalyzerRuleKind.lint,
-      summary: 'Avoid raw Parser / Parser<dynamic> production return types',
+      summary: 'Avoid raw Parser / Parser<dynamic> parser return types',
     ),
     AnalyzerRuleDescriptor(
       code: 'unnecessary_flatten',

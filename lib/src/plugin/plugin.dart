@@ -4,15 +4,15 @@ import 'package:analysis_server_plugin/registry.dart';
 import 'assists/convert_choice_style.dart';
 import 'assists/convert_sequence_style.dart';
 import 'assists/convert_string_repeater.dart';
-import 'assists/extract_production.dart';
-import 'assists/inline_production.dart';
+import 'assists/extract_parser.dart';
+import 'assists/inline_parser.dart';
 import 'assists/move_choice_branch.dart';
 import 'assists/wrap_in_grammar_definition.dart';
 import 'assists/wrap_unwrap_combinator.dart';
 import 'fixes/add_end_to_start.dart';
 import 'fixes/add_flatten_message.dart';
 import 'fixes/collapse_string_sequence.dart';
-import 'fixes/delete_unused_production.dart';
+import 'fixes/delete_unused_parser.dart';
 import 'fixes/flatten_nested_choice.dart';
 import 'fixes/merge_character_choice_branches.dart';
 import 'fixes/remove_nullable_lookahead.dart';
@@ -56,7 +56,7 @@ import 'rules/graph/unnecessary_resolvable.dart';
 import 'rules/graph/unreachable_choice.dart';
 import 'rules/graph/unreachable_optional.dart';
 import 'rules/graph/unresolved_settable.dart';
-import 'rules/graph/unused_production.dart';
+import 'rules/graph/unused_parser.dart';
 import 'rules/graph/unused_result.dart';
 
 /// First-party Dart `analysis_server_plugin` for PetitParser grammars.
@@ -84,7 +84,7 @@ class PetitParserPlugin extends Plugin {
       ..registerWarningRule(NullableLimitRule())
       ..registerWarningRule(NullableLookaheadRule())
       ..registerWarningRule(UnreachableOptionalRule())
-      ..registerWarningRule(UnusedProductionRule());
+      ..registerWarningRule(UnusedParserRule());
 
     // Tier 1 & Tier 2 lint rules (opt-in under
     // plugins.petitparser_tools.diagnostics).
@@ -148,10 +148,7 @@ class PetitParserPlugin extends Plugin {
         UnmergedCharacterChoiceRule.code,
         MergeCharacterChoiceBranches.new,
       )
-      ..registerFixForRule(
-        UnusedProductionRule.code,
-        DeleteUnusedProduction.new,
-      )
+      ..registerFixForRule(UnusedParserRule.code, DeleteUnusedParser.new)
       ..registerFixForRule(
         NullableLookaheadRule.code,
         RemoveNullableLookahead.new,
@@ -165,7 +162,7 @@ class PetitParserPlugin extends Plugin {
         RemoveRedundantSkipOrTrim.new,
       );
 
-    // Quick assists (combinator & production refactorings).
+    // Quick assists (combinator & parser refactorings).
     registry
       ..registerAssist(ConvertListSequenceToTypedSequence.new)
       ..registerAssist(ConvertTypedSequenceToListSequence.new)
@@ -186,8 +183,8 @@ class PetitParserPlugin extends Plugin {
       ..registerAssist(WrapWithNot.new)
       ..registerAssist(WrapWithSkip.new)
       ..registerAssist(UnwrapCombinator.new)
-      ..registerAssist(ExtractProductionAssist.new)
-      ..registerAssist(InlineProductionAssist.new)
+      ..registerAssist(ExtractParserAssist.new)
+      ..registerAssist(InlineParserAssist.new)
       ..registerAssist(MoveChoiceBranchUpAssist.new)
       ..registerAssist(MoveChoiceBranchDownAssist.new)
       ..registerAssist(WrapInGrammarDefinitionAssist.new);

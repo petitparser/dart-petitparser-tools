@@ -10,12 +10,12 @@ import '../../../static_analysis/static_analysis.dart';
 import 'petitparser_rule.dart';
 
 /// Flags raw `Parser` or `Parser<dynamic>` return types on `GrammarDefinition`
-/// production methods where a concrete type improves static safety.
+/// parser methods where a concrete type improves static safety.
 class AvoidDynamicParserTypeRule extends PetitParserAnalysisRule {
   static const LintCode code = LintCode(
     'avoid_dynamic_parser_type',
     "Avoid raw 'Parser' or 'Parser<dynamic>' return types on grammar "
-        'productions.',
+        'parsers.',
     correctionMessage:
         'Specify a concrete Parser<T> type argument (such as Parser<String> or '
         'Parser<Object?>).',
@@ -26,7 +26,7 @@ class AvoidDynamicParserTypeRule extends PetitParserAnalysisRule {
         name: 'avoid_dynamic_parser_type',
         description:
             'Flags raw Parser or Parser<dynamic> return types on '
-            'GrammarDefinition and mixin production methods.',
+            'GrammarDefinition and mixin parser methods.',
       );
 
   @override

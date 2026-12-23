@@ -12,9 +12,9 @@ import 'assist_kinds.dart';
 
 /// Quick assist extracting a selected `Parser<T>` expression inside a
 /// `GrammarDefinition` or `mixin ... on GrammarDefinition` into a sibling
-/// production method and replacing the expression with `ref0`..`ref9`.
-class ExtractProductionAssist extends ResolvedCorrectionProducer {
-  ExtractProductionAssist({required super.context});
+/// parser method and replacing the expression with `ref0`..`ref9`.
+class ExtractParserAssist extends ResolvedCorrectionProducer {
+  ExtractParserAssist({required super.context});
 
   String _newRuleName = 'newRule';
 
@@ -23,7 +23,7 @@ class ExtractProductionAssist extends ResolvedCorrectionProducer {
       CorrectionApplicability.singleLocation;
 
   @override
-  AssistKind get assistKind => PetitParserAssistKinds.extractProduction;
+  AssistKind get assistKind => PetitParserAssistKinds.extractParser;
 
   @override
   List<String> get assistArguments => [_newRuleName];
@@ -45,7 +45,7 @@ class ExtractProductionAssist extends ResolvedCorrectionProducer {
 
     // Collect local variables / formal parameters declared outside `expr` that
     // are referenced inside `expr` so they become parameters of the extracted
-    // production and arguments to `ref1`..`ref9`.
+    // parser and arguments to `ref1`..`ref9`.
     final captured = _collectCapturedVariables(expr);
     if (captured.length > 9) return;
 

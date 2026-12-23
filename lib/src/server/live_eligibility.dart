@@ -96,12 +96,12 @@ final class LiveEligibilityResult {
   /// Whether the target `GrammarDefinition` overrides `build()` or `buildFrom()`.
   final bool overridesBuild;
 
-  /// All public zero-arg production method names on the target grammar (used to
-  /// build a static production-dispatch switch and label map in the warm runner).
+  /// All public zero-arg parser method names on the target grammar (used to
+  /// build a static parser-dispatch switch and label map in the warm runner).
   final List<String> publicRuleNames;
 
   /// All public `Parser` field/getter names on the target grammar that were
-  /// promoted to auxiliary productions (dispatched via `def.buildFrom(def.name)`).
+  /// promoted to auxiliary parsers (dispatched via `def.buildFrom(def.name)`).
   final List<String> publicFieldRuleNames;
 
   /// Resolved rule name to run when targeting a grammar.
@@ -474,7 +474,7 @@ abstract final class LiveEligibilityChecker {
       if (lookup is RuleLookupParametrized) {
         return LiveEligibilityResult(
           eligible: false,
-          reasonKind: 'parametrized_production',
+          reasonKind: 'parametrized_parser',
           message: lookup.message,
           targetKind: 'grammar',
           targetLabel: targetLabel,
@@ -512,9 +512,9 @@ abstract final class LiveEligibilityChecker {
           eligible: false,
           reasonKind: 'private_rule',
           message:
-              "Private production '$ruleName' on '${grammar.name}' cannot be "
+              "Private parser '$ruleName' on '${grammar.name}' cannot be "
               'invoked by the external Live runner. Select a public '
-              'production (such as start) or stay in Static Mode.',
+              'parser (such as start) or stay in Static Mode.',
           targetKind: 'grammar',
           targetLabel: targetLabel,
           libraryImportUri: importUri,
@@ -535,10 +535,10 @@ abstract final class LiveEligibilityChecker {
           eligible: false,
           reasonKind: 'auxiliary_rule',
           message:
-              "Production '$ruleName' is an external or non-member helper "
+              "Parser '$ruleName' is an external or non-member helper "
               "referenced by '${grammar.name}' and cannot be invoked directly "
               "on '${grammar.name}' in Live Mode. Select a public "
-              "production on '${grammar.name}' or stay in Static Mode.",
+              "parser on '${grammar.name}' or stay in Static Mode.",
           targetKind: 'grammar',
           targetLabel: targetLabel,
           libraryImportUri: importUri,
@@ -787,8 +787,8 @@ abstract final class LiveEligibilityChecker {
         eligible: false,
         reasonKind: 'private_declaration',
         message:
-            "Production '$resolvedRule' is library-private and cannot be "
-            'imported by the Live harness. Select a public production '
+            "Parser '$resolvedRule' is library-private and cannot be "
+            'imported by the Live harness. Select a public parser '
             'or stay in Static Mode.',
         targetKind: 'standalone',
         targetLabel: resolvedRule,
@@ -1000,7 +1000,7 @@ abstract final class LiveEligibilityChecker {
       eligible: false,
       reasonKind: 'target_not_found',
       message:
-          "Production '$resolvedRule' could not be resolved as a public "
+          "Parser '$resolvedRule' could not be resolved as a public "
           'top-level declaration for Live Mode.',
       targetKind: 'standalone',
       targetLabel: resolvedRule,

@@ -118,16 +118,16 @@ abstract final class PetitParserAssistKinds {
     "Unwrap '.{0}(...)'",
   );
 
-  static const extractProduction = AssistKind(
-    'petitparser.assist.extractProduction',
+  static const extractParser = AssistKind(
+    'petitparser.assist.extractParser',
     _priority,
-    "Extract expression to GrammarDefinition production '{0}'",
+    "Extract expression to GrammarDefinition parser '{0}'",
   );
 
-  static const inlineProduction = AssistKind(
-    'petitparser.assist.inlineProduction',
+  static const inlineParser = AssistKind(
+    'petitparser.assist.inlineParser',
     _priority,
-    "Inline non-recursive production '{0}'",
+    "Inline non-recursive parser '{0}'",
   );
 
   static const moveChoiceBranchUp = AssistKind(

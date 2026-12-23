@@ -738,7 +738,7 @@ String _generateHarnessSource({
     buildTargetCode.write(ruleSwitchCases);
     buildTargetCode.writeln('      default:');
     buildTargetCode.writeln(
-      "        throw ArgumentError('Production \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
+      "        throw ArgumentError('Parser \"\$ruleName\" is not a public zero-arg parser on $grammarClassName.');",
     );
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln('  }');
@@ -777,7 +777,7 @@ String _generateHarnessSource({
       buildTargetCode.write(ruleSwitchCases);
       buildTargetCode.writeln('        default:');
       buildTargetCode.writeln(
-        "          throw ArgumentError('Production \"\$ruleName\" is not a public zero-arg production on $grammarClassName.');",
+        "          throw ArgumentError('Parser \"\$ruleName\" is not a public zero-arg parser on $grammarClassName.');",
       );
       buildTargetCode.writeln('      }');
       buildTargetCode.writeln('    }');

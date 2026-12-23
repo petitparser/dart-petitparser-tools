@@ -29,7 +29,7 @@ export const ANALYZER_WARNING_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'invalid_pattern', kind: 'warning', summary: 'Invalid or reversed character pattern() range' },
   { code: 'invalid_repeat_bounds', kind: 'warning', summary: 'Invalid repeat()/times() min/max bounds' },
   { code: 'invalid_pick_or_permute_index', kind: 'warning', summary: 'Out-of-bounds pick()/permute() index' },
-  { code: 'direct_call_in_grammar', kind: 'warning', summary: 'Direct production call instead of ref0..ref9' },
+  { code: 'direct_call_in_grammar', kind: 'warning', summary: 'Direct parser call instead of ref0..ref9' },
   { code: 'expression_builder_misuse', kind: 'warning', summary: 'Incomplete or unbuilt ExpressionBuilder' },
   { code: 'left_recursion', kind: 'warning', summary: 'Direct or indirect left-recursion cycle' },
   { code: 'nullable_repeater', kind: 'warning', summary: 'Repeater/trim over nullable parser (infinite loop)' },
@@ -41,7 +41,7 @@ export const ANALYZER_WARNING_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'nullable_limit', kind: 'warning', summary: 'lazy()/greedy() limit parser can match empty input' },
   { code: 'nullable_lookahead', kind: 'warning', summary: 'and()/not() over a nullable parser' },
   { code: 'unreachable_optional', kind: 'warning', summary: 'optional() wrapping an already-nullable parser' },
-  { code: 'unused_production', kind: 'warning', summary: 'Production unreachable from start()' },
+  { code: 'unused_parser', kind: 'warning', summary: 'Parser unreachable from start()' },
 ];
 
 export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
@@ -51,7 +51,7 @@ export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'prefer_typed_sequence', kind: 'lint', recommended: true, summary: 'Use seq2..seq9 instead of [...].toSequenceParser()' },
   { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },
   { code: 'missing_end_on_start', kind: 'lint', recommended: true, summary: 'Append .end() to concrete GrammarDefinition.start()' },
-  { code: 'avoid_dynamic_parser_type', kind: 'lint', summary: 'Avoid raw Parser / Parser<dynamic> production return types' },
+  { code: 'avoid_dynamic_parser_type', kind: 'lint', summary: 'Avoid raw Parser / Parser<dynamic> return types' },
   { code: 'unnecessary_flatten', kind: 'lint', summary: 'Remove redundant .flatten() on String-producing parser' },
   { code: 'nested_choice', kind: 'lint', summary: 'Flatten nested ChoiceParser with compatible failureJoiner' },
   { code: 'unmerged_character_choice', kind: 'lint', summary: 'Merge adjacent char() alternatives into anyOf()/pattern()' },

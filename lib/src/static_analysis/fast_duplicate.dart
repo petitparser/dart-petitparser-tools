@@ -56,7 +56,7 @@ final class DuplicateParserBucketIndex {
   /// 2`) in [analyzer].
   ///
   /// When [origins] is provided, evaluator-synthesized adapter nodes
-  /// (`origins.isSynthetic`) and evaluator-created production boundary wrappers
+  /// (`origins.isSynthetic`) and evaluator-created parser boundary wrappers
   /// (`origins.isRuleWrapper`) are excluded so diagnostics report only
   /// meaningful user-authored duplicates.
   List<List<Parser<dynamic>>> duplicateGroups({
@@ -105,7 +105,7 @@ final class DuplicateParserBucketIndex {
 final class FastRemoveDuplicate extends OptimizeRule {
   const FastRemoveDuplicate({this.protectedNodes = const {}});
 
-  /// Nodes (such as evaluator-owned production boundary wrappers) that must
+  /// Nodes (such as evaluator-owned parser boundary wrappers) that must
   /// never be merged into another node.
   final Set<Parser<dynamic>> protectedNodes;
 
