@@ -3428,7 +3428,7 @@ final class _EvaluatorSession {
       );
     }
 
-    return _makeOpaque(expr.runtimeType.toString(), span);
+    return _makeOpaqueExpression(expr, span);
   }
 
   Parser<dynamic> _evalSwitchExpression(
@@ -6181,11 +6181,79 @@ final class _EvaluatorSession {
     return ConstantEval.evalBool(unwrapped);
   }
 
-  OpaqueParser _makeOpaque(String description, AstSpan span) {
+  OpaqueParser _makeOpaque(String description, AstSpan span, {String? reason}) {
     _skippedActions.add('opaque');
-    final opaque = OpaqueParser(description: description);
+    final opaque = OpaqueParser(description: description, reason: reason);
     origins.recordNode(opaque, span);
     return opaque;
+  }
+
+  OpaqueParser _makeOpaqueExpression(Expression expr, AstSpan span) {
+    if (expr is InstanceCreationExpression) {
+      final typeName = expr.constructorName.type.name.lexeme;
+      final ctorName = expr.constructorName.name;
+      final ctorSuffix = ctorName != null ? '.${ctorName.name}' : '';
+      final hasArgs = expr.argumentList.arguments.isNotEmpty;
+      final desc = '$typeName$ctorSuffix(${hasArgs ? '...' : ''})';
+      final isPetitParser = PetitParserTypeChecker.isPetitParserLibrary(
+        expr.constructorName.type.element?.library,
+      );
+      final kind = isPetitParser ? 'Parser constructor' : 'Custom parser';
+      return _makeOpaque(
+        desc,
+        span,
+        reason: "$kind '$desc' cannot run in Static mode; switch to Live mode",
+      );
+    }
+    if (expr is FunctionExpressionInvocation) {
+      final callee = _compactSource(expr.function, maxLength: 24);
+      final desc =
+          '$callee(${expr.argumentList.arguments.isNotEmpty ? '...' : ''})';
+      return _makeOpaque(
+        desc,
+        span,
+        reason:
+            "Dynamic function call '$desc' cannot run in Static mode; "
+            'switch to Live mode',
+      );
+    }
+    if (expr is IndexExpression) {
+      final target = _compactSource(expr.target, maxLength: 24);
+      final desc = '$target[...]';
+      return _makeOpaque(
+        desc,
+        span,
+        reason:
+            "Dynamic indexed expression '$desc' cannot run in Static mode; "
+            'switch to Live mode',
+      );
+    }
+    if (expr is AwaitExpression) {
+      return _makeOpaque(
+        'await',
+        span,
+        reason:
+            'Async await expression cannot run in Static mode; '
+            'switch to Live mode',
+      );
+    }
+    final desc = _compactSource(expr, maxLength: 32);
+    return _makeOpaque(
+      desc,
+      span,
+      reason:
+          "Dynamic expression '$desc' cannot run in Static mode; "
+          'switch to Live mode',
+    );
+  }
+
+  static String _compactSource(AstNode? node, {required int maxLength}) {
+    final compact = (node?.toSource() ?? '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (compact.isEmpty) return 'expression';
+    if (compact.length <= maxLength) return compact;
+    return '${compact.substring(0, maxLength - 3)}...';
   }
 
   List<SettableParser<dynamic>> _collectUnresolvedUserSettables(

@@ -1,6 +1,6 @@
-# Upstream Proposal for `package:petitparser` Reflection & Optimizer
+# Upstream Proposal for `package:petitparser` Reflection, Optimizer & Resolution
 
-This document captures two concrete, backwards-compatible improvements identified while building `petitparser_tools`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
+This document captures three concrete, backwards-compatible improvements identified while building `petitparser_tools`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
 
 ---
 
@@ -108,3 +108,79 @@ Introduce an internal `Expando`-cached shallow structural bucket index keyed per
 
 - **Equivalence:** Verified against PetitParser's built-in `DuplicateParser` and `RemoveDuplicate` across synthetic edge cases and large multi-hundred-node grammars (`test/static_analysis/visual_and_analysis_engines_test.dart`).
 - **Performance:** ~15–20× speedup on 200+ rule grammars such as `DartGrammarDefinition`, bringing deduplication from hundreds of milliseconds down to single-digit milliseconds with identical output graphs.
+
+---
+
+## 3. Optional Labeling During Reference Resolution
+
+### Current Limitation
+
+In `lib/src/definition/resolve.dart`, `lib/src/definition/grammar.dart`, and `lib/src/definition/internal/reference.dart`:
+
+- `resolve()` replaces every `ResolvableParser` (`ReferenceParser` created by `ref0`..`ref9`, and `SettableParser` created by `undefined()`) directly with its target parser.
+- All production names and parametrized call identities are discarded at resolution time, leaving resolved graphs anonymous unless users manually wrap every rule with `.labeled(...)`.
+
+In `petitparser_tools`, Live Mode currently works around this with `_resolveWithLabels` (`lib/src/server/live_runner.dart`), which pre-registers tear-offs for public zero-argument methods (`ref0(def.ruleName)`) and wraps matched references during dereferencing. That workaround is inherently incomplete:
+
+- It cannot tear off private rules (e.g. `_expr`, `_token`) from outside the declaring library.
+- It cannot enumerate arbitrary argument combinations for parametrized productions (`ref1`..`ref9`).
+- It cannot intercept custom `build()` overrides that call `resolve(...)` directly.
+- It cannot label `undefined()` / `SettableParser` boundaries created inside helper functions.
+
+### Proposed Backwards-Compatible API
+
+Keep default resolution unchanged (zero overhead in production) and add opt-in labeling hooks:
+
+```dart
+/// Resolves all parser references reachable through [parser] in place.
+///
+/// When [labeled] is `true`, wraps resolved references in a [LabeledParser]
+/// using explicit labels or derived reference names. When [label] is provided,
+/// it can override or suppress labels per [ResolvableParser].
+@useResult
+Parser<R> resolve<R>(
+  Parser<R> parser, {
+  bool labeled = false,
+  String? Function(ResolvableParser<dynamic> parser)? label,
+});
+```
+
+And mirror the optional parameters on `GrammarDefinition`:
+
+```dart
+@useResult
+Parser<R> build({
+  bool labeled = false,
+  String? Function(ResolvableParser<dynamic> parser)? label,
+}) => buildFrom<R>(ref0(start), labeled: labeled, label: label);
+
+@useResult
+Parser<T> buildFrom<T>(
+  Parser<T> parser, {
+  bool labeled = false,
+  String? Function(ResolvableParser<dynamic> parser)? label,
+}) => resolve<T>(parser, labeled: labeled, label: label);
+```
+
+Additional supporting options:
+
+- Optional `String? label` parameter on `ref0`..`ref9` and `undefined()` so callers can attach portable explicit labels (which also work under dart2js/dart2wasm where function names are minified).
+- When `labeled: true` and no explicit label is supplied, derive a default label on `ReferenceParser` (on the Dart VM, extracting the function/method name from `function` tear-offs, including private methods and top-level/local functions, and optionally appending compact argument previews for `ref1`..`ref9`, e.g. `token(",")`).
+- Alternatively, expose a more general resolution hook (`Parser<T> Function<T>(ResolvableParser<T> source, Parser<T> target)? wrap`) if upstream prefers keeping labeling policy outside `resolve.dart`.
+
+Resolution invariants to preserve:
+
+1. **Unwind chained references in reverse order:** When `ref0(a)` resolves to `ref0(b)` which resolves to `body`, iterate the collected reference stack in reverse so each distinct reference boundary retains its own label.
+2. **Cache labeled wrappers in `mapping`:** Store the wrapped `LabeledParser` in `mapping[reference]` so recursive self-references share the exact same wrapper node (preserving graph identity and avoiding infinite wrapping).
+3. **Avoid duplicate labels:** If the resolved target is already a `LabeledParser` with the same `label`, reuse it instead of nesting another `LabeledParser`.
+
+### Interaction with `optimize()`
+
+`RemoveDelegate` in `optimize()` currently strips `LabeledParser` nodes unconditionally, which forces `petitparser_tools` to wrap optimize rules in `_KeepLabelOptimizeRule` (`lib/src/server/live_runner.dart`). Adding an optional `bool preserveLabels = false` flag to `optimize()` (and `RemoveDelegate`) keeps optimized grammars debuggable and profilable by production name without losing label boundaries.
+
+### Impact
+
+- Zero breaking changes and zero runtime overhead when `labeled` is left `false`.
+- Removes the `_resolveWithLabels` and `_KeepLabelOptimizeRule` workarounds in `petitparser_tools` Live Mode.
+- Makes `Labeled only` filtering, Trace, Profile, Diagnose, Backtrack, and the Time-Travel Debugger work accurately for private productions, parametrized productions (`ref1`..`ref9`), `undefined()` placeholders, and custom `build()` overrides.
+- Equally useful outside the IDE for standalone `trace(grammar.build(labeled: true))` and `profile(grammar.build(labeled: true))` workflows.

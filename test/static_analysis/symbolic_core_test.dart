@@ -69,6 +69,33 @@ void main() {
       check(issues).isEmpty;
     });
 
+    test('produces intention-revealing failure messages and preserves reason on copy', () {
+      final explicit = OpaqueParser(
+        description: 'MyCustomParser()',
+        reason: "Custom parser 'MyCustomParser()' cannot run in Static mode; switch to Live mode",
+      );
+      check(explicit.parse('x').message).equals(
+        "Custom parser 'MyCustomParser()' cannot run in Static mode; switch to Live mode",
+      );
+      check(explicit.copy().parse('x').message).equals(explicit.failureMessage);
+
+      check(OpaqueParser(description: 'conditional').parse('x').message).equals(
+        'Dynamic conditional expression cannot run in Static mode; switch to Live mode',
+      );
+      check(OpaqueParser(description: 'external:Foo.bar').parse('x').message)
+          .equals(
+            "External parser 'Foo.bar' cannot run in Static mode; switch to Live mode",
+          );
+      check(OpaqueParser(description: 'call:helper').parse('x').message).equals(
+        "Dynamic call 'helper()' cannot run in Static mode; switch to Live mode",
+      );
+      check(OpaqueParser(description: 'budget_exceeded').parse('x').message)
+          .equals('Static analysis node budget exceeded; switch to Live mode');
+      check(OpaqueParser(description: 'customTag').parse('x').message).equals(
+        "Dynamic parser 'customTag' cannot run in Static mode; switch to Live mode",
+      );
+    });
+
     test(
       'characterPredicateSubsumes handles standard and negated predicates',
       () {
@@ -718,6 +745,79 @@ Parser<String> withLocalRefs() {
         ),
       );
       check(cache.issuesFor(GraphIssueKind.unresolvedSettable)).isEmpty;
+    });
+
+    test('describes opaque constructor and indexed expressions without AST Impl names', () async {
+      final units = await _resolveFiles(tempDir, {
+        'custom_opaque.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class MyCustomParser extends Parser<String> {
+  MyCustomParser();
+  MyCustomParser.named(int minLen) : _minLen = minLen;
+  final int _minLen = 0;
+
+  @override
+  Result<String> parseOn(Context context) => context.failure('nope');
+
+  @override
+  MyCustomParser copy() => MyCustomParser.named(_minLen);
+}
+
+final List<Parser<String>> parsers = [char('a')];
+
+class CustomOpaqueGrammar extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => MyCustomParser();
+
+  Parser<Object?> namedCtor() => MyCustomParser.named(42);
+
+  Parser<Object?> indexed() => parsers[0];
+}
+''',
+      });
+
+      final cache = UnitGraphCache.forUnit(units.single.unit);
+      final grammar = cache.evaluation.grammars.firstWhere(
+        (g) => g.name == 'CustomOpaqueGrammar',
+      );
+      final startOpaque = allParser(grammar.startParser!)
+          .whereType<OpaqueParser>()
+          .single;
+      check(startOpaque.description).equals('MyCustomParser()');
+      check(startOpaque.description.contains('Impl')).isFalse;
+      check(startOpaque.failureMessage).equals(
+        "Custom parser 'MyCustomParser()' cannot run in Static mode; "
+        'switch to Live mode',
+      );
+
+      final namedParser = grammar.rules.entries
+          .firstWhere((e) => e.key.name == 'namedCtor')
+          .value;
+      final namedOpaque = allParser(namedParser)
+          .whereType<OpaqueParser>()
+          .single;
+      check(namedOpaque.description).equals('MyCustomParser.named(...)');
+      check(namedOpaque.description.contains('Impl')).isFalse;
+
+      final indexedParser = grammar.rules.entries
+          .firstWhere((e) => e.key.name == 'indexed')
+          .value;
+      final indexedOpaque = allParser(indexedParser)
+          .whereType<OpaqueParser>()
+          .single;
+      check(indexedOpaque.description).equals('parsers[...]');
+      check(indexedOpaque.failureMessage).equals(
+        "Dynamic indexed expression 'parsers[...]' cannot run in Static mode; "
+        'switch to Live mode',
+      );
+
+      final runResult = StaticRunner.runGrammar(grammar, 'abc');
+      check(runResult.isSuccess).isFalse;
+      check(runResult.failureMessage).equals(
+        "Custom parser 'MyCustomParser()' cannot run in Static mode; "
+        'switch to Live mode',
+      );
     });
   });
 }
