@@ -63,7 +63,7 @@ In dev mode, `sdkResolver.ts` runs `bin/petitparser_ide_server.dart` directly fr
 What to try once VS Code opens:
 
 1. Open a grammar file (e.g. `lib/src/json/definition.dart`, `lib/src/uri/uri.dart`, or `lib/src/dart/grammar.dart`).
-2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers & Productions** and **Production Inspector** (`Calling productions`, `Called productions`, `First consumers`, `Following consumers`).
+2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers** and **Parser Inspector** (`First consumers`, `Following consumers`, `Incoming references`, `Outgoing references`).
 3. Click CodeLens actions (`Run`, `Inspect`, `Railroad`, `Dependencies`, `Debug`) above any production.
 4. In **Run**, type input, switch between **Static** and **Live** (in a trusted workspace), toggle **Text**/**Tree** result views, scrub the time-travel **Debug** bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
 5. **Edit-and-reload loop:**
@@ -171,8 +171,8 @@ Optionally configure a repository secret in GitHub Settings → Secrets and vari
 Then bump `version` in `vscode/package.json` and `vscode/CHANGELOG.md`, commit, and push a tag matching `vscode-v*`:
 
 ```bash
-git tag vscode-v0.3.0
-git push origin vscode-v0.3.0
+git tag vscode-v0.1.0
+git push origin vscode-v0.1.0
 ```
 
 [`.github/workflows/release.yml`](.github/workflows/release.yml) runs `typecheck`, `vscode:prepublish`, `npm test`, packages the universal `.vsix`, publishes to Visual Studio Marketplace via `--oidc` (and Open VSX if `OVSX_PAT` is set), and attaches the `.vsix` to a GitHub Release. You can also trigger the workflow manually from the Actions tab (`workflow_dispatch`).
@@ -202,4 +202,4 @@ git push origin vscode-v0.3.0
 Documentation and reflection proposals for [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser) are maintained in:
 
 - [docs/petitparser-readme-snippet.md](docs/petitparser-readme-snippet.md) — `Install in VS Code` badge and quick onboarding section for `package:petitparser`'s README.
-- [docs/upstream-petitparser-proposal.md](docs/upstream-petitparser-proposal.md) — Structured `LinterIssue` metadata and bucketed `O(N)` `DuplicateParser` / `RemoveDuplicate` upstream PR proposal.
+- [docs/upstream-petitparser-proposal.md](docs/upstream-petitparser-proposal.md) — Structured `LinterIssue` metadata, bucketed `O(N)` `DuplicateParser` / `RemoveDuplicate`, and optional labeling during reference resolution (`resolve()` / `GrammarDefinition.build()`).

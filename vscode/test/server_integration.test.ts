@@ -8,6 +8,8 @@ import { describe, it } from 'node:test';
 import { JsonRpcProcessClient } from '../src/rpcTransport';
 import {
   buildServerLaunchSpec,
+  checkMinimumDartSdk,
+  DartSdkVersionError,
   findExistingPackageConfigForPackage,
   resolveDartSdk,
   resolveServerLocation,
@@ -112,30 +114,32 @@ class Holder {
         extraArgs: ['--framing=lsp', '--idle-timeout=60'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0',
+        extensionVersion: '0.1.0',
         globalStorageDir,
         useCachedSnapshot: true,
         allowCompile: false,
       });
       assert.equal(coldNoCompile.usedSnapshot, false);
 
-      // 1. Concurrent first calls deduplicate compilation and prune stale cache directory.
+      // 1. Concurrent first calls deduplicate compilation, report progress once, and prune stale cache directory.
+      const compileProgress: string[] = [];
       const [spec1, spec1Concurrent] = await Promise.all([
         buildServerLaunchSpec({
           binaryName: 'petitparser_ide_server',
           extraArgs: ['--framing=lsp', '--idle-timeout=60'],
           dartSdk,
           serverLocation: location,
-          extensionVersion: '0.3.0',
+          extensionVersion: '0.1.0',
           globalStorageDir,
           useCachedSnapshot: true,
+          onProgress: (m) => compileProgress.push(m),
         }),
         buildServerLaunchSpec({
           binaryName: 'petitparser_ide_server',
           extraArgs: ['--framing=lsp', '--idle-timeout=60'],
           dartSdk,
           serverLocation: location,
-          extensionVersion: '0.3.0',
+          extensionVersion: '0.1.0',
           globalStorageDir,
           useCachedSnapshot: true,
         }),
@@ -144,20 +148,27 @@ class Holder {
       assert.equal(spec1Concurrent.usedSnapshot, true);
       assert.equal(spec1Concurrent.snapshotPath, spec1.snapshotPath);
       assert.ok(spec1.snapshotPath && fs.existsSync(spec1.snapshotPath));
+      assert.ok(
+        compileProgress.some((m) => m.includes('Compiling')),
+        `Expected cold snapshot compile to report progress, got: ${compileProgress.join(', ')}`,
+      );
       assert.equal(fs.existsSync(staleDir), false, 'Stale snapshot should be pruned');
 
-      // 2. Subsequent call hits cache directly even with allowCompile: false.
+      // 2. Subsequent call hits cache directly even with allowCompile: false and emits no progress.
+      const warmProgress: string[] = [];
       const spec2 = await buildServerLaunchSpec({
         binaryName: 'petitparser_ide_server',
         extraArgs: ['--framing=lsp', '--idle-timeout=60'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0',
+        extensionVersion: '0.1.0',
         globalStorageDir,
         useCachedSnapshot: true,
         allowCompile: false,
+        onProgress: (m) => warmProgress.push(m),
       });
       assert.equal(spec2.usedSnapshot, true);
+      assert.deepEqual(warmProgress, []);
       assert.equal(spec2.snapshotPath, spec1.snapshotPath);
       assert.ok(spec2.description.startsWith('cached snapshot'));
 
@@ -800,7 +811,7 @@ class Holder {
         extraArgs: ['--idle-timeout=0'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0',
+        extensionVersion: '0.1.0',
         globalStorageDir,
         useCachedSnapshot: true,
       });
@@ -870,7 +881,7 @@ class Holder {
           params: {
             protocolVersion: '2024-11-05',
             capabilities: {},
-            clientInfo: { name: 'vscode-test', version: '0.3.0' },
+            clientInfo: { name: 'vscode-test', version: '0.1.0' },
           },
         });
         proc.stdin.write(`${initReq}\n`, 'utf8');
@@ -929,7 +940,7 @@ class Holder {
           extraArgs: ['--idle-timeout=0', '--allow-live'],
           dartSdk,
           serverLocation: location,
-          extensionVersion: '0.3.0',
+          extensionVersion: '0.1.0',
           globalStorageDir,
           useCachedSnapshot: true,
         });
@@ -1037,7 +1048,7 @@ class Holder {
         extraArgs: ['--framing=lsp', '--idle-timeout=0'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0-vsix-test',
+        extensionVersion: '0.1.0-vsix-test',
         globalStorageDir: isolatedStorageDir,
         useCachedSnapshot: false,
       });
@@ -1071,7 +1082,7 @@ class Holder {
         extraArgs: ['--idle-timeout=0'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0-vsix-test',
+        extensionVersion: '0.1.0-vsix-test',
         globalStorageDir: isolatedStorageDir,
         useCachedSnapshot: true,
         allowCompile: false,
@@ -1091,7 +1102,7 @@ class Holder {
         extraArgs: ['--framing=lsp', '--idle-timeout=0'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0-vsix-test',
+        extensionVersion: '0.1.0-vsix-test',
         globalStorageDir: isolatedStorageDir,
         useCachedSnapshot: true,
       });
@@ -1124,7 +1135,7 @@ class Holder {
         extraArgs: ['--idle-timeout=0'],
         dartSdk,
         serverLocation: location,
-        extensionVersion: '0.3.0-vsix-test',
+        extensionVersion: '0.1.0-vsix-test',
         globalStorageDir: isolatedStorageDir,
         useCachedSnapshot: true,
       });
@@ -1143,7 +1154,7 @@ class Holder {
           extraArgs: [],
           dartSdk: { ...dartSdk, executable: badExecutable },
           serverLocation: location,
-          extensionVersion: '0.3.0-vsix-test',
+          extensionVersion: '0.1.0-vsix-test',
           globalStorageDir: failStorageDir,
           useCachedSnapshot: true,
           allowCompile: true,
@@ -1310,7 +1321,7 @@ async function invokeMcpToolOverStdio(
             params: {
               protocolVersion: '2024-11-05',
               capabilities: {},
-              clientInfo: { name: 'vscode-test', version: '0.3.0' },
+              clientInfo: { name: 'vscode-test', version: '0.1.0' },
             },
           })}\n`,
           'utf8',
@@ -1321,3 +1332,50 @@ async function invokeMcpToolOverStdio(
     proc.kill();
   }
 }
+
+describe('Dart SDK minimum version check', () => {
+  it('accepts >= 3.14.0 or unknown versions and rejects older Dart SDKs', () => {
+    checkMinimumDartSdk({
+      executable: 'dart',
+      versionRaw: '3.14.0',
+      version: [3, 14, 0],
+      source: 'path',
+    });
+    checkMinimumDartSdk({
+      executable: 'dart',
+      versionRaw: '3.14.4',
+      version: [3, 14, 4],
+      source: 'path',
+    });
+    checkMinimumDartSdk({
+      executable: 'dart',
+      versionRaw: 'unknown',
+      version: null,
+      source: 'path',
+    });
+
+    assert.throws(
+      () =>
+        checkMinimumDartSdk({
+          executable: '/opt/dart/bin/dart',
+          versionRaw: '3.13.9',
+          version: [3, 13, 9],
+          source: 'path',
+        }),
+      (err: unknown) =>
+        err instanceof DartSdkVersionError &&
+        err.message.includes('3.14.0') &&
+        err.message.includes('3.13.9'),
+    );
+    assert.throws(
+      () =>
+        checkMinimumDartSdk({
+          executable: 'dart',
+          versionRaw: '3.10.0',
+          version: [3, 10, 0],
+          source: 'path',
+        }),
+      DartSdkVersionError,
+    );
+  });
+});

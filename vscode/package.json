@@ -3,7 +3,7 @@
   "displayName": "PetitParser Tools",
   "description": "Railroad diagrams, parser dependencies, parser inspector, interactive Run panel & debugger, parser discovery, MCP tools, and one-click analyzer plugin onboarding for Dart PetitParser grammars.",
   "publisher": "lukas-renggli",
-  "version": "0.3.0",
+  "version": "0.1.0",
   "license": "MIT",
   "homepage": "https://github.com/petitparser/dart-petitparser-tools#readme",
   "repository": {
@@ -15,6 +15,10 @@
     "url": "https://github.com/petitparser/dart-petitparser-tools/issues"
   },
   "icon": "resources/petitparser.png",
+  "galleryBanner": {
+    "color": "#1e293b",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.102.0"
   },

@@ -2,6 +2,12 @@
 
 Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages/petitparser) grammars operating directly on standard `.dart` source files (`GrammarDefinition` classes, cross-library mixins, `ExpressionBuilder` blocks, implicit multi-parser variable/function grammars, and standalone/inline parsers) — with no custom `.peg` DSL.
 
+## Requirements
+
+- **VS Code 1.102 or newer**
+- **[Dart-Code](https://marketplace.visualstudio.com/items?itemName=Dart-Code.dart-code)** extension (`Dart-Code.dart-code`)
+- **Dart SDK 3.14 or newer** (auto-detected via Dart-Code, `dart.sdkPath`, `dart.flutterSdkPath`, `PATH`, or `petitparser.server.dartExecutable`)
+
 ## Capabilities
 
 - **One-Click Analyzer Plugin Onboarding (`analysis_options.yaml`):**
@@ -35,6 +41,24 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 - **MCP Server Registration (`McpServerDefinitionProvider`):**
   - Registers `petitparser_mcp_server` lazily with VS Code MCP hosts (enabled by default via `petitparser.mcp.enabled` in strictly read-only Static Mode), exposing `petitparser_discover_parsers`, `petitparser_inspect_grammar`, `petitparser_rule_sets`, `petitparser_dependency_graph`, `petitparser_run`, and `petitparser_import_grammar`.
   - Optionally passes `--allow-live` only when **both** Workspace Trust and the restricted setting `petitparser.mcp.allowLive` are enabled.
+
+## Screenshots
+
+### Railroad Diagram (`JsonDefinition`)
+
+![Railroad diagram of JsonDefinition with value highlighted](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/railroad.png)
+
+### Dependency Graph (`JsonDefinition`)
+
+![Layered dependency graph of JsonDefinition highlighting recursive cycles](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/dependencies.png)
+
+### Run — Live Mode & Object Tree (`XmlEventParser`)
+
+![Run panel in Live mode showing XmlStartElementEvent object fields in the Result tree](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/run-live-tree.png)
+
+### Run — Time-Travel Debugger (`JsonDefinition`)
+
+![Run panel Debug tab showing step controls, progress chart, failure highlight, and call stack](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/run-debug.png)
 
 ## Settings
 

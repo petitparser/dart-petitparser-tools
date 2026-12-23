@@ -9,6 +9,7 @@ import {
   buildServerLaunchSpec,
   DartResolutionHints,
   DartSdkInfo,
+  DartSdkVersionError,
   resolveDartSdk,
   resolveServerLocation,
   ServerLaunchSpec,
@@ -54,6 +55,7 @@ export class PetitParserServerClient implements vscode.Disposable {
   private activeViews = 0;
   private hasActiveEditor = false;
   private disposed = false;
+  private shownSdkErrorFor: string | null = null;
 
   private readonly onDidRestartEmitter = new vscode.EventEmitter<void>();
   public readonly onDidRestart = this.onDidRestartEmitter.event;
@@ -90,7 +92,10 @@ export class PetitParserServerClient implements vscode.Disposable {
   async resolveLaunchSpec(
     binaryName: 'petitparser_ide_server' | 'petitparser_mcp_server',
     extraArgs: string[],
-    options: { allowCompile?: boolean } = {},
+    options: {
+      allowCompile?: boolean;
+      onProgress?: (message: string) => void;
+    } = {},
   ): Promise<ServerLaunchSpec> {
     const config = vscode.workspace.getConfiguration('petitparser.server');
     const dartSdk = await this.getDartSdk();
@@ -102,7 +107,7 @@ export class PetitParserServerClient implements vscode.Disposable {
       ),
     });
     const extensionVersion =
-      String(this.context.extension.packageJSON?.version ?? '0.3.0');
+      String(this.context.extension.packageJSON?.version ?? '0.1.0');
     const useCachedSnapshot = config.get<boolean>('useCachedSnapshot', true);
 
     return buildServerLaunchSpec({
@@ -115,6 +120,7 @@ export class PetitParserServerClient implements vscode.Disposable {
       useCachedSnapshot,
       allowCompile: options.allowCompile ?? true,
       log: (msg) => this.output.appendLine(`[snapshot] ${msg}`),
+      onProgress: options.onProgress,
     });
   }
 
@@ -392,10 +398,65 @@ export class PetitParserServerClient implements vscode.Disposable {
       Math.floor(config.get<number>('idleTimeoutSeconds', 600)),
     );
 
-    const spec = await this.resolveLaunchSpec('petitparser_ide_server', [
-      '--framing=lsp',
-      `--idle-timeout=${idleTimeoutSeconds}`,
-    ]);
+    const progressState: {
+      active: vscode.Progress<{ message?: string }> | null;
+      resolve: (() => void) | null;
+      started: boolean;
+      finished: boolean;
+      pendingMessage: string;
+    } = {
+      active: null,
+      resolve: null,
+      started: false,
+      finished: false,
+      pendingMessage: '',
+    };
+    const reportProgress = (message: string): void => {
+      if (progressState.finished) return;
+      progressState.pendingMessage = message;
+      if (!progressState.started) {
+        progressState.started = true;
+        void vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: 'PetitParser Tools',
+            cancellable: false,
+          },
+          (progress) => {
+            if (progressState.finished) return Promise.resolve();
+            progressState.active = progress;
+            progress.report({ message: progressState.pendingMessage });
+            return new Promise<void>((resolve) => {
+              progressState.resolve = resolve;
+            });
+          },
+        );
+      } else {
+        progressState.active?.report({ message });
+      }
+    };
+
+    let spec: ServerLaunchSpec;
+    try {
+      spec = await this.resolveLaunchSpec(
+        'petitparser_ide_server',
+        ['--framing=lsp', `--idle-timeout=${idleTimeoutSeconds}`],
+        { onProgress: reportProgress },
+      );
+      this.shownSdkErrorFor = null;
+    } catch (err) {
+      if (err instanceof DartSdkVersionError) {
+        const key = this.cachedDartSdk?.executable ?? 'unknown';
+        if (this.shownSdkErrorFor !== key) {
+          this.shownSdkErrorFor = key;
+          void vscode.window.showErrorMessage(err.message);
+        }
+      }
+      throw err;
+    } finally {
+      progressState.finished = true;
+      progressState.resolve?.();
+    }
 
     this.output.appendLine(
       `[server] Starting petitparser_ide_server via ${spec.description}`,

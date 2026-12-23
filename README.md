@@ -11,6 +11,11 @@
 
 IDE tooling, static analysis, visualizers, interactive debugger, CLI, and MCP server for [PetitParser](https://github.com/petitparser/dart-petitparser) grammars written in Dart.
 
+## Requirements
+
+- **Dart SDK 3.14 or newer** (required by `analysis_server_plugin` and `analyzer` 14).
+- Projects using the analyzer plugin should depend on `petitparser` `^7.3.0`.
+
 ## Quick Install
 
 ### VS Code Extension
@@ -60,10 +65,28 @@ VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hos
 - **Interactive Run & Parser Debugger:** Safe **Static Mode** (result Text/Tree view, trace, profile, progress chart, backtrack heatmap), opt-in **Live Mode** in trusted workspaces, a time-travel step scrubber synced with editor highlights, and one-click **`Debug in Dart`**.
 - **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, parser Run execution, and external grammar import (`petitparser_import_grammar`) over standard MCP stdio.
 
+## Screenshots
+
+### Railroad Diagram (`JsonDefinition`)
+
+![Railroad diagram of JsonDefinition with value highlighted](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/railroad.png)
+
+### Dependency Graph (`JsonDefinition`)
+
+![Layered dependency graph of JsonDefinition highlighting recursive cycles](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/dependencies.png)
+
+### Run — Live Mode & Object Tree (`XmlEventParser`)
+
+![Run panel in Live mode showing XmlStartElementEvent object fields in the Result tree](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/run-live-tree.png)
+
+### Run — Time-Travel Debugger (`JsonDefinition`)
+
+![Run panel Debug tab showing step controls, progress chart, failure highlight, and call stack](https://raw.githubusercontent.com/petitparser/dart-petitparser-tools/main/docs/images/run-debug.png)
+
 ## Development
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for local testing, building, corpus validation, and publishing instructions, [DESIGN.md](DESIGN.md) for the technical architecture, and [AGENTS.md](AGENTS.md) for repository conventions.
+See [DEVELOPMENT.md](https://github.com/petitparser/dart-petitparser-tools/blob/main/DEVELOPMENT.md) for local testing, building, corpus validation, and publishing instructions, [DESIGN.md](https://github.com/petitparser/dart-petitparser-tools/blob/main/DESIGN.md) for the technical architecture, and [AGENTS.md](https://github.com/petitparser/dart-petitparser-tools/blob/main/AGENTS.md) for repository conventions.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE). Copyright (c) 2006-2026 Lukas Renggli.
+MIT License — see [LICENSE](https://github.com/petitparser/dart-petitparser-tools/blob/main/LICENSE). Copyright (c) 2006-2026 Lukas Renggli.

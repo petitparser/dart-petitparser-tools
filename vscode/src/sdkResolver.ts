@@ -4,16 +4,47 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
-import { parseDartVersion } from './onboardingCore';
+import { compareSemver, parseDartVersion } from './onboardingCore';
 
 const execFileAsync = promisify(execFile);
 const inFlightCompiles = new Map<string, Promise<void>>();
 const inFlightEnvSetups = new Map<string, Promise<string>>();
 
-class BundledServerResolutionError extends Error {
+/** Minimum Dart SDK version required to run `petitparser_tools`. */
+export const MIN_DART_SDK_VERSION: readonly [number, number, number] = [
+  3, 14, 0,
+];
+
+export class BundledServerResolutionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'BundledServerResolutionError';
+  }
+}
+
+export class DartSdkVersionError extends BundledServerResolutionError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DartSdkVersionError';
+  }
+}
+
+/**
+ * Verifies that `dartSdk.version` (when parsed) meets `minVersion`.
+ *
+ * Throws [DartSdkVersionError] with an actionable message if the detected SDK
+ * is older than `minVersion`.
+ */
+export function checkMinimumDartSdk(
+  dartSdk: DartSdkInfo,
+  minVersion: readonly [number, number, number] = MIN_DART_SDK_VERSION,
+): void {
+  if (dartSdk.version !== null && compareSemver(dartSdk.version, minVersion) < 0) {
+    throw new DartSdkVersionError(
+      `PetitParser Tools requires Dart SDK ${minVersion.join('.')} or newer ` +
+        `(found ${dartSdk.version.join('.')} at ${dartSdk.executable}). ` +
+        `Update your Dart or Flutter SDK, or configure 'petitparser.server.dartExecutable'.`,
+    );
   }
 }
 
@@ -226,6 +257,7 @@ export async function buildServerLaunchSpec(options: {
   useCachedSnapshot: boolean;
   allowCompile?: boolean;
   log?: (message: string) => void;
+  onProgress?: (message: string) => void;
 }): Promise<ServerLaunchSpec> {
   const {
     binaryName,
@@ -237,7 +269,14 @@ export async function buildServerLaunchSpec(options: {
     useCachedSnapshot,
     allowCompile = true,
     log,
+    onProgress,
   } = options;
+
+  const packageMinSdk =
+    serverLocation.kind === 'package' && serverLocation.packageDir
+      ? parseDartVersion(readSdkConstraint(serverLocation.packageDir) ?? '')
+      : null;
+  checkMinimumDartSdk(dartSdk, packageMinSdk ?? MIN_DART_SDK_VERSION);
 
   if (serverLocation.kind === 'global' || !serverLocation.packageDir) {
     return {
@@ -285,6 +324,7 @@ export async function buildServerLaunchSpec(options: {
         globalStorageDir,
         cacheKey,
         log,
+        onProgress,
       });
       return explicitPackagesPath;
     } catch (err) {
@@ -319,6 +359,9 @@ export async function buildServerLaunchSpec(options: {
             const tmpSnapshot = `${snapshotPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
             log?.(
               `Compiling cached Dart kernel snapshot for ${binaryName} (${cacheKey})...`,
+            );
+            onProgress?.(
+              'Compiling PetitParser Tools server snapshot (first run)...',
             );
             const compileArgs = [
               'compile',
@@ -448,6 +491,7 @@ async function ensureBundledServerPackageConfig(options: {
   globalStorageDir: string;
   cacheKey: string;
   log?: (message: string) => void;
+  onProgress?: (message: string) => void;
 }): Promise<string> {
   const envDir = path.join(options.globalStorageDir, 'server-env', options.cacheKey);
   const packageConfigPath = path.join(envDir, '.dart_tool', 'package_config.json');
@@ -478,6 +522,9 @@ async function ensureBundledServerPackageConfig(options: {
 
     options.log?.(
       `Resolving bundled petitparser_tools dependencies in ${envDir}...`,
+    );
+    options.onProgress?.(
+      'Resolving PetitParser Tools server dependencies (first run)...',
     );
     try {
       await execFileAsync(

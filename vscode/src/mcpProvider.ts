@@ -71,7 +71,7 @@ export class PetitParserMcpProvider implements vscode.Disposable {
     }
 
     const version = String(
-      this.context.extension.packageJSON?.version ?? '0.3.0',
+      this.context.extension.packageJSON?.version ?? '0.1.0',
     );
 
     this.registration = lmApi.registerMcpServerDefinitionProvider(
