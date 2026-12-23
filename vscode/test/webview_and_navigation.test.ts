@@ -3111,6 +3111,13 @@ describe('ParsersTreeView workspace file helpers', () => {
     assert.equal(
       looksLikePetitParserDefinitionFile(`
         import 'package:petitparser/petitparser.dart';
+        final p = ref(expr);
+      `),
+      true,
+    );
+    assert.equal(
+      looksLikePetitParserDefinitionFile(`
+        import 'package:petitparser/petitparser.dart';
         final uri = seq2(_scheme, _path);
       `),
       true,

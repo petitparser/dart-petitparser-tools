@@ -1289,6 +1289,11 @@ final class _EvaluatorSession {
     _evaluateImplicitMemberGrammars(
       ownerName: className,
       filePath: filePath,
+      interfaceElement: decl.declaredFragment?.element,
+      ownerDeclarationSpan: AstSpan.fromEntity(
+        filePath,
+        decl.namePart.typeName,
+      ),
       members: body.members,
       grammars: grammars,
       promotedElements: promoted,
@@ -1343,6 +1348,8 @@ final class _EvaluatorSession {
     _evaluateImplicitMemberGrammars(
       ownerName: mixinName,
       filePath: filePath,
+      interfaceElement: decl.declaredFragment?.element,
+      ownerDeclarationSpan: AstSpan.fromEntity(filePath, decl.name),
       members: decl.body.members,
       grammars: grammars,
       promotedElements: promoted,
@@ -1443,11 +1450,14 @@ final class _EvaluatorSession {
   void _evaluateImplicitMemberGrammars({
     required String ownerName,
     required String filePath,
+    required InterfaceElement? interfaceElement,
+    required AstSpan ownerDeclarationSpan,
     required NodeList<ClassMember> members,
     required List<EvaluatedGrammar> grammars,
     required Set<Element> promotedElements,
   }) {
     final candidates = <_ImplicitCandidate>[];
+    final parametrizedCandidates = <MethodElement, _ImplicitCandidate>{};
     for (final member in members) {
       if (member is FieldDeclaration) {
         for (final variable in member.fields.variables) {
@@ -1477,7 +1487,19 @@ final class _EvaluatorSession {
         if (element is! ExecutableElement) continue;
         if (!PetitParserTypeChecker.isParserType(element.returnType)) continue;
         final hasParams = member.parameters?.parameters.isNotEmpty ?? false;
-        if (hasParams) continue;
+        if (hasParams) {
+          if (element is MethodElement) {
+            parametrizedCandidates[element] = _ImplicitCandidate(
+              element: element,
+              name: member.name.lexeme,
+              filePath: filePath,
+              nameSpan: AstSpan.fromEntity(filePath, member.name),
+              bodyNode: body,
+              functionBody: body,
+            );
+          }
+          continue;
+        }
         candidates.add(
           _ImplicitCandidate(
             element: element,
@@ -1494,6 +1516,9 @@ final class _EvaluatorSession {
     _synthesizeImplicitGrammars(
       candidates: candidates,
       ownerName: ownerName,
+      interfaceElement: interfaceElement,
+      ownerDeclarationSpan: ownerDeclarationSpan,
+      parametrizedCandidates: parametrizedCandidates,
       grammars: grammars,
       promotedElements: promotedElements,
     );
@@ -1502,6 +1527,9 @@ final class _EvaluatorSession {
   void _synthesizeImplicitGrammars({
     required List<_ImplicitCandidate> candidates,
     required String? ownerName,
+    InterfaceElement? interfaceElement,
+    AstSpan? ownerDeclarationSpan,
+    Map<MethodElement, _ImplicitCandidate> parametrizedCandidates = const {},
     required List<EvaluatedGrammar> grammars,
     required Set<Element> promotedElements,
   }) {
@@ -1519,6 +1547,9 @@ final class _EvaluatorSession {
     };
     final undirected = <Element, Set<Element>>{
       for (final c in candidates) c.element: <Element>{},
+    };
+    final paramRefsByCandidate = <Element, Set<MethodElement>>{
+      for (final c in candidates) c.element: <MethodElement>{},
     };
 
     for (final c in candidates) {
@@ -1542,6 +1573,10 @@ final class _EvaluatorSession {
           }
           continue;
         }
+        if (rawRef is MethodElement &&
+            parametrizedCandidates.containsKey(rawRef)) {
+          paramRefsByCandidate[c.element]!.add(rawRef);
+        }
         if (!visitedHelpers.add(rawRef)) continue;
         AstNode? helperBody;
         if (rawRef is TopLevelFunctionElement) {
@@ -1561,8 +1596,13 @@ final class _EvaluatorSession {
       }
     }
 
+    final effectiveMethods = interfaceElement != null
+        ? _collectEffectiveParsers(interfaceElement)
+        : const <String, MethodElement>{};
+
     // Partition into undirected connected components preserving declaration order.
     final visited = <Element>{};
+    var componentIndex = 0;
     for (final seed in candidates) {
       if (!visited.add(seed.element)) continue;
       final compSet = <Element>{seed.element};
@@ -1598,15 +1638,26 @@ final class _EvaluatorSession {
               .firstOrNull ??
           component.first;
 
-      final grammarName = ownerName ?? root.name;
+      final isFirstOwnerComponent = ownerName != null && componentIndex == 0;
+      componentIndex++;
+      final grammarName = ownerName == null
+          ? root.name
+          : (isFirstOwnerComponent ? ownerName : '$ownerName.${root.name}');
+      final declarationSpan =
+          (isFirstOwnerComponent ? ownerDeclarationSpan : null) ??
+          root.nameSpan;
       _resetRootState();
 
       final internalPlaceholders = Set<SettableParser<dynamic>>.identity();
+      final ruleKeys = <MethodElement, RuleKey>{};
+      final parametrizedRules = <RuleKey, int>{};
+      final declaredRuleKeys = <RuleKey>{};
+      final ruleTypes = <RuleKey, String>{};
       final context = _GrammarContext(
         name: grammarName,
-        interfaceElement: null,
-        effectiveMethods: const {},
-        ruleKeys: const {},
+        interfaceElement: interfaceElement,
+        effectiveMethods: effectiveMethods,
+        ruleKeys: ruleKeys,
         placeholders: const {},
         internalPlaceholders: internalPlaceholders,
       );
@@ -1626,9 +1677,35 @@ final class _EvaluatorSession {
         internalPlaceholders.add(placeholder);
       }
 
+      // Register any parametrized parser methods referenced (directly or
+      // transitively) by this component so `ref1`..`ref9` call sites and
+      // `parametrizedParsers` metadata are tracked accurately.
+      final referencedParametrized = <MethodElement>{
+        for (final c in component) ...?paramRefsByCandidate[c.element],
+      };
+      for (final paramMethod in referencedParametrized) {
+        final paramCandidate = parametrizedCandidates[paramMethod];
+        if (paramCandidate == null) continue;
+        final paramKey = RuleKey(
+          name: paramCandidate.name,
+          enclosingName: grammarName,
+          filePath: paramCandidate.filePath,
+        );
+        ruleKeys[paramMethod] = paramKey;
+        parametrizedRules[paramKey] = paramMethod.formalParameters.length;
+        origins.ruleDefinitions[paramKey] = AstSpan.fromEntity(
+          paramCandidate.filePath,
+          index.methods[paramMethod]?.name ?? paramCandidate.bodyNode,
+          label: paramKey.displayName,
+        );
+        declaredRuleKeys.add(paramKey);
+        final paramType = _parserTypeDisplay(paramMethod);
+        if (paramType != null) {
+          ruleTypes[paramKey] = paramType;
+        }
+      }
+
       final rules = <RuleKey, LabeledParser<dynamic>>{};
-      final ruleTypes = <RuleKey, String>{};
-      final declaredRuleKeys = <RuleKey>{};
       for (final c in component) {
         final key = context.auxiliaryRuleKeys[c.element]!;
         if (!context.evaluatedAuxiliary.add(c.element)) continue;
@@ -1699,10 +1776,11 @@ final class _EvaluatorSession {
           isMixin: false,
           isAbstract: false,
           isImplicit: true,
-          declarationSpan: root.nameSpan,
+          declarationSpan: declarationSpan,
           rules: rules,
           startRuleKey: rootKey,
           declaredRuleKeys: declaredRuleKeys,
+          parametrizedRules: parametrizedRules,
           ruleTypes: ruleTypes,
           unresolvedUserSettables: unresolvedUser,
           skippedActionKinds: {..._skippedActions},
@@ -4454,16 +4532,27 @@ final class _EvaluatorSession {
             scope: scope,
             grammarContext: grammarContext,
           );
-          // Capture any unset user settables before `resolve()` replaces them
-          // with `FailureParser`.
+          // Inside a grammar (explicit or implicit), defer resolution when
+          // `inner` contains evaluator-owned internal placeholders so
+          // not-yet-evaluated rules are not turned into `FailureParser` before
+          // `_resolveInternalPlaceholders` runs at the end of evaluation.
+          final internal = grammarContext?.internalPlaceholders;
+          var hasInternalPlaceholder = false;
           final unsetInInner = <SettableParser<dynamic>>[];
           for (final node in allParser(inner)) {
+            if (internal != null && internal.contains(node)) {
+              hasInternalPlaceholder = true;
+              continue;
+            }
             if (node is SettableParser && node.delegate is FailureParser) {
               unsetInInner.add(node);
               if (!_userSettables.any((s) => identical(s, node))) {
                 _userSettables.add(node);
               }
             }
+          }
+          if (hasInternalPlaceholder) {
+            return inner;
           }
           try {
             final resolved = resolve(inner);
@@ -4619,24 +4708,31 @@ final class _EvaluatorSession {
     if (args.isEmpty) return _makeOpaque('ref', span);
 
     final targetExpr = PetitParserTypeChecker.unwrapParentheses(args.first);
+    final baseTargetExpr = switch (targetExpr) {
+      FunctionReference(:final function) =>
+        PetitParserTypeChecker.unwrapParentheses(function),
+      _ => targetExpr,
+    };
     final bool isSuperRef =
-        targetExpr is PropertyAccess && targetExpr.target is SuperExpression;
+        baseTargetExpr is PropertyAccess &&
+        baseTargetExpr.target is SuperExpression;
+    final bool hasExternalTarget =
+        baseTargetExpr is PrefixedIdentifier ||
+        (baseTargetExpr is PropertyAccess &&
+            baseTargetExpr.target is! ThisExpression &&
+            baseTargetExpr.target is! SuperExpression);
 
-    final Element? targetElement = switch (targetExpr) {
+    final Element? targetElement = switch (baseTargetExpr) {
       SimpleIdentifier(:final element) => element,
       PrefixedIdentifier(:final element) => element,
       PropertyAccess(:final propertyName) => propertyName.element,
-      FunctionReference(:final function) => switch (function) {
-        SimpleIdentifier(:final element) => element,
-        PrefixedIdentifier(:final element) => element,
-        PropertyAccess(:final propertyName) => propertyName.element,
-        _ => null,
-      },
       _ => null,
     };
 
-    // Inside a `GrammarDefinition` or mixin.
-    if (grammarContext != null && targetElement is MethodElement) {
+    // Inside a `GrammarDefinition`, mixin, or implicit class grammar.
+    if (grammarContext != null &&
+        targetElement is MethodElement &&
+        !hasExternalTarget) {
       final methodName = targetElement.name;
       final resolvedMethod = isSuperRef
           ? targetElement
@@ -4644,14 +4740,18 @@ final class _EvaluatorSession {
                 ? grammarContext.effectiveMethods[methodName] ?? targetElement
                 : targetElement);
 
-      final ruleKey = grammarContext.ruleKeys[resolvedMethod];
+      final ruleKey =
+          grammarContext.ruleKeys[resolvedMethod] ??
+          grammarContext.auxiliaryRuleKeys[resolvedMethod];
       if (ruleKey != null) {
         origins.recordRefCallSite(ruleKey, span);
       }
 
       // Non-parametrized rule reference (`ref0(rule)` or `ref0(super.rule)`).
       if (args.length == 1 && !_isParametrized(resolvedMethod)) {
-        final placeholder = grammarContext.placeholders[resolvedMethod];
+        final placeholder =
+            grammarContext.placeholders[resolvedMethod] ??
+            grammarContext.auxiliaryPlaceholders[resolvedMethod];
         if (placeholder != null) {
           return placeholder;
         }
@@ -4674,6 +4774,43 @@ final class _EvaluatorSession {
           _evaluateGrammarParser(resolvedMethod, superKey, grammarContext);
           return superPlaceholder;
         }
+        final methodDecl = index.methods[resolvedMethod];
+        if (methodDecl != null && methodDecl.body is! EmptyFunctionBody) {
+          final methodPath = index.methodFilePaths[resolvedMethod] ?? filePath;
+          final auxKey = RuleKey(
+            name: methodDecl.name.lexeme,
+            enclosingName: grammarContext.name,
+            filePath: methodPath,
+          );
+          final auxPlaceholder = undefined<Object?>(
+            message: 'Unresolved parser ${auxKey.displayName}',
+          );
+          grammarContext.auxiliaryRuleKeys[resolvedMethod] = auxKey;
+          grammarContext.auxiliaryPlaceholders[resolvedMethod] = auxPlaceholder;
+          grammarContext.internalPlaceholders.add(auxPlaceholder);
+          origins.recordRefCallSite(auxKey, span);
+          if (grammarContext.evaluatedAuxiliary.add(resolvedMethod)) {
+            final body = _evalFunctionBody(
+              methodDecl.body,
+              filePath: methodPath,
+              scope: {},
+              grammarContext: grammarContext,
+            );
+            final wrapper = LabelParser<dynamic>(body, auxKey.name);
+            origins.registerRuleWrapper(
+              auxKey,
+              wrapper,
+              AstSpan.fromEntity(methodPath, methodDecl.name),
+            );
+            auxPlaceholder.set(wrapper);
+            grammarContext.auxiliaryRules[auxKey] = wrapper;
+            final displayType = _parserTypeDisplay(resolvedMethod);
+            if (displayType != null) {
+              grammarContext.auxiliaryRuleTypes[auxKey] = displayType;
+            }
+          }
+          return auxPlaceholder;
+        }
         return _makeOpaque('ref:${resolvedMethod.name}', span);
       }
 
@@ -4689,8 +4826,38 @@ final class _EvaluatorSession {
       );
     }
 
-    // Standalone `ref0`..`ref9` targeting a top-level function (or implicit
-    // grammar member).
+    // Standalone or cross-class `ref` / `ref0`..`ref9` targeting a method.
+    if (targetElement is MethodElement) {
+      final methodDecl = index.methods[targetElement];
+      final methodPath = index.methodFilePaths[targetElement] ?? filePath;
+      if (args.length == 1 && !_isParametrized(targetElement)) {
+        return _evalStandaloneExecutableRef(
+          element: targetElement,
+          name: targetElement.name ?? 'method',
+          body: methodDecl?.body,
+          bodyFilePath: methodPath,
+          span: span,
+          grammarContext: grammarContext,
+        );
+      }
+      if (methodDecl != null && methodDecl.body is! EmptyFunctionBody) {
+        final formalParams =
+            methodDecl.parameters?.parameters ?? const <FormalParameter>[];
+        return _evalParametrizedRef(
+          formalParams: formalParams,
+          prodArgs: args.sublist(1),
+          body: methodDecl.body,
+          bodyFilePath: methodPath,
+          callFilePath: filePath,
+          callerScope: scope,
+          baseScope: const {},
+          callerGrammarContext: grammarContext,
+          bodyGrammarContext: hasExternalTarget ? null : grammarContext,
+        );
+      }
+    }
+
+    // Standalone `ref` / `ref0`..`ref9` targeting a top-level function.
     if (targetElement is TopLevelFunctionElement && args.length == 1) {
       if (grammarContext != null) {
         final auxPlaceholder =
@@ -4701,32 +4868,15 @@ final class _EvaluatorSession {
           return auxPlaceholder;
         }
       }
-      final existing = _standaloneFunctionPlaceholders[targetElement];
-      if (existing != null) {
-        return existing;
-      }
-      final placeholder = undefined<Object?>(
-        message: 'Unresolved ref ${targetElement.name}',
-      );
-      origins.resolvableOrigins[placeholder] = span;
-      origins.recordNode(placeholder, span);
-      _standaloneFunctionPlaceholders[targetElement] = placeholder;
-
       final fnDecl = index.topLevelFunctions[targetElement];
-      if (fnDecl != null &&
-          _evaluatedStandaloneFunctions.add(targetElement) &&
-          fnDecl.functionExpression.body is! EmptyFunctionBody) {
-        final body = _evalFunctionBody(
-          fnDecl.functionExpression.body,
-          filePath: index.topLevelFunctionPaths[targetElement] ?? filePath,
-          scope: {},
-          grammarContext: null,
-        );
-        placeholder.set(body);
-      } else {
-        placeholder.set(_makeOpaque('external:${targetElement.name}', span));
-      }
-      return placeholder;
+      return _evalStandaloneExecutableRef(
+        element: targetElement,
+        name: targetElement.name ?? 'function',
+        body: fnDecl?.functionExpression.body,
+        bodyFilePath: index.topLevelFunctionPaths[targetElement] ?? filePath,
+        span: span,
+        grammarContext: grammarContext,
+      );
     }
 
     if (targetElement is TopLevelFunctionElement && args.length > 1) {
@@ -4736,38 +4886,148 @@ final class _EvaluatorSession {
         final formalParams =
             fnDecl.functionExpression.parameters?.parameters ??
             const <FormalParameter>[];
-        final prodArgs = args.sublist(1);
-        final callScope = <Element, _EvalValue>{};
-        for (var i = 0; i < formalParams.length && i < prodArgs.length; i++) {
-          final paramEl = formalParams[i].declaredFragment?.element;
-          if (paramEl == null) continue;
-          final val = _evalExpressionValue(
-            prodArgs[i],
-            filePath: filePath,
-            scope: scope,
+        return _evalParametrizedRef(
+          formalParams: formalParams,
+          prodArgs: args.sublist(1),
+          body: fnDecl.functionExpression.body,
+          bodyFilePath: index.topLevelFunctionPaths[targetElement] ?? filePath,
+          callFilePath: filePath,
+          callerScope: scope,
+          baseScope: const {},
+          callerGrammarContext: grammarContext,
+          bodyGrammarContext: grammarContext,
+        );
+      }
+    }
+
+    // `ref` / `ref0`..`ref9` targeting a local function in scope.
+    if (targetElement != null && scope[targetElement] is _LocalFunctionValue) {
+      final localFn = scope[targetElement]! as _LocalFunctionValue;
+      final body = localFn.declaration.functionExpression.body;
+      if (body is! EmptyFunctionBody) {
+        if (args.length == 1) {
+          return _evalStandaloneExecutableRef(
+            element: targetElement,
+            name: localFn.declaration.name.lexeme,
+            body: body,
+            bodyFilePath: localFn.filePath,
+            span: span,
+            baseScope: localFn.closureScope,
             grammarContext: grammarContext,
           );
-          if (val != null) {
-            callScope[paramEl] = val;
-          }
         }
-        if (_parametrizedDepth < EvaluationBudgets.maxParametrizedDepth) {
-          _parametrizedDepth++;
-          try {
-            return _evalFunctionBody(
-              fnDecl.functionExpression.body,
-              filePath: index.topLevelFunctionPaths[targetElement] ?? filePath,
-              scope: callScope,
-              grammarContext: grammarContext,
-            );
-          } finally {
-            _parametrizedDepth--;
-          }
-        }
+        final formalParams =
+            localFn.declaration.functionExpression.parameters?.parameters ??
+            const <FormalParameter>[];
+        return _evalParametrizedRef(
+          formalParams: formalParams,
+          prodArgs: args.sublist(1),
+          body: body,
+          bodyFilePath: localFn.filePath,
+          callFilePath: filePath,
+          callerScope: scope,
+          baseScope: localFn.closureScope,
+          callerGrammarContext: grammarContext,
+          bodyGrammarContext: grammarContext,
+        );
       }
     }
 
     return _makeOpaque('ref', span);
+  }
+
+  Parser<dynamic> _evalStandaloneExecutableRef({
+    required Element element,
+    required String name,
+    required FunctionBody? body,
+    required String bodyFilePath,
+    required AstSpan span,
+    Map<Element, _EvalValue> baseScope = const {},
+    required _GrammarContext? grammarContext,
+  }) {
+    final existing = _standaloneFunctionPlaceholders[element];
+    if (existing != null) {
+      return existing;
+    }
+    final placeholder = undefined<Object?>(message: 'Unresolved ref $name');
+    origins.resolvableOrigins[placeholder] = span;
+    origins.recordNode(placeholder, span);
+    _standaloneFunctionPlaceholders[element] = placeholder;
+    if (grammarContext != null) {
+      grammarContext.internalPlaceholders.add(placeholder);
+    }
+
+    if (body != null &&
+        _evaluatedStandaloneFunctions.add(element) &&
+        body is! EmptyFunctionBody) {
+      final evaluated = _evalFunctionBody(
+        body,
+        filePath: bodyFilePath,
+        scope: {...baseScope},
+        grammarContext: null,
+      );
+      placeholder.set(evaluated);
+    } else {
+      placeholder.set(_makeOpaque('external:$name', span));
+    }
+    return placeholder;
+  }
+
+  Parser<dynamic> _evalParametrizedRef({
+    required List<FormalParameter> formalParams,
+    required List<Expression> prodArgs,
+    required FunctionBody body,
+    required String bodyFilePath,
+    required String callFilePath,
+    required Map<Element, _EvalValue> callerScope,
+    required Map<Element, _EvalValue> baseScope,
+    required _GrammarContext? callerGrammarContext,
+    required _GrammarContext? bodyGrammarContext,
+  }) {
+    if (_parametrizedDepth >= EvaluationBudgets.maxParametrizedDepth) {
+      return _makeOpaque(
+        'parametrized_depth',
+        AstSpan.fromEntity(callFilePath, body),
+      );
+    }
+    final callScope = <Element, _EvalValue>{...baseScope};
+    for (var i = 0; i < formalParams.length; i++) {
+      final formal = formalParams[i];
+      final paramEl = formal.declaredFragment?.element;
+      if (paramEl == null) continue;
+      if (i < prodArgs.length) {
+        final val = _evalExpressionValue(
+          prodArgs[i],
+          filePath: callFilePath,
+          scope: callerScope,
+          grammarContext: callerGrammarContext,
+        );
+        if (val != null) {
+          callScope[paramEl] = val;
+        }
+      } else if (formal.defaultClause?.value != null) {
+        final defaultVal = _evalExpressionValue(
+          formal.defaultClause!.value,
+          filePath: bodyFilePath,
+          scope: baseScope,
+          grammarContext: bodyGrammarContext,
+        );
+        if (defaultVal != null) {
+          callScope[paramEl] = defaultVal;
+        }
+      }
+    }
+    _parametrizedDepth++;
+    try {
+      return _evalFunctionBody(
+        body,
+        filePath: bodyFilePath,
+        scope: callScope,
+        grammarContext: bodyGrammarContext,
+      );
+    } finally {
+      _parametrizedDepth--;
+    }
   }
 
   Parser<dynamic> _expandParametrizedParser(
@@ -4787,7 +5047,8 @@ final class _EvaluatorSession {
       return _makeOpaque('external_parametrized:${method.name}', span);
     }
 
-    final formalParams = decl.parameters?.parameters ?? const [];
+    final formalParams =
+        decl.parameters?.parameters ?? const <FormalParameter>[];
     final evaluatedArgs = <_EvalValue>[];
     for (final argExpr in argExprs) {
       final value = _evalExpressionValue(
@@ -4824,10 +5085,23 @@ final class _EvaluatorSession {
     instances.add(_ParametrizedInstance(evaluatedArgs, placeholder));
 
     final parametrizedScope = <Element, _EvalValue>{};
-    for (var i = 0; i < formalParams.length && i < evaluatedArgs.length; i++) {
-      final paramElement = formalParams[i].declaredFragment?.element;
-      if (paramElement is Element) {
+    final methodPath = index.methodFilePaths[method] ?? filePath;
+    for (var i = 0; i < formalParams.length; i++) {
+      final formal = formalParams[i];
+      final paramElement = formal.declaredFragment?.element;
+      if (paramElement == null) continue;
+      if (i < evaluatedArgs.length) {
         parametrizedScope[paramElement] = evaluatedArgs[i];
+      } else if (formal.defaultClause?.value != null) {
+        final defaultVal = _evalExpressionValue(
+          formal.defaultClause!.value,
+          filePath: methodPath,
+          scope: const {},
+          grammarContext: grammarContext,
+        );
+        if (defaultVal != null) {
+          parametrizedScope[paramElement] = defaultVal;
+        }
       }
     }
 

@@ -48,7 +48,7 @@ export function looksLikePetitParserDefinitionFile(source: string): boolean {
     return true;
   }
   if (
-    /\b(?:char|string|stringIgnoreCase|pattern|range|anyOf|noneOf|any|digit|letter|word|whitespace|epsilon|epsilonWith|undefined|resolve|ref[0-9]|seq[2-9])\s*(?:<[^>]*>)?\s*\(/.test(
+    /\b(?:char|string|stringIgnoreCase|pattern|range|anyOf|noneOf|any|digit|letter|word|whitespace|epsilon|epsilonWith|undefined|resolve|ref[0-9]?|seq[2-9])\s*(?:<[^>]*>)?\s*\(/.test(
       codeOnly,
     )
   ) {

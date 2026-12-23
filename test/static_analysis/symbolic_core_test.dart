@@ -607,5 +607,117 @@ final partB = char('b');
       check(typeOf(implicitAnalysis, 'partB')).equals('Parser<String>');
       check(typeOf(implicitAnalysis, 'rootParser')).isNotNull();
     });
+
+    test('resolves ref/ref0/ref1 across non-GrammarDefinition classes, '
+        'external methods, and local functions', () async {
+      final units = await _resolveFiles(tempDir, {
+        'non_grammar_refs.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class PlainParser {
+  Parser<String> build() => resolve<String>(ref0(event));
+
+  Parser<String> event() => [
+    ref0(tag),
+    ref0(number),
+  ].toChoiceParser();
+
+  Parser<String> tag() => ref1(token, letter().plusString());
+  Parser<String> number() => ref1(token, digit().plusString());
+  Parser<String> token(Parser<String> inner) => inner.trim();
+}
+
+class Helper {
+  static Parser<String> staticRule() => char('s');
+  Parser<String> expr() => char('h');
+}
+
+class GrammarWithExternalRef extends GrammarDefinition<String> {
+  final Helper other = Helper();
+
+  @override
+  Parser<String> start() => seq2(ref0(expr), ref0(other.expr)).flatten().end();
+
+  Parser<String> expr() => char('g');
+}
+
+Parser<String> sharedStandalone() => char('z');
+final okHelperRef = resolve(ref0(Helper.staticRule));
+final okStandaloneRef = resolve(ref0(sharedStandalone));
+final badStandaloneRef = ref0(sharedStandalone);
+
+Parser<String> withLocalRefs() {
+  Parser<String> localParam(Parser<String> p, [String sep = ',']) =>
+      seq2(p, string(sep)).flatten();
+  Parser<String> localRule() => ref1(localParam, letter());
+  return resolve(ref0(localRule));
+}
+''',
+      });
+
+      final src = units.single.content;
+      final cache = UnitGraphCache.forUnit(units.single.unit);
+
+      // PlainParser is synthesized as an implicit grammar whose
+      // declarationSpan sits on the class name, with all rules resolved,
+      // zero OpaqueParser nodes, populated callers/callees, and tracked
+      // parametrized helper `token`.
+      final plain = cache.evaluation.grammars.firstWhere(
+        (g) => g.isImplicit && g.name == 'PlainParser',
+      );
+      check(plain.declarationSpan.offset).equals(src.indexOf('PlainParser'));
+      check(plain.rules.keys.map((k) => k.name).toSet())
+          .deepEquals({'build', 'event', 'tag', 'number'});
+      for (final wrapper in plain.rules.values) {
+        check(allParser(wrapper).any((n) => n is OpaqueParser)).isFalse;
+      }
+
+      final analysis = RuleAnalysis(plain);
+      RuleKey keyOf(String name) =>
+          plain.rules.keys.firstWhere((k) => k.name == name);
+      final buildSummary = analysis.summaryFor(keyOf('build'))!;
+      final eventSummary = analysis.summaryFor(keyOf('event'))!;
+      check(buildSummary.callees.map((k) => k.name)).deepEquals(['event']);
+      check(eventSummary.callers.map((k) => k.name)).deepEquals(['build']);
+      check(eventSummary.callees.map((k) => k.name).toSet())
+          .deepEquals({'tag', 'number'});
+
+      final tokenKey = plain.parametrizedRules.keys.firstWhere(
+        (k) => k.name == 'token',
+      );
+      check(plain.parametrizedRules[tokenKey]).equals(1);
+      check(plain.origins.refCallSites[tokenKey]!.length).equals(2);
+
+      // `ref0(other.expr)` inside GrammarWithExternalRef must resolve to
+      // `Helper.expr` ('h'), NOT `this.expr` ('g').
+      final extGrammar = cache.evaluation.grammars.firstWhere(
+        (g) => g.name == 'GrammarWithExternalRef',
+      );
+      final extStart = extGrammar.startParser!;
+      final extResult = extStart.parse('gh');
+      check(extResult is Success).isTrue;
+      check(extStart.parse('gg') is Failure).isTrue;
+
+      // Local ref0/ref1 + default arg resolves without opaque nodes.
+      final localStandalone = cache.evaluation.standaloneParsers.firstWhere(
+        (s) => s.name == 'withLocalRefs',
+      );
+      check(allParser(localStandalone.parser).any((n) => n is OpaqueParser))
+          .isFalse;
+      check(localStandalone.parser.parse('a,') is Success).isTrue;
+
+      // `okHelperRef` is wrapped in resolve(...); only `badStandaloneRef`
+      // should be flagged as `unnecessary_resolvable`, and no false
+      // `unresolved_settable` should be emitted for PlainParser.
+      final unnec = cache.issuesFor(GraphIssueKind.unnecessaryResolvable);
+      check(unnec.length).equals(1);
+      check(unnec.single.primarySpan!.offset).equals(
+        src.indexOf(
+          'ref0(sharedStandalone)',
+          src.indexOf('final badStandaloneRef ='),
+        ),
+      );
+      check(cache.issuesFor(GraphIssueKind.unresolvedSettable)).isEmpty;
+    });
   });
 }
