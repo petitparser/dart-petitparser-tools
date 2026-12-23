@@ -64,9 +64,9 @@ final plugin = PetitParserPlugin();
 `PetitParserPlugin` reports `name => 'petitparser_tools'` and registers:
 
 - **`registry.registerWarningRule(...)`** — 16 default-on correctness/crash/infinite-loop warnings (`DiagnosticSeverity.WARNING`).
-- **`registry.registerLintRule(...)`** — 16 opt-in performance and idiomatic lints (`DiagnosticSeverity.INFO`), enabled under `plugins: petitparser_tools: diagnostics:`.
-- **`registry.registerFixForRule(...)`** — 19 quick fixes (`CorrectionApplicability.singleLocation` and `CorrectionApplicability.acrossSingleFile` for IDE "Fix all in file").
-- **`registry.registerAssist(...)`** — 24 context-menu refactoring assists available without an active diagnostic.
+- **`registry.registerLintRule(...)`** — 17 opt-in performance and idiomatic lints (`DiagnosticSeverity.INFO`), enabled under `plugins: petitparser_tools: diagnostics:`.
+- **`registry.registerFixForRule(...)`** — 20 quick fixes (`CorrectionApplicability.singleLocation` and `CorrectionApplicability.acrossSingleFile` for IDE "Fix all in file").
+- **`registry.registerAssist(...)`** — 25 context-menu refactoring assists available without an active diagnostic.
 
 Every `LintCode` is a `static const` singleton using an unprefixed rule name (e.g., `left_recursion`, `character_repeater`). `analysis_server_plugin` automatically namespaces codes under the plugin name, so suppressions take the form:
 
@@ -101,7 +101,7 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 | Capability | Analyzer Plugin (`lib/main.dart`) | VS Code Extension + `petitparser_ide_server` |
 | :--- | :---: | :---: |
 | Warnings, opt-in lints, clickable `contextMessages` | **Yes** (VS Code, IntelliJ, CI, `dart mcp-server`) | Deduplicates Problems-panel recommendations against plugin diagnostics |
-| Quick fixes (single-location & "Fix all in file") | **Yes** (19 fixes) | Delegates to Dart Analysis Server |
+| Quick fixes (single-location & "Fix all in file") | **Yes** (20 fixes) | Delegates to Dart Analysis Server |
 | Context-menu refactoring assists | **Yes** (24 assists) | Delegates to Dart Analysis Server |
 | Async cross-library mixin resolution | **No** (synchronous visitors; imported mixins degrade safely to `OpaqueParser`) | **Yes** (`AnalysisContextCollection` + `session.getResolvedLibrary`) |
 | CodeLens (counts, badges, quick actions) | **No** | **Yes** |
@@ -236,7 +236,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `unreachable_optional` | `UnreachableOptional` | `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser. |
 | `unused_parser` | Reachability from `start()` | Concrete `GrammarDefinition` parser unreachable from `start()` (skipped on mixins and `@override` methods). |
 
-### 4.2 Opt-In Lint Rules (16 Rules)
+### 4.2 Opt-In Lint Rules (17 Rules)
 
 | Rule Code | Tier | Recommended Preset | What It Detects |
 | :--- | :---: | :---: | :--- |
@@ -244,6 +244,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `unoptimized_flatten` | 1 | Yes | `.flatten()` without a `message:` argument (disables fast parsing mode). |
 | `prefer_typed_ref` | 1 | Yes | Untyped `ref(fn, ...)` instead of strongly typed `ref0`..`ref9`. |
 | `prefer_typed_sequence` | 1 | Yes | `[a, b].toSequenceParser()` or `a & b & ...` chains instead of typed `seq2`..`seq9`. |
+| `prefer_typed_map` | 1 | — | `.map((x) => ...)` on positional record parsers `Parser<(T1, ..., TN)>` instead of `.map2()`..`.map9()`. |
 | `prefer_to_choice_parser` | 1 | — | Chained `a \| b \| ...` operators instead of `[a, b, ...].toChoiceParser()`. |
 | `avoid_single_char_string` | 1 | Yes | Single-character `string('x')` instead of `char('x')`. |
 | `missing_end_on_start` | 1 | Yes | Concrete `GrammarDefinition.start()` missing `.end()`. |
@@ -257,7 +258,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical parser built multiple times (bucketed `O(N)` index, with `contextMessages`). |
 | `overlapping_choice` | 2 | — *(opt-in)* | Choice branches sharing identical `firstSet` prefixes. |
 
-### 4.3 Quick Fixes (19) & Refactoring Assists (24)
+### 4.3 Quick Fixes (20) & Refactoring Assists (25)
 
 - **18 Quick Fixes:** `ReplaceWithStringRepeater`, `AddFlattenMessage`, `WrapWithRef`, `ReplaceRefWithTypedRef`, `ReplaceWithTypedSequence`, `ReplaceStringWithChar`, `AddEndToStart`, `RemoveUnnecessaryFlatten`, `SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `RemoveUnreachableOptional`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`, `DeleteUnusedParser`, `RemoveNullableLookahead`, `CollapseStringSequence`, and `RemoveRedundantSkipOrTrim`. Safe semantics-preserving fixes support `CorrectionApplicability.acrossSingleFile` ("Fix all in file").
 - **24 Refactoring Assists:**

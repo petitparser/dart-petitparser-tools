@@ -49,6 +49,7 @@ export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'unoptimized_flatten', kind: 'lint', recommended: true, summary: 'Pass message: to .flatten() for fast parsing mode' },
   { code: 'prefer_typed_ref', kind: 'lint', recommended: true, summary: 'Use typed ref0..ref9 instead of untyped ref()' },
   { code: 'prefer_typed_sequence', kind: 'lint', recommended: true, summary: 'Use seq2..seq9 instead of [...].toSequenceParser() or & chains' },
+  { code: 'prefer_typed_map', kind: 'lint', summary: 'Use .map2()..map9() instead of .map() on record parsers' },
   { code: 'prefer_to_choice_parser', kind: 'lint', summary: 'Use [...].toChoiceParser() instead of chained | operators' },
   { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },
   { code: 'missing_end_on_start', kind: 'lint', recommended: true, summary: 'Append .end() to concrete GrammarDefinition.start()' },

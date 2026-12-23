@@ -21,6 +21,7 @@ import 'fixes/remove_repeated_choice_branch.dart';
 import 'fixes/remove_unnecessary_flatten.dart';
 import 'fixes/remove_unreachable_choice_branches.dart';
 import 'fixes/remove_unreachable_optional.dart';
+import 'fixes/replace_map_with_typed_map.dart';
 import 'fixes/replace_ref_with_typed_ref.dart';
 import 'fixes/replace_string_with_char.dart';
 import 'fixes/replace_with_choice_parser.dart';
@@ -38,6 +39,7 @@ import 'rules/ast/invalid_pick_or_permute_index.dart';
 import 'rules/ast/invalid_repeat_bounds.dart';
 import 'rules/ast/missing_end_on_start.dart';
 import 'rules/ast/prefer_to_choice_parser.dart';
+import 'rules/ast/prefer_typed_map.dart';
 import 'rules/ast/prefer_typed_ref.dart';
 import 'rules/ast/prefer_typed_sequence.dart';
 import 'rules/ast/unoptimized_flatten.dart';
@@ -93,6 +95,7 @@ class PetitParserPlugin extends Plugin {
     registry
       ..registerLintRule(PreferTypedRefRule())
       ..registerLintRule(PreferTypedSequenceRule())
+      ..registerLintRule(PreferTypedMapRule())
       ..registerLintRule(PreferToChoiceParserRule())
       ..registerLintRule(AvoidSingleCharStringRule())
       ..registerLintRule(UnoptimizedFlattenRule())
@@ -121,6 +124,7 @@ class PetitParserPlugin extends Plugin {
         PreferTypedSequenceRule.code,
         ReplaceWithTypedSequence.new,
       )
+      ..registerFixForRule(PreferTypedMapRule.code, ReplaceMapWithTypedMap.new)
       ..registerFixForRule(
         PreferToChoiceParserRule.code,
         ReplaceWithChoiceParser.new,
@@ -173,6 +177,7 @@ class PetitParserPlugin extends Plugin {
     registry
       ..registerAssist(ConvertListSequenceToTypedSequence.new)
       ..registerAssist(ConvertTypedSequenceToListSequence.new)
+      ..registerAssist(ConvertMapToTypedMap.new)
       ..registerAssist(ConvertAmpersandToTypedSequence.new)
       ..registerAssist(ConvertTypedSequenceToAmpersand.new)
       ..registerAssist(ConvertPipeChoiceToListChoice.new)

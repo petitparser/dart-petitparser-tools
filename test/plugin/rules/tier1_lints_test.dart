@@ -6,6 +6,7 @@ import 'package:petitparser_tools/src/plugin/rules/ast/avoid_single_char_string.
 import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
+import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_map.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_sequence.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/unoptimized_flatten.dart';
@@ -18,6 +19,7 @@ void main() {
     defineReflectiveTests(PreferTypedRefRuleTest);
     defineReflectiveTests(PreferTypedSequenceRuleTest);
     defineReflectiveTests(PreferToChoiceParserRuleTest);
+    defineReflectiveTests(PreferTypedMapRuleTest);
     defineReflectiveTests(AvoidSingleCharStringRuleTest);
     defineReflectiveTests(UnoptimizedFlattenRuleTest);
     defineReflectiveTests(MissingEndOnStartRuleTest);
@@ -138,6 +140,46 @@ import 'package:petitparser/petitparser.dart';
 final p = char('a') | char('b') | char('c');
 ''',
       [lint(58, 33)],
+    );
+  }
+}
+
+@reflectiveTest
+class PreferTypedMapRuleTest extends AnalysisRuleTest {
+  @override
+  void setUp() {
+    addPetitParserPackage(newPackage);
+    rule = PreferTypedMapRule();
+    super.setUp();
+  }
+
+  Future<void>
+  test_nonRecordNamedRecordWholeUseAndTearOff_noDiagnostic() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+String useRecord((String, String) r) => '${r.$1}${r.$2}';
+final Parser<({String a, String b})> named = throw '';
+
+final p1 = seq2(char('a'), char('b')).map2((a, b) => a + b);
+final p2 = seq2(char('a'), char('b')).map((x) => useRecord(x));
+final p3 = seq2(char('a'), char('b')).map(useRecord);
+final p4 = char('a').map((x) => x);
+final p5 = named.map((x) => x.a);
+''');
+  }
+
+  Future<void> test_recordMapInvocations() async {
+    await assertDiagnostics(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p1 = seq2(char('a'), char('b')).map((x) => x.$1 + x.$2);
+final p2 = seq3(char('('), digit(), char(')')).map((x) => x.$2);
+final p3 = (char('a'), char('b')).toSequenceParser().map((_) => 1);
+final p4 = char('a').then(char('b')).map((x) => (x).$1);
+''',
+      [lint(86, 3), lint(158, 3), lint(229, 3), lint(281, 3)],
     );
   }
 }

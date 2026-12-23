@@ -296,3 +296,59 @@ MethodInvocation? _findTypedSeq(AstNode node) {
   }
   return null;
 }
+
+/// Assist converting `.map((x) => ...)` on a positional record parser to
+/// `.mapN((x1, x2, ...) => ...)`.
+class ConvertMapToTypedMap extends ResolvedCorrectionProducer {
+  ConvertMapToTypedMap({required super.context});
+
+  String _mapName = 'map2';
+
+  @override
+  CorrectionApplicability get applicability =>
+      CorrectionApplicability.singleLocation;
+
+  @override
+  AssistKind get assistKind => PetitParserAssistKinds.convertMapToTypedMap;
+
+  @override
+  List<String> get assistArguments => [_mapName];
+
+  @override
+  Future<void> compute(ChangeBuilder builder) async {
+    if (!PetitParserTypeChecker.usesPetitParser(libraryElement2)) return;
+
+    final invocation = _findMapInvocation(node);
+    if (invocation == null) return;
+
+    final upgrade = tryBuildRecordMapUpgrade(
+      mapInvocation: invocation,
+      getNodeText: utils.getNodeText,
+    );
+    if (upgrade == null) return;
+
+    _mapName = 'map${upgrade.arity}';
+    await builder.addDartFileEdit(file, (builder) {
+      builder.addSimpleReplacement(
+        range.startEnd(invocation.methodName, invocation),
+        upgrade.methodReplacement,
+      );
+    });
+  }
+
+  static MethodInvocation? _findMapInvocation(AstNode node) {
+    AstNode? current = node;
+    while (current != null) {
+      if (current is MethodInvocation &&
+          PetitParserTypeChecker.isPetitParserMethod(
+            current.methodName.element,
+            name: 'map',
+          )) {
+        return current;
+      }
+      if (current is Statement || current is Declaration) break;
+      current = current.parent;
+    }
+    return null;
+  }
+}

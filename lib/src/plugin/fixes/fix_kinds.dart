@@ -48,6 +48,12 @@ abstract final class PetitParserFixKinds {
     "Replace with '{0}(...)'",
   );
 
+  static const replaceMapWithTypedMap = FixKind(
+    'petitparser.fix.replaceMapWithTypedMap',
+    DartFixKindPriority.standard,
+    "Replace with '.{0}(...)'",
+  );
+
   static const replaceWithChoiceParser = FixKind(
     'petitparser.fix.replaceWithChoiceParser',
     DartFixKindPriority.standard,

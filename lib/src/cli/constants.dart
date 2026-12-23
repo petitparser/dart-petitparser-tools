@@ -152,6 +152,11 @@ abstract final class ToolConstants {
       summary: 'Use seq2..seq9 instead of [...].toSequenceParser() or & chains',
     ),
     AnalyzerRuleDescriptor(
+      code: 'prefer_typed_map',
+      kind: AnalyzerRuleKind.lint,
+      summary: 'Use .map2()..map9() instead of .map() on record parsers',
+    ),
+    AnalyzerRuleDescriptor(
       code: 'prefer_to_choice_parser',
       kind: AnalyzerRuleKind.lint,
       summary: 'Use [...].toChoiceParser() instead of chained | operators',

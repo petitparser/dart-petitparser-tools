@@ -15,6 +15,7 @@ void main() {
   defineReflectiveSuite(() {
     defineReflectiveTests(ConvertListSequenceToTypedSequenceTest);
     defineReflectiveTests(ConvertTypedSequenceToListSequenceTest);
+    defineReflectiveTests(ConvertMapToTypedMapTest);
     defineReflectiveTests(ConvertAmpersandToTypedSequenceTest);
     defineReflectiveTests(ConvertTypedSequenceToAmpersandTest);
     defineReflectiveTests(ConvertPipeChoiceToListChoiceTest);
@@ -33,6 +34,37 @@ void main() {
     defineReflectiveTests(WrapWithSkipTest);
     defineReflectiveTests(UnwrapCombinatorTest);
   });
+}
+
+@reflectiveTest
+class ConvertMapToTypedMapTest extends PetitParserAssistTest {
+  @override
+  AssistKind get kind => PetitParserAssistKinds.convertMapToTypedMap;
+  @override
+  ProducerGenerator get assistGenerator => ConvertMapToTypedMap.new;
+
+  Future<void> test_convertSeq2Map() async {
+    await resolveTestCode(r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).^map((x) => x.$1);
+''');
+    await assertHasAssist(r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map2((x1, _) => x1);
+''');
+  }
+
+  Future<void> test_noAssistWhenRecordUsedWhole() async {
+    await resolveTestCode(r'''
+import 'package:petitparser/petitparser.dart';
+
+String useRecord((String, String) r) => r.$1;
+final p = seq2(char('a'), char('b')).^map((x) => useRecord(x));
+''');
+    await assertNoAssist();
+  }
 }
 
 @reflectiveTest

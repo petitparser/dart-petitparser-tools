@@ -16,6 +16,12 @@ abstract final class PetitParserAssistKinds {
     "Convert to '[...].toSequenceParser()'",
   );
 
+  static const convertMapToTypedMap = AssistKind(
+    'petitparser.assist.convertMapToTypedMap',
+    _priority,
+    "Convert to '.{0}(...)'",
+  );
+
   static const convertAmpersandToTypedSequence = AssistKind(
     'petitparser.assist.convertAmpersandToTypedSequence',
     _priority,

@@ -6,6 +6,7 @@ import 'package:analyzer_plugin/utilities/fixes/fixes.dart';
 import 'package:petitparser_tools/src/plugin/fixes/add_end_to_start.dart';
 import 'package:petitparser_tools/src/plugin/fixes/add_flatten_message.dart';
 import 'package:petitparser_tools/src/plugin/fixes/fix_kinds.dart';
+import 'package:petitparser_tools/src/plugin/fixes/replace_map_with_typed_map.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_ref_with_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_string_with_char.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_with_choice_parser.dart';
@@ -17,6 +18,7 @@ import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/direct_call_in_grammar.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
+import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_map.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_sequence.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/unoptimized_flatten.dart';
@@ -32,6 +34,7 @@ void main() {
     defineReflectiveTests(ReplaceRefWithTypedRefFixTest);
     defineReflectiveTests(ReplaceWithTypedSequenceFixTest);
     defineReflectiveTests(ReplaceWithChoiceParserFixTest);
+    defineReflectiveTests(ReplaceMapWithTypedMapFixTest);
     defineReflectiveTests(ReplaceStringWithCharFixTest);
     defineReflectiveTests(AddEndToStartFixTest);
   });
@@ -456,6 +459,91 @@ final p = (char('a') | char('b')).trim();
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b')].toChoiceParser().trim();
+''',
+    );
+  }
+}
+
+@reflectiveTest
+class ReplaceMapWithTypedMapFixTest extends PetitParserFixTest {
+  @override
+  LintCode get lintCode => PreferTypedMapRule.code;
+  @override
+  ProducerGenerator get fixGenerator => ReplaceMapWithTypedMap.new;
+  @override
+  FixKind get fixKind => PetitParserFixKinds.replaceMapWithTypedMap;
+
+  @override
+  void setUp() {
+    rule = PreferTypedMapRule();
+    super.setUp();
+  }
+
+  Future<void> test_replaceSeq2Map() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map((x) => x.$1 + x.$2);
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map2((x1, x2) => x1 + x2);
+''',
+    );
+  }
+
+  Future<void> test_replaceSeq3MapWithWildcards() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq3(char('('), digit(), char(')')).map((x) => x.$2);
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq3(char('('), digit(), char(')')).map3((_, x2, _) => x2);
+''',
+    );
+  }
+
+  Future<void> test_preservesTypeArgsSideEffectsAndParenthesizedAccess() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map<String>(
+  (x) => (x).$1 + x.$2,
+  hasSideEffects: true,
+);
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map2<String>((x1, x2) => x1 + x2, hasSideEffects: true);
+''',
+    );
+  }
+
+  Future<void> test_blockBodyAndCollisionAvoidance() async {
+    await assertHasFix(
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map((x) {
+  final x1 = 'prefix';
+  return x1 + x.$1;
+});
+''',
+      r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq2(char('a'), char('b')).map2((x1_, _) {
+  final x1 = 'prefix';
+  return x1 + x1_;
+});
 ''',
     );
   }
