@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 
-import 'fast_duplicate.dart';
 import 'opaque_parser.dart';
 import 'parser_origin_map.dart';
 import 'rule_analysis.dart';
@@ -913,9 +912,9 @@ abstract final class StaticRunner {
     return errors;
   }
 
-  /// Optimizes a cloned copy of [root] using upstream [optimize] rules (with
-  /// [FastRemoveDuplicate]) while preserving evaluator-owned parser
-  /// [LabelParser] wrappers and their source spans.
+  /// Optimizes a cloned copy of [root] using upstream [optimize] rules while
+  /// preserving evaluator-owned parser [LabelParser] wrappers and their source
+  /// spans.
   static ({Parser<dynamic> optimizedRoot, ParserOriginMap optimizedOrigins})
   _optimizePreservingLabels(
     Parser<dynamic> root, {
@@ -951,56 +950,8 @@ abstract final class StaticRunner {
       return copied;
     });
 
-    final preservedWrappers = optimizedOrigins.ruleWrappers;
-    final rules = <OptimizeRule>[
-      for (final rule in allOptimizerRules)
-        if (_isRemoveDuplicateRule(rule))
-          const FastRemoveDuplicate()
-        else if (_isRemoveDelegateRule(rule))
-          _LabelPreservingRemoveDelegate(preservedWrappers)
-        else
-          rule,
-    ];
-    final optimizedRoot = optimize(clonedRoot, rules: rules);
+    final optimizedRoot = optimize(clonedRoot, preserveLabels: true);
     return (optimizedRoot: optimizedRoot, optimizedOrigins: optimizedOrigins);
-  }
-
-  static bool _isRemoveDuplicateRule(OptimizeRule rule) {
-    final probe = seq2(char('a'), char('a'));
-    var replaced = false;
-    final _ = optimize(
-      probe,
-      rules: [rule],
-      callback: (_, _) => replaced = true,
-    );
-    return replaced;
-  }
-
-  static bool _isRemoveDelegateRule(OptimizeRule rule) {
-    final probe = char('a').labeled('probe');
-    var replaced = false;
-    final _ = optimize(
-      probe,
-      rules: [rule],
-      callback: (_, _) => replaced = true,
-    );
-    return replaced;
-  }
-}
-
-final class _LabelPreservingRemoveDelegate extends OptimizeRule {
-  const _LabelPreservingRemoveDelegate(this.preservedWrappers);
-
-  final Set<LabeledParser<dynamic>> preservedWrappers;
-
-  @override
-  void run<R>(Analyzer analyzer, Parser<R> parser, ReplaceParser<R> replace) {
-    if (parser is SettableParser<R>) {
-      replace(parser, parser.delegate);
-    } else if (parser is LabelParser<R> &&
-        !preservedWrappers.contains(parser)) {
-      replace(parser, parser.delegate);
-    }
   }
 }
 

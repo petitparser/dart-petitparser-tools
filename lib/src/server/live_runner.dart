@@ -708,48 +708,43 @@ String _generateHarnessSource({
       grammarClassName != null &&
       grammarClassName.isNotEmpty &&
       !grammarClassName.startsWith('_');
-  final useResolveWithLabels = isImplicitClassTarget || !overridesBuild;
   final defaultCallExpr =
       defaultRuleName != null && publicRuleNames.contains(defaultRuleName)
-      ? '_resolveWithLabels(_pp.ref0(def.$defaultRuleName), refLabels)'
+      ? '_pp.resolve(_pp.ref0(def.$defaultRuleName), labeled: true)'
       : (defaultRuleName != null &&
                 publicFieldRuleNames.contains(defaultRuleName)
-            ? '_resolveWithLabels(def.$defaultRuleName, refLabels)'
+            ? '_pp.resolve(def.$defaultRuleName, labeled: true)'
             : (publicRuleNames.isNotEmpty
-                  ? '_resolveWithLabels(_pp.ref0(def.${publicRuleNames.first}), refLabels)'
+                  ? '_pp.resolve(_pp.ref0(def.${publicRuleNames.first}), labeled: true)'
                   : (publicFieldRuleNames.isNotEmpty
-                        ? '_resolveWithLabels(def.${publicFieldRuleNames.first}, refLabels)'
-                        : 'def.build()')));
+                        ? '_pp.resolve(def.${publicFieldRuleNames.first}, labeled: true)'
+                        : 'def.build(labeled: true)')));
 
-  final refLabelsEntries = StringBuffer();
   final ruleSwitchCases = StringBuffer();
   if (canDispatchRules) {
     for (final rule in publicRuleNames) {
       final escapedRule = _dartSingleQuoted(rule);
-      refLabelsEntries.writeln(
-        '    _registerRefLabel(refLabels, def.$rule, $escapedRule);',
-      );
-      if (useResolveWithLabels) {
+      if (isImplicitClassTarget) {
         ruleSwitchCases.writeln(
-          '      case $escapedRule: return _resolveWithLabels(_pp.ref0(def.$rule), refLabels);',
+          '      case $escapedRule: return _pp.resolve(_pp.ref0(def.$rule), labeled: true);',
         );
-      } else if (rule == 'start') {
+      } else if (overridesBuild && rule == 'start') {
         ruleSwitchCases.writeln('      case $escapedRule: return def.build();');
       } else {
         ruleSwitchCases.writeln(
-          '      case $escapedRule: return def.buildFrom(_pp.ref0(def.$rule));',
+          '      case $escapedRule: return def.buildFrom(_pp.ref0(def.$rule), labeled: true);',
         );
       }
     }
     for (final field in publicFieldRuleNames) {
       final escapedField = _dartSingleQuoted(field);
-      if (useResolveWithLabels) {
+      if (isImplicitClassTarget) {
         ruleSwitchCases.writeln(
-          '      case $escapedField: return _resolveWithLabels(def.$field, refLabels);',
+          '      case $escapedField: return _pp.resolve(def.$field, labeled: true);',
         );
       } else {
         ruleSwitchCases.writeln(
-          '      case $escapedField: return def.buildFrom(def.$field);',
+          '      case $escapedField: return def.buildFrom(def.$field, labeled: true);',
         );
       }
     }
@@ -762,19 +757,11 @@ String _generateHarnessSource({
       '  _pp.Parser<dynamic> buildParser(String? ruleName) {',
     );
     buildTargetCode.writeln('    final def = _target;');
-    if (useResolveWithLabels) {
-      buildTargetCode.writeln(
-        '    final refLabels = <_pp.Parser<dynamic>, String>{};',
-      );
-      buildTargetCode.write(refLabelsEntries);
-    }
     buildTargetCode.writeln('    if (ruleName == null || ruleName.isEmpty) {');
     if (isImplicitClassTarget) {
       buildTargetCode.writeln('      return $defaultCallExpr;');
-    } else if (!overridesBuild && publicRuleNames.contains('start')) {
-      buildTargetCode.writeln(
-        '      return _resolveWithLabels(_pp.ref0(def.start), refLabels);',
-      );
+    } else if (!overridesBuild) {
+      buildTargetCode.writeln('      return def.build(labeled: true);');
     } else {
       buildTargetCode.writeln('      return def.build();');
     }
@@ -795,7 +782,7 @@ String _generateHarnessSource({
     buildTargetCode.writeln('    final t = _target;');
     buildTargetCode.writeln('    if (t is _pp.Parser<dynamic>) {');
     buildTargetCode.writeln('      try {');
-    buildTargetCode.writeln('        return _pp.resolve(t);');
+    buildTargetCode.writeln('        return _pp.resolve(t, labeled: true);');
     buildTargetCode.writeln('      } on StateError {');
     buildTargetCode.writeln('        return t;');
     buildTargetCode.writeln('      }');
@@ -803,21 +790,13 @@ String _generateHarnessSource({
     if (canDispatchRules) {
       buildTargetCode.writeln('    if (t is $grammarClassName) {');
       buildTargetCode.writeln('      final def = t;');
-      if (useResolveWithLabels) {
-        buildTargetCode.writeln(
-          '      final refLabels = <_pp.Parser<dynamic>, String>{};',
-        );
-        buildTargetCode.write(refLabelsEntries);
-      }
       buildTargetCode.writeln(
         '      if (ruleName == null || ruleName.isEmpty) {',
       );
       if (isImplicitClassTarget) {
         buildTargetCode.writeln('        return $defaultCallExpr;');
-      } else if (!overridesBuild && publicRuleNames.contains('start')) {
-        buildTargetCode.writeln(
-          '        return _resolveWithLabels(_pp.ref0(def.start), refLabels);',
-        );
+      } else if (!overridesBuild) {
+        buildTargetCode.writeln('        return def.build(labeled: true);');
       } else {
         buildTargetCode.writeln('        return def.build();');
       }
@@ -832,7 +811,7 @@ String _generateHarnessSource({
       buildTargetCode.writeln('    }');
     }
     buildTargetCode.writeln('    if (t is _pp.GrammarDefinition<dynamic>) {');
-    buildTargetCode.writeln('      return t.build();');
+    buildTargetCode.writeln('      return t.build(labeled: true);');
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln(
       "    throw StateError('Live target must evaluate to a GrammarDefinition or Parser, got \${t.runtimeType}.');",
@@ -951,119 +930,6 @@ $buildTargetCode
 
 void _ppEmit(Map<String, Object?> payload) {
   _pp_io.stdout.writeln('\$_ppPrefix\${_pp_convert.jsonEncode(payload)}');
-}
-
-// ---------------------------------------------------------------------------
-// Label-preserving ResolvableParser resolver (100% public PetitParser API)
-// ---------------------------------------------------------------------------
-
-void _registerRefLabel<R>(
-  Map<_pp.Parser<dynamic>, String> map,
-  _pp.Parser<R> Function() fn,
-  String label,
-) {
-  map[_pp.ref0<R>(fn)] = label;
-  map[_pp.ref0<dynamic>(fn)] = label;
-  map[_pp.ref0<Object?>(fn)] = label;
-}
-
-_pp.Parser<R> _resolveWithLabels<R>(
-  _pp.Parser<R> root,
-  Map<_pp.Parser<dynamic>, String> refLabels,
-) {
-  final mapping = <_pp.ResolvableParser<dynamic>, _pp.Parser<dynamic>>{};
-  final resolvedRoot = _dereferenceWithLabels<R>(root, mapping, refLabels);
-  final todo = <_pp.Parser<dynamic>>[resolvedRoot];
-  final seen = Set<_pp.Parser<dynamic>>.identity()..add(resolvedRoot);
-  final replacements = <(_pp.Parser<dynamic>, _pp.Parser<dynamic>, _pp.Parser<dynamic>)>[];
-
-  while (todo.isNotEmpty) {
-    final parent = todo.removeLast();
-    for (var child in parent.children) {
-      if (child is _pp.ResolvableParser<dynamic>) {
-        final referenced = child.captureResultGeneric(
-          <T>(_pp.Parser<T> p) => _dereferenceWithLabels<T>(p, mapping, refLabels),
-        );
-        replacements.add((parent, child, referenced));
-        child = referenced;
-      }
-      if (seen.add(child)) {
-        todo.add(child);
-      }
-    }
-  }
-  for (final item in replacements) {
-    item.\$1.replace(item.\$2, item.\$3);
-  }
-  return resolvedRoot;
-}
-
-_pp.Parser<R> _dereferenceWithLabels<R>(
-  _pp.Parser<R> parser,
-  Map<_pp.ResolvableParser<dynamic>, _pp.Parser<dynamic>> mapping,
-  Map<_pp.Parser<dynamic>, String> refLabels,
-) {
-  if (parser is! _pp.ResolvableParser<R>) return parser;
-  final cached = mapping[parser];
-  if (cached != null) return cached as _pp.Parser<R>;
-
-  final references = <_pp.ResolvableParser<R>>[];
-  final seenRefs = <_pp.ResolvableParser<R>>{};
-  var current = parser as _pp.Parser<R>;
-  while (current is _pp.ResolvableParser<R>) {
-    final resolved = mapping[current];
-    if (resolved != null) {
-      current = resolved as _pp.Parser<R>;
-      break;
-    }
-    if (!seenRefs.add(current)) {
-      throw StateError('Recursive references detected: \$seenRefs');
-    }
-    references.add(current);
-    current = current.resolve();
-  }
-
-  var resolved = current;
-  for (var i = references.length - 1; i >= 0; i--) {
-    final ref = references[i];
-    final refLabel = refLabels[ref];
-    if (refLabel != null) {
-      final Object existing = resolved;
-      final alreadyLabeled =
-          existing is _pp.LabeledParser<dynamic> && existing.label == refLabel;
-      if (!alreadyLabeled) {
-        resolved =
-            resolved.captureResultGeneric(
-                  <T>(_pp.Parser<T> p) => p.labeled(refLabel),
-                )
-                as _pp.Parser<R>;
-      }
-    }
-    mapping[ref] = resolved;
-  }
-  return resolved;
-}
-
-// ---------------------------------------------------------------------------
-// Label-preserving optimizer wrapper
-// ---------------------------------------------------------------------------
-
-final class _KeepLabelOptimizeRule extends _pp_ref.OptimizeRule {
-  const _KeepLabelOptimizeRule(this.inner);
-
-  final _pp_ref.OptimizeRule inner;
-
-  @override
-  void run<R>(
-    _pp_ref.Analyzer analyzer,
-    _pp.Parser<R> parser,
-    _pp_ref.ReplaceParser<R> replace,
-  ) {
-    inner.run<R>(analyzer, parser, (source, target) {
-      if (source is _pp.LabeledParser) return;
-      replace(source, target);
-    });
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1298,10 +1164,7 @@ _CompiledLiveTarget _compileLiveTarget(
       root,
       <R>(_pp.Parser<R> p) => p,
     );
-    final rules = <_pp_ref.OptimizeRule>[
-      for (final r in _pp_ref.allOptimizerRules) _KeepLabelOptimizeRule(r),
-    ];
-    cleanRoot = _pp_ref.optimize(cloned, rules: rules);
+    cleanRoot = _pp_ref.optimize(cloned, preserveLabels: true);
   }
 
   final analyzer = _pp_ref.Analyzer(cleanRoot);
@@ -1458,7 +1321,11 @@ Map<String, Object?> _computeLiveReflection(
     if (analyzer.cycleSet(p).isNotEmpty) cyclicNodes++;
   }
 
-  final issues = _pp_ref.linter(root, excludedTypes: const {});
+  final issues = _pp_ref.linter(
+    root,
+    analyzer: analyzer,
+    excludedTypes: const {},
+  );
   issues.sort((a, b) => b.type.index.compareTo(a.type.index));
 
   return <String, Object?>{

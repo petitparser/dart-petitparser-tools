@@ -41,56 +41,41 @@ String _stripStyleBlocks(String svg) =>
     svg.replaceAll(RegExp(r'<style>[\s\S]*?</style>'), '');
 
 void main() {
-  group('FastRemoveDuplicate & DuplicateParserBucketIndex', () {
-    test(
-      'produces identical deduplicated graph to upstream RemoveDuplicate',
-      () {
-        Parser<dynamic> buildGrammar() => [
-          seq3(char('a'), digit().plusString(), char('b')),
-          seq3(char('a'), digit().plusString(), char('c')),
-          seq2(string('hello', message: 'hi'), whitespace().star()),
-          seq2(string('hello', message: 'hi'), whitespace().star()),
-          char('z').flatten(message: 'z'),
-          char('z').flatten(message: 'z'),
-        ].toChoiceParser();
+  group('Upstream RemoveDuplicateOptimizerRule & Analyzer.equalParsers', () {
+    test('deduplicates identical subtrees cleanly', () {
+      final root = [
+        seq3(char('a'), digit().plusString(), char('b')),
+        seq3(char('a'), digit().plusString(), char('c')),
+        seq2(string('hello', message: 'hi'), whitespace().star()),
+        seq2(string('hello', message: 'hi'), whitespace().star()),
+        char('z').flatten(message: 'z'),
+        char('z').flatten(message: 'z'),
+      ].toChoiceParser();
 
-        final fastRoot = buildGrammar();
-        final baselineRoot = buildGrammar();
-
-        final fastOptimized = optimize(
-          fastRoot,
-          rules: const [FastRemoveDuplicate()],
-        );
-        final baselineRemoveDup = allOptimizerRules.firstWhere((r) {
-          final probe = seq2(char('a'), char('a'));
-          var replaced = false;
-          final _ = optimize(
-            probe,
-            rules: [r],
-            callback: (_, _) => replaced = true,
-          );
-          return replaced;
-        });
-        final baselineOptimized = optimize(
-          baselineRoot,
-          rules: [baselineRemoveDup],
-        );
-
-        check(allParser(fastOptimized).length)
-            .equals(allParser(baselineOptimized).length);
-        check(fastOptimized.isEqualTo(baselineOptimized)).isTrue;
-      },
-    );
+      final beforeCount = allParser(root).length;
+      final optimized = optimize(
+        root,
+        rules: const [RemoveDuplicateOptimizerRule()],
+      );
+      check(allParser(optimized).length).isLessThan(beforeCount);
+    });
 
     test('never merges distinct OpaqueParser instances', () {
       final a = OpaqueParser(description: 'x');
       final b = OpaqueParser(description: 'x');
       final root = seq2(a, b);
-      final groups = DuplicateParserBucketIndex.forAnalyzer(Analyzer(root))
-          .duplicateGroups();
-      check(groups).isEmpty;
+      final analyzer = Analyzer(root);
+      check(analyzer.equalParsers(a).toList())
+        ..length.equals(1)
+        ..first.identicalTo(a);
+      check(analyzer.equalParsers(b).toList())
+        ..length.equals(1)
+        ..first.identicalTo(b);
 
-      final optimized = optimize(root, rules: const [FastRemoveDuplicate()]);
+      final optimized = optimize(
+        root,
+        rules: const [RemoveDuplicateOptimizerRule()],
+      );
       check(allParser(optimized).length).equals(3);
     });
 
@@ -105,10 +90,12 @@ void main() {
       ];
       final root = branches.toChoiceParser();
       final sw = Stopwatch()..start();
-      final groups = DuplicateParserBucketIndex.forAnalyzer(Analyzer(root))
-          .duplicateGroups();
+      final analyzer = Analyzer(root);
+      final hasDuplicate = analyzer.parsers.any(
+        (p) => analyzer.equalParsers(p).length > 1,
+      );
       sw.stop();
-      check(groups).isNotEmpty;
+      check(hasDuplicate).isTrue;
       check(sw.elapsedMilliseconds).isLessThan(1000);
     });
   });

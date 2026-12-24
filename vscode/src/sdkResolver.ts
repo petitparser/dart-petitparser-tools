@@ -3,6 +3,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
+import { isMap, parseDocument, stringify } from 'yaml';
 
 import { compareSemver, parseDartVersion } from './onboardingCore';
 
@@ -508,6 +509,7 @@ async function ensureBundledServerPackageConfig(options: {
     fs.mkdirSync(envDir, { recursive: true });
     const normalizedPkgPath = path.resolve(options.packageDir).replace(/\\/g, '/');
     const sdkConstraint = readSdkConstraint(options.packageDir) ?? '^3.14.0';
+    const overridesYaml = readDependencyOverridesYaml(options.packageDir);
     const syntheticPubspec = [
       'name: petitparser_tools_runtime_env',
       'publish_to: none',
@@ -516,6 +518,7 @@ async function ensureBundledServerPackageConfig(options: {
       'dependencies:',
       '  petitparser_tools:',
       `    path: ${JSON.stringify(normalizedPkgPath)}`,
+      ...(overridesYaml ? [overridesYaml] : []),
       '',
     ].join('\n');
     fs.writeFileSync(path.join(envDir, 'pubspec.yaml'), syntheticPubspec, 'utf8');
@@ -563,6 +566,40 @@ function readSdkConstraint(packageDir: string): string | null {
     const pubspec = fs.readFileSync(path.join(packageDir, 'pubspec.yaml'), 'utf8');
     const match = pubspec.match(/^\s*sdk:\s*['"]?([^'"\n#]+)['"]?/m);
     return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function readDependencyOverridesYaml(packageDir: string): string | null {
+  try {
+    const raw = fs.readFileSync(path.join(packageDir, 'pubspec.yaml'), 'utf8');
+    const doc = parseDocument(raw);
+    if (!isMap(doc.contents) || !doc.contents.has('dependency_overrides')) {
+      return null;
+    }
+    const parsed = doc.toJS() as Record<string, unknown>;
+    const rawOverrides = parsed['dependency_overrides'];
+    if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) {
+      return null;
+    }
+    const overrides = rawOverrides as Record<string, unknown>;
+    const keys = Object.keys(overrides);
+    if (keys.length === 0) return null;
+    const normalized: Record<string, unknown> = {};
+    for (const key of keys) {
+      const value = overrides[key];
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const entry = { ...(value as Record<string, unknown>) };
+        if (typeof entry['path'] === 'string' && !path.isAbsolute(entry['path'])) {
+          entry['path'] = path.resolve(packageDir, entry['path']).replace(/\\/g, '/');
+        }
+        normalized[key] = entry;
+      } else {
+        normalized[key] = value;
+      }
+    }
+    return stringify({ dependency_overrides: normalized }).trimEnd();
   } catch {
     return null;
   }

@@ -1,7 +1,6 @@
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 
-import 'fast_duplicate.dart';
 import 'opaque_parser.dart';
 import 'parser_origin_map.dart';
 import 'symbolic_evaluator.dart';
@@ -222,40 +221,16 @@ final class GrammarGraphAnalysis {
   }
 }
 
-/// Thin structured Tier 2 correctness checks built directly over
-/// `package:petitparser`'s [Analyzer].
-///
-/// ## Why thin structured checks instead of calling `linter()` directly?
-///
-/// As of `package:petitparser` `7.3.0`, `LinterIssue` in
-/// `package:petitparser/src/reflection/linter.dart` only exposes
-/// `(rule, parser, description)` where branch indices, cycle hops, and related
-/// parsers are interpolated into human-readable English strings. To attach
-/// exact AST spans and clickable multi-location `contextMessages` (for example,
-/// highlighting shadowed choice branch `j` with a context link to earlier
-/// branch `i`, or listing every parser hop in a `left_recursion` cycle)
-/// without brittle regex parsing of `description`, this class runs thin
-/// structured checks directly against a single shared `Analyzer` instance per
-/// graph.
-///
-/// ## How to update when `package:petitparser` adds structured `LinterIssue` metadata
-///
-/// Once upstream `package:petitparser` exposes structured fields on
-/// `LinterIssue` (such as `relatedParsers`, choice branch indices, and cycle
-/// members) and exports them from `package:petitparser/reflection.dart`:
-///
-/// 1. Raise the `petitparser` dependency constraint in `pubspec.yaml`.
-/// 2. Replace the per-rule body methods below (`_checkLeftRecursion`,
-///    `_checkShadowedChoice`, `_checkRepeatedChoice`, `_checkUnreachableChoice`,
-///    etc.) with thin adapters that invoke each `LinterRule.run(analyzer, ...)`
-///    directly and translate the upstream structured fields into [GraphIssue].
-/// 3. Keep [GraphIssue], [GraphIssueKind], and [GraphRelatedLocation] unchanged
-///    so the analyzer plugin and IDE server require no downstream changes.
+/// Structured Tier 2 graph warnings and lints adapting exported
+/// `package:petitparser/reflection.dart` [LinterRule]s onto exact AST spans,
+/// clickable `contextMessages`, and static-evaluator guards
+/// (`isSynthetic`, `isRuleWrapper`, `isParameterDerived`, `hasCustomMessage`).
 abstract final class GraphCorrectnessLinter {
   /// Minimum local structural node count (excluding synthetic adapters and
   /// counting each parser reference boundary as 1 node) required for
   /// `duplicate_parser` to report a duplicate subtree.
-  static const int minDuplicateParserSubtreeSize = 4;
+  static const int minDuplicateParserSubtreeSize =
+      DuplicateParserLinterRule.defaultMinSubtreeSize;
 
   /// Runs all default-on correctness graph warnings (11 rules, including
   /// `unused_parser`) over [evaluation], returning deduplicated
@@ -564,6 +539,7 @@ abstract final class GraphCorrectnessLinter {
       );
       _checkUnresolvedSettable(
         parser,
+        analyzer: analyzer,
         origins: origins,
         owningRule: owner,
         emittedUnresolved: emittedUnresolved,
@@ -572,6 +548,7 @@ abstract final class GraphCorrectnessLinter {
       if (checkUnnecessaryResolvable) {
         _checkUnnecessaryResolvable(
           parser,
+          analyzer: analyzer,
           origins: origins,
           ignoredResolvables: ignoredUnnecessaryResolvables,
           rootSpan: rootSpan,
@@ -617,110 +594,111 @@ abstract final class GraphCorrectnessLinter {
     required List<Set<Parser<dynamic>>> reportedCycles,
     required List<GraphIssue> output,
   }) {
-    final cycle = analyzer.cycleSet(parser).toList(growable: false);
-    if (cycle.isEmpty) return;
-
-    // Deduplicate by SCC member set so each left-recursive cycle emits one
-    // crisp diagnostic with all cycle hops as clickable `contextMessages`.
-    final cycleIdentitySet = Set<Parser<dynamic>>.identity()..addAll(cycle);
-    for (final existing in reportedCycles) {
-      if (existing.length == cycleIdentitySet.length &&
-          existing.every(cycleIdentitySet.contains)) {
-        return;
+    const LeftRecursionLinterRule().run(analyzer, parser, (issue) {
+      final cycle = issue.related;
+      // Deduplicate by SCC member set so each left-recursive cycle emits one
+      // crisp diagnostic with all cycle hops as clickable `contextMessages`.
+      final cycleIdentitySet = Set<Parser<dynamic>>.identity()..addAll(cycle);
+      for (final existing in reportedCycles) {
+        if (existing.length == cycleIdentitySet.length &&
+            existing.every(cycleIdentitySet.contains)) {
+          return;
+        }
       }
-    }
-    reportedCycles.add(cycleIdentitySet);
+      reportedCycles.add(cycleIdentitySet);
 
-    // Prefer labeling the cycle by participating grammar parsers.
-    final cycleRuleWrappers = <LabeledParser<dynamic>>[
-      for (final node in cycle)
-        if (node is LabeledParser && origins.ruleWrappers.contains(node)) node,
-    ];
-
-    if (cycleRuleWrappers.isNotEmpty) {
-      final entryWrapper = cycleRuleWrappers.first;
-      final entryKey = origins.ruleKeyOf(entryWrapper);
-      final primarySpan = origins.spanFor(entryWrapper);
-      final ruleNames = [
-        for (final w in cycleRuleWrappers)
-          origins.ruleKeyOf(w)?.name ?? w.label,
+      // Prefer labeling the cycle by participating grammar parsers.
+      final cycleRuleWrappers = <LabeledParser<dynamic>>[
+        for (final node in cycle)
+          if (node is LabeledParser && origins.ruleWrappers.contains(node))
+            node,
       ];
-      final chainText = [...ruleNames, ruleNames.first].join(' -> ');
 
-      final relatedLocations = <GraphRelatedLocation>[];
-      for (var i = 0; i < cycleRuleWrappers.length; i++) {
-        final wrapper = cycleRuleWrappers[i];
-        final key = origins.ruleKeyOf(wrapper);
-        final span = origins.spanFor(wrapper);
-        if (span == null) continue;
-        final nextName = ruleNames[(i + 1) % ruleNames.length];
-        relatedLocations.add(
-          GraphRelatedLocation(
-            span: span,
+      if (cycleRuleWrappers.isNotEmpty) {
+        final entryWrapper = cycleRuleWrappers.first;
+        final entryKey = origins.ruleKeyOf(entryWrapper);
+        final primarySpan = origins.spanFor(entryWrapper);
+        final ruleNames = [
+          for (final w in cycleRuleWrappers)
+            origins.ruleKeyOf(w)?.name ?? w.label,
+        ];
+        final chainText = [...ruleNames, ruleNames.first].join(' -> ');
+
+        final relatedLocations = <GraphRelatedLocation>[];
+        for (var i = 0; i < cycleRuleWrappers.length; i++) {
+          final wrapper = cycleRuleWrappers[i];
+          final key = origins.ruleKeyOf(wrapper);
+          final span = origins.spanFor(wrapper);
+          if (span == null) continue;
+          final nextName = ruleNames[(i + 1) % ruleNames.length];
+          relatedLocations.add(
+            GraphRelatedLocation(
+              span: span,
+              message:
+                  "Cycle step ${i + 1}: parser '${key?.name ?? wrapper.label}' "
+                  "reaches '$nextName' without consuming input.",
+            ),
+          );
+        }
+
+        output.add(
+          GraphIssue(
+            kind: GraphIssueKind.leftRecursion,
+            parser: entryWrapper,
             message:
-                "Cycle step ${i + 1}: parser '${key?.name ?? wrapper.label}' "
-                "reaches '$nextName' without consuming input.",
+                'Left recursion detected ($chainText): parser refers to itself '
+                'without consuming input, causing a stack overflow at runtime.',
+            primarySpan: primarySpan,
+            owningRule: entryKey,
+            relatedParsers: cycleRuleWrappers,
+            relatedLocations: relatedLocations,
           ),
         );
+        return;
+      }
+
+      // Standalone (non-GrammarDefinition) left-recursive cycle (e.g., via
+      // `undefined()` + `.set(...)`).
+      Parser<dynamic> entry = cycle.first;
+      for (final node in cycle) {
+        if (node is SettableParser && origins.spanFor(node) != null) {
+          entry = node;
+          break;
+        }
+        if (origins.spanFor(entry) == null && origins.spanFor(node) != null) {
+          entry = node;
+        }
+      }
+      final primarySpan = origins.spanFor(entry);
+      final seenSpans = <AstSpan>{?primarySpan};
+      final relatedLocations = <GraphRelatedLocation>[];
+      for (final node in cycle) {
+        final span = origins.spanFor(node);
+        if (span != null && seenSpans.add(span)) {
+          relatedLocations.add(
+            GraphRelatedLocation(
+              span: span,
+              message: 'Part of left-recursive cycle without consuming input.',
+            ),
+          );
+        }
       }
 
       output.add(
         GraphIssue(
           kind: GraphIssueKind.leftRecursion,
-          parser: entryWrapper,
+          parser: entry,
           message:
-              'Left recursion detected ($chainText): parser refers to itself '
-              'without consuming input, causing a stack overflow at runtime.',
+              'Left recursion detected: parser directly or indirectly refers '
+              'to itself without consuming input, causing an infinite loop or '
+              'stack overflow at runtime.',
           primarySpan: primarySpan,
-          owningRule: entryKey,
-          relatedParsers: cycleRuleWrappers,
+          owningRule: owningRuleOf(entry),
+          relatedParsers: cycle,
           relatedLocations: relatedLocations,
         ),
       );
-      return;
-    }
-
-    // Standalone (non-GrammarDefinition) left-recursive cycle (e.g., via
-    // `undefined()` + `.set(...)`).
-    Parser<dynamic> entry = cycle.first;
-    for (final node in cycle) {
-      if (node is SettableParser && origins.spanFor(node) != null) {
-        entry = node;
-        break;
-      }
-      if (origins.spanFor(entry) == null && origins.spanFor(node) != null) {
-        entry = node;
-      }
-    }
-    final primarySpan = origins.spanFor(entry);
-    final seenSpans = <AstSpan>{?primarySpan};
-    final relatedLocations = <GraphRelatedLocation>[];
-    for (final node in cycle) {
-      final span = origins.spanFor(node);
-      if (span != null && seenSpans.add(span)) {
-        relatedLocations.add(
-          GraphRelatedLocation(
-            span: span,
-            message: 'Part of left-recursive cycle without consuming input.',
-          ),
-        );
-      }
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.leftRecursion,
-        parser: entry,
-        message:
-            'Left recursion detected: parser directly or indirectly refers to '
-            'itself without consuming input, causing an infinite loop or stack '
-            'overflow at runtime.',
-        primarySpan: primarySpan,
-        owningRule: owningRuleOf(entry),
-        relatedParsers: cycle,
-        relatedLocations: relatedLocations,
-      ),
-    );
+    });
   }
 
   static void _checkNullableRepeater(
@@ -730,123 +708,125 @@ abstract final class GraphCorrectnessLinter {
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is RepeatingParser && analyzer.isNullable(parser.delegate)) {
-      if (parser is SeparatedRepeatingParser &&
-          !analyzer.isNullable(parser.separator)) {
+    const NullableRepeaterLinterRule().run(analyzer, parser, (issue) {
+      if (parser is RepeatingParser) {
+        final primarySpan = origins.findSpanOrDescendant(parser);
+        final relatedLocations = <GraphRelatedLocation>[];
+        final relatedParsers = <Parser<dynamic>>[...issue.related];
+
+        final delegateSpan = origins.childSpanFor(parser, 0);
+        if (delegateSpan != null && delegateSpan != primarySpan) {
+          relatedLocations.add(
+            GraphRelatedLocation(
+              span: delegateSpan,
+              message: 'Repeated parser can match empty input.',
+            ),
+          );
+        }
+        if (parser is SeparatedRepeatingParser) {
+          relatedParsers.add(parser.separator);
+          final sepSpan = origins.childSpanFor(parser, 1);
+          if (sepSpan != null && sepSpan != primarySpan) {
+            relatedLocations.add(
+              GraphRelatedLocation(
+                span: sepSpan,
+                message: 'Separator parser can also match empty input.',
+              ),
+            );
+          }
+        }
+
+        output.add(
+          GraphIssue(
+            kind: GraphIssueKind.nullableRepeater,
+            parser: parser,
+            message: parser is SeparatedRepeatingParser
+                ? 'Separated repeater delegates to a nullable parser with a '
+                      'nullable separator, causing an infinite loop when '
+                      'parsing.'
+                : 'Repeater delegates to a nullable parser, causing an '
+                      'infinite loop when parsing.',
+            primarySpan: primarySpan,
+            owningRule: owningRule,
+            relatedParsers: relatedParsers,
+            relatedLocations: relatedLocations,
+          ),
+        );
         return;
       }
-      final primarySpan = origins.findSpanOrDescendant(parser);
-      final relatedLocations = <GraphRelatedLocation>[];
-      final relatedParsers = <Parser<dynamic>>[parser.delegate];
 
-      final delegateSpan = origins.childSpanFor(parser, 0);
-      if (delegateSpan != null && delegateSpan != primarySpan) {
-        relatedLocations.add(
-          GraphRelatedLocation(
-            span: delegateSpan,
-            message: 'Repeated parser can match empty input.',
+      if (parser is TrimmingParser) {
+        final primarySpan = origins.findSpanOrDescendant(parser);
+        final relatedLocations = <GraphRelatedLocation>[];
+        final relatedParsers = <Parser<dynamic>>[];
+        final leftNullable = issue.related.any(
+          (p) => identical(p, parser.left),
+        );
+        final rightNullable = issue.related.any(
+          (p) => identical(p, parser.right),
+        );
+        if (leftNullable) {
+          relatedParsers.add(parser.left);
+          final leftSpan = origins.childSpanFor(parser, 1);
+          if (leftSpan != null && leftSpan != primarySpan) {
+            relatedLocations.add(
+              GraphRelatedLocation(
+                span: leftSpan,
+                message: 'Left trimmer can match empty input.',
+              ),
+            );
+          }
+        }
+        if (rightNullable) {
+          relatedParsers.add(parser.right);
+          final rightSpan = origins.childSpanFor(parser, 2);
+          if (rightSpan != null &&
+              rightSpan != primarySpan &&
+              !relatedLocations.any((l) => l.span == rightSpan)) {
+            relatedLocations.add(
+              GraphRelatedLocation(
+                span: rightSpan,
+                message: 'Right trimmer can match empty input.',
+              ),
+            );
+          }
+        }
+
+        output.add(
+          GraphIssue(
+            kind: GraphIssueKind.nullableRepeater,
+            parser: parser,
+            message:
+                'Trimming parser uses a nullable trimmer, causing an infinite '
+                'loop when parsing.',
+            primarySpan: primarySpan,
+            owningRule: owningRule,
+            relatedParsers: relatedParsers,
+            relatedLocations: relatedLocations,
           ),
         );
       }
-      if (parser is SeparatedRepeatingParser) {
-        relatedParsers.add(parser.separator);
-        final sepSpan = origins.childSpanFor(parser, 1);
-        if (sepSpan != null && sepSpan != primarySpan) {
-          relatedLocations.add(
-            GraphRelatedLocation(
-              span: sepSpan,
-              message: 'Separator parser can also match empty input.',
-            ),
-          );
-        }
-      }
-
-      output.add(
-        GraphIssue(
-          kind: GraphIssueKind.nullableRepeater,
-          parser: parser,
-          message: parser is SeparatedRepeatingParser
-              ? 'Separated repeater delegates to a nullable parser with a '
-                    'nullable separator, causing an infinite loop when parsing.'
-              : 'Repeater delegates to a nullable parser, causing an infinite '
-                    'loop when parsing.',
-          primarySpan: primarySpan,
-          owningRule: owningRule,
-          relatedParsers: relatedParsers,
-          relatedLocations: relatedLocations,
-        ),
-      );
-      return;
-    }
-
-    if (parser is TrimmingParser) {
-      final leftNullable = analyzer.isNullable(parser.left);
-      final rightNullable = analyzer.isNullable(parser.right);
-      if (!leftNullable && !rightNullable) return;
-
-      final primarySpan = origins.findSpanOrDescendant(parser);
-      final relatedLocations = <GraphRelatedLocation>[];
-      final relatedParsers = <Parser<dynamic>>[];
-      if (leftNullable) {
-        relatedParsers.add(parser.left);
-        final leftSpan = origins.childSpanFor(parser, 1);
-        if (leftSpan != null && leftSpan != primarySpan) {
-          relatedLocations.add(
-            GraphRelatedLocation(
-              span: leftSpan,
-              message: 'Left trimmer can match empty input.',
-            ),
-          );
-        }
-      }
-      if (rightNullable) {
-        relatedParsers.add(parser.right);
-        final rightSpan = origins.childSpanFor(parser, 2);
-        if (rightSpan != null &&
-            rightSpan != primarySpan &&
-            !relatedLocations.any((l) => l.span == rightSpan)) {
-          relatedLocations.add(
-            GraphRelatedLocation(
-              span: rightSpan,
-              message: 'Right trimmer can match empty input.',
-            ),
-          );
-        }
-      }
-
-      output.add(
-        GraphIssue(
-          kind: GraphIssueKind.nullableRepeater,
-          parser: parser,
-          message:
-              'Trimming parser uses a nullable trimmer, causing an infinite '
-              'loop when parsing.',
-          primarySpan: primarySpan,
-          owningRule: owningRule,
-          relatedParsers: relatedParsers,
-          relatedLocations: relatedLocations,
-        ),
-      );
-    }
+    });
   }
 
   static void _checkUnresolvedSettable(
     Parser<dynamic> parser, {
+    required Analyzer analyzer,
     required ParserOriginMap origins,
     required RuleKey? owningRule,
     required Set<Parser<dynamic>> emittedUnresolved,
     required List<GraphIssue> output,
   }) {
-    if (parser is SettableParser &&
-        parser.delegate is FailureParser &&
-        emittedUnresolved.add(parser)) {
-      _emitUnresolvedSettable(
-        parser,
-        origins: origins,
-        owningRule: owningRule,
-        output: output,
-      );
-    }
+    const UnresolvedSettableLinterRule().run(analyzer, parser, (_) {
+      if (parser is SettableParser && emittedUnresolved.add(parser)) {
+        _emitUnresolvedSettable(
+          parser,
+          origins: origins,
+          owningRule: owningRule,
+          output: output,
+        );
+      }
+    });
   }
 
   static void _emitUnresolvedSettable(
@@ -870,40 +850,42 @@ abstract final class GraphCorrectnessLinter {
 
   static void _checkUnnecessaryResolvable(
     Parser<dynamic> parser, {
+    required Analyzer analyzer,
     required ParserOriginMap origins,
     required Set<ResolvableParser<dynamic>> ignoredResolvables,
     required AstSpan? rootSpan,
     required List<GraphIssue> output,
   }) {
-    if (parser is! ResolvableParser) return;
     if (ignoredResolvables.contains(parser)) return;
     // Do not stack `unnecessary_resolvable` on top of `unresolved_settable` for
     // an unset `undefined()` parser.
     if (parser is SettableParser && parser.delegate is FailureParser) return;
 
-    final primarySpan = origins.spanFor(parser) ?? rootSpan;
-    final relatedLocations = <GraphRelatedLocation>[];
-    if (rootSpan != null && rootSpan != primarySpan) {
-      relatedLocations.add(
-        GraphRelatedLocation(
-          span: rootSpan,
-          message: 'Built parser root does not call `resolve(...)`.',
+    const UnnecessaryResolvableLinterRule().run(analyzer, parser, (_) {
+      final primarySpan = origins.spanFor(parser) ?? rootSpan;
+      final relatedLocations = <GraphRelatedLocation>[];
+      if (rootSpan != null && rootSpan != primarySpan) {
+        relatedLocations.add(
+          GraphRelatedLocation(
+            span: rootSpan,
+            message: 'Built parser root does not call `resolve(...)`.',
+          ),
+        );
+      }
+
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.unnecessaryResolvable,
+          parser: parser,
+          message:
+              'Resolvable parser left unresolved in a standalone parser graph; '
+              'wrap the built parser with `resolve(...)` to eliminate dispatch '
+              'indirection.',
+          primarySpan: primarySpan,
+          relatedLocations: relatedLocations,
         ),
       );
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.unnecessaryResolvable,
-        parser: parser,
-        message:
-            'Resolvable parser left unresolved in a standalone parser graph; '
-            'wrap the built parser with `resolve(...)` to eliminate dispatch '
-            'indirection.',
-        primarySpan: primarySpan,
-        relatedLocations: relatedLocations,
-      ),
-    );
+    });
   }
 
   static void _checkChoiceRules(
@@ -917,25 +899,26 @@ abstract final class GraphCorrectnessLinter {
     final children = parser.children;
     if (children.length < 2) return;
 
-    // 1. `unreachable_choice`: first nullable branch `i < children.length - 1`
-    // renders all subsequent branches `j > i` unreachable.
+    // 1. `unreachable_choice`: capture only the first nullable branch `i`
+    // which renders all subsequent branches `j > i` unreachable.
     int? firstNullableIndex;
-    for (var i = 0; i < children.length - 1; i++) {
-      if (analyzer.isNullable(children[i])) {
-        firstNullableIndex = i;
-        break;
-      }
-    }
+    Parser<dynamic>? nullableBranch;
+    const UnreachableChoiceLinterRule().run(analyzer, parser, (issue) {
+      if (firstNullableIndex != null || issue.indexes.isEmpty) return;
+      firstNullableIndex = issue.indexes.first;
+      nullableBranch = issue.related.first;
+    });
 
-    if (firstNullableIndex != null) {
-      final nullableBranch = children[firstNullableIndex];
-      final nullableSpan = origins.childSpanFor(parser, firstNullableIndex);
+    if (firstNullableIndex != null && nullableBranch != null) {
+      final nullableIdx = firstNullableIndex!;
+      final nullableChild = nullableBranch!;
+      final nullableSpan = origins.childSpanFor(parser, nullableIdx);
       final choiceSpan = origins.spanFor(parser);
 
       // Report each dead branch when distinct child spans exist; otherwise
       // report once on the ChoiceParser itself.
       var reportedPerBranch = false;
-      for (var j = firstNullableIndex + 1; j < children.length; j++) {
+      for (var j = nullableIdx + 1; j < children.length; j++) {
         final deadSpan =
             origins.childOrigins[parser]?[j] ??
             origins.findSpanOrDescendant(children[j]);
@@ -947,17 +930,17 @@ abstract final class GraphCorrectnessLinter {
               parser: parser,
               message:
                   'Unreachable choice branch at index $j: earlier branch '
-                  '$firstNullableIndex can match empty input, so this branch '
+                  '$nullableIdx can match empty input, so this branch '
                   'can never be reached.',
               primarySpan: deadSpan,
               owningRule: owningRule,
               primaryChildIndex: j,
-              relatedParsers: [nullableBranch],
+              relatedParsers: [nullableChild],
               relatedLocations: [
                 if (nullableSpan != null && nullableSpan != deadSpan)
                   GraphRelatedLocation(
                     span: nullableSpan,
-                    message: 'Earlier branch $firstNullableIndex is nullable.',
+                    message: 'Earlier branch $nullableIdx is nullable.',
                   ),
               ],
             ),
@@ -970,17 +953,17 @@ abstract final class GraphCorrectnessLinter {
             kind: GraphIssueKind.unreachableChoice,
             parser: parser,
             message:
-                'Choice branch at index $firstNullableIndex is nullable, '
+                'Choice branch at index $nullableIdx is nullable, '
                 'making all subsequent branches unreachable.',
             primarySpan: choiceSpan,
             owningRule: owningRule,
-            primaryChildIndex: firstNullableIndex,
-            relatedParsers: [nullableBranch],
+            primaryChildIndex: nullableIdx,
+            relatedParsers: [nullableChild],
             relatedLocations: [
               if (nullableSpan != null && nullableSpan != choiceSpan)
                 GraphRelatedLocation(
                   span: nullableSpan,
-                  message: 'Nullable branch at index $firstNullableIndex.',
+                  message: 'Nullable branch at index $nullableIdx.',
                 ),
             ],
           ),
@@ -992,80 +975,99 @@ abstract final class GraphCorrectnessLinter {
     // be reached (before/up to `firstNullableIndex`).
     final activeLimit = firstNullableIndex == null
         ? children.length
-        : firstNullableIndex + 1;
+        : firstNullableIndex! + 1;
+    if (activeLimit < 2) return;
 
+    final activeRaw = children.sublist(0, activeLimit);
     final unwrapped = [
-      for (var i = 0; i < activeLimit; i++)
-        origins.unwrapRuleWrappers(children[i]),
+      for (final child in activeRaw) origins.unwrapRuleWrappers(child),
     ];
+    final hasWrappedBranch = [
+      for (var i = 0; i < activeLimit; i++)
+        !identical(activeRaw[i], unwrapped[i]),
+    ].any((w) => w);
+    final activeUnwrapped = ChoiceParser<dynamic>(unwrapped);
+    final unwrappedAnalyzer = hasWrappedBranch
+        ? Analyzer(activeUnwrapped)
+        : analyzer;
 
     final reportedDuplicate = <int>{};
     final reportedShadowed = <int>{};
 
-    // 2. `repeated_choice` and 3. `shadowed_choice`.
-    for (var i = 0; i < activeLimit; i++) {
-      final firstRaw = children[i];
-      final first = unwrapped[i];
-      final firstNullable = analyzer.isNullable(firstRaw);
+    // 2. `repeated_choice`.
+    const RepeatedChoiceLinterRule().run(unwrappedAnalyzer, activeUnwrapped, (
+      issue,
+    ) {
+      if (issue.indexes.length < 2) return;
+      final i = issue.indexes[0];
+      final j = issue.indexes[1];
+      if (!reportedDuplicate.add(j)) return;
       final firstSpan = origins.childSpanFor(parser, i);
-
-      for (var j = i + 1; j < activeLimit; j++) {
-        final second = unwrapped[j];
-        final secondSpan = origins.childSpanFor(parser, j);
-
-        if (first.isEqualTo(second)) {
-          if (reportedDuplicate.add(j)) {
-            output.add(
-              GraphIssue(
-                kind: GraphIssueKind.repeatedChoice,
-                parser: parser,
-                message:
-                    'Duplicate choice branch at index $j is identical to '
-                    'earlier branch $i and can never succeed.',
-                primarySpan: secondSpan,
-                owningRule: owningRule,
-                primaryChildIndex: j,
-                relatedParsers: [firstRaw],
-                relatedLocations: [
-                  if (firstSpan != null && firstSpan != secondSpan)
-                    GraphRelatedLocation(
-                      span: firstSpan,
-                      message: 'First occurrence at branch index $i.',
-                    ),
-                ],
+      final secondSpan = origins.childSpanFor(parser, j);
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.repeatedChoice,
+          parser: parser,
+          message:
+              'Duplicate choice branch at index $j is identical to '
+              'earlier branch $i and can never succeed.',
+          primarySpan: secondSpan,
+          owningRule: owningRule,
+          primaryChildIndex: j,
+          relatedParsers: [children[i]],
+          relatedLocations: [
+            if (firstSpan != null && firstSpan != secondSpan)
+              GraphRelatedLocation(
+                span: firstSpan,
+                message: 'First occurrence at branch index $i.',
               ),
-            );
-          }
-          continue;
-        }
+          ],
+        ),
+      );
+    });
 
-        if (!firstNullable &&
-            !reportedDuplicate.contains(j) &&
-            !reportedShadowed.contains(j) &&
-            _isShadowed(first, second, origins)) {
-          reportedShadowed.add(j);
-          output.add(
-            GraphIssue(
-              kind: GraphIssueKind.shadowedChoice,
-              parser: parser,
-              message:
-                  'Choice branch at index $j is shadowed by earlier branch $i '
-                  'and can never match; reorder the more specific branch first.',
-              primarySpan: secondSpan,
-              owningRule: owningRule,
-              primaryChildIndex: j,
-              relatedParsers: [firstRaw],
-              relatedLocations: [
-                if (firstSpan != null && firstSpan != secondSpan)
-                  GraphRelatedLocation(
-                    span: firstSpan,
-                    message: 'Earlier branch $i shadows this branch.',
-                  ),
-              ],
-            ),
-          );
-        }
-      }
+    // 3. `shadowed_choice`.
+    void emitShadowed(LinterIssue issue) {
+      if (issue.indexes.length < 2) return;
+      final i = issue.indexes[0];
+      final j = issue.indexes[1];
+      if (reportedDuplicate.contains(j) || !reportedShadowed.add(j)) return;
+      final firstSpan = origins.childSpanFor(parser, i);
+      final secondSpan = origins.childSpanFor(parser, j);
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.shadowedChoice,
+          parser: parser,
+          message:
+              'Choice branch at index $j is shadowed by earlier branch $i '
+              'and can never match; reorder the more specific branch first.',
+          primarySpan: secondSpan,
+          owningRule: owningRule,
+          primaryChildIndex: j,
+          relatedParsers: [children[i]],
+          relatedLocations: [
+            if (firstSpan != null && firstSpan != secondSpan)
+              GraphRelatedLocation(
+                span: firstSpan,
+                message: 'Earlier branch $i shadows this branch.',
+              ),
+          ],
+        ),
+      );
+    }
+
+    const ShadowedChoiceLinterRule().run(
+      unwrappedAnalyzer,
+      activeUnwrapped,
+      emitShadowed,
+    );
+    if (hasWrappedBranch) {
+      final activeRawChoice = ChoiceParser<dynamic>(activeRaw);
+      const ShadowedChoiceLinterRule().run(
+        Analyzer(activeRawChoice),
+        activeRawChoice,
+        emitShadowed,
+      );
     }
   }
 
@@ -1076,35 +1078,35 @@ abstract final class GraphCorrectnessLinter {
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! LimitedRepeatingParser) return;
-    if (!analyzer.isNullable(parser.limit)) return;
+    const NullableLimitLinterRule().run(analyzer, parser, (issue) {
+      final limitSpan = origins.childSpanFor(parser, 1);
+      final repeaterSpan = origins.spanFor(parser);
+      final relatedLocations = <GraphRelatedLocation>[];
+      if (repeaterSpan != null && repeaterSpan != limitSpan) {
+        relatedLocations.add(
+          GraphRelatedLocation(
+            span: repeaterSpan,
+            message:
+                'Limited repeater terminates immediately on nullable limit.',
+          ),
+        );
+      }
 
-    final limitSpan = origins.childSpanFor(parser, 1);
-    final repeaterSpan = origins.spanFor(parser);
-    final relatedLocations = <GraphRelatedLocation>[];
-    if (repeaterSpan != null && repeaterSpan != limitSpan) {
-      relatedLocations.add(
-        GraphRelatedLocation(
-          span: repeaterSpan,
-          message: 'Limited repeater terminates immediately on nullable limit.',
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.nullableLimit,
+          parser: parser,
+          message:
+              'Limited repeating parser has a nullable limit that matches '
+              'immediately without consuming elements.',
+          primarySpan: limitSpan ?? repeaterSpan,
+          owningRule: owningRule,
+          primaryChildIndex: 1,
+          relatedParsers: issue.related,
+          relatedLocations: relatedLocations,
         ),
       );
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.nullableLimit,
-        parser: parser,
-        message:
-            'Limited repeating parser has a nullable limit that matches '
-            'immediately without consuming elements.',
-        primarySpan: limitSpan ?? repeaterSpan,
-        owningRule: owningRule,
-        primaryChildIndex: 1,
-        relatedParsers: [parser.limit],
-        relatedLocations: relatedLocations,
-      ),
-    );
+    });
   }
 
   static void _checkNullableLookahead(
@@ -1114,45 +1116,36 @@ abstract final class GraphCorrectnessLinter {
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    final bool isPositive;
-    final Parser<dynamic> delegate;
-    if (parser is AndParser && analyzer.isNullable(parser.delegate)) {
-      isPositive = true;
-      delegate = parser.delegate;
-    } else if (parser is NotParser && analyzer.isNullable(parser.delegate)) {
-      isPositive = false;
-      delegate = parser.delegate;
-    } else {
-      return;
-    }
+    const NullableLookaheadLinterRule().run(analyzer, parser, (issue) {
+      final isPositive = parser is AndParser;
+      final primarySpan = origins.findSpanOrDescendant(parser);
+      final delegateSpan = origins.childSpanFor(parser, 0);
+      final relatedLocations = <GraphRelatedLocation>[];
+      if (delegateSpan != null && delegateSpan != primarySpan) {
+        relatedLocations.add(
+          GraphRelatedLocation(
+            span: delegateSpan,
+            message: 'Lookahead target can match empty input.',
+          ),
+        );
+      }
 
-    final primarySpan = origins.findSpanOrDescendant(parser);
-    final delegateSpan = origins.childSpanFor(parser, 0);
-    final relatedLocations = <GraphRelatedLocation>[];
-    if (delegateSpan != null && delegateSpan != primarySpan) {
-      relatedLocations.add(
-        GraphRelatedLocation(
-          span: delegateSpan,
-          message: 'Lookahead target can match empty input.',
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.nullableLookahead,
+          parser: parser,
+          message: isPositive
+              ? 'Positive lookahead (`.and()`) delegating to a nullable parser '
+                    'always succeeds.'
+              : 'Negative lookahead (`.not()`) delegating to a nullable parser '
+                    'always fails.',
+          primarySpan: primarySpan,
+          owningRule: owningRule,
+          relatedParsers: issue.related,
+          relatedLocations: relatedLocations,
         ),
       );
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.nullableLookahead,
-        parser: parser,
-        message: isPositive
-            ? 'Positive lookahead (`.and()`) delegating to a nullable parser '
-                  'always succeeds.'
-            : 'Negative lookahead (`.not()`) delegating to a nullable parser '
-                  'always fails.',
-        primarySpan: primarySpan,
-        owningRule: owningRule,
-        relatedParsers: [delegate],
-        relatedLocations: relatedLocations,
-      ),
-    );
+    });
   }
 
   static void _checkUnreachableOptional(
@@ -1162,34 +1155,33 @@ abstract final class GraphCorrectnessLinter {
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! OptionalParser) return;
-    if (!analyzer.isNullable(parser.delegate)) return;
+    const UnreachableOptionalLinterRule().run(analyzer, parser, (issue) {
+      final primarySpan = origins.findSpanOrDescendant(parser);
+      final delegateSpan = origins.childSpanFor(parser, 0);
+      final relatedLocations = <GraphRelatedLocation>[];
+      if (delegateSpan != null && delegateSpan != primarySpan) {
+        relatedLocations.add(
+          GraphRelatedLocation(
+            span: delegateSpan,
+            message: 'Inner parser is already nullable.',
+          ),
+        );
+      }
 
-    final primarySpan = origins.findSpanOrDescendant(parser);
-    final delegateSpan = origins.childSpanFor(parser, 0);
-    final relatedLocations = <GraphRelatedLocation>[];
-    if (delegateSpan != null && delegateSpan != primarySpan) {
-      relatedLocations.add(
-        GraphRelatedLocation(
-          span: delegateSpan,
-          message: 'Inner parser is already nullable.',
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.unreachableOptional,
+          parser: parser,
+          message:
+              'Optional parser wraps an already-nullable parser that never '
+              'fails, making the optional wrapper redundant.',
+          primarySpan: primarySpan,
+          owningRule: owningRule,
+          relatedParsers: issue.related,
+          relatedLocations: relatedLocations,
         ),
       );
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.unreachableOptional,
-        parser: parser,
-        message:
-            'Optional parser wraps an already-nullable parser that never '
-            'fails, making the optional wrapper redundant.',
-        primarySpan: primarySpan,
-        owningRule: owningRule,
-        relatedParsers: [parser.delegate],
-        relatedLocations: relatedLocations,
-      ),
-    );
+    });
   }
 
   static void _checkUnusedParsers(
@@ -1263,18 +1255,21 @@ abstract final class GraphCorrectnessLinter {
       final owner = owningRuleOf(parser);
 
       _checkUnnecessaryFlatten(
+        analyzer,
         parser,
         origins: origins,
         owningRule: owner,
         output: output,
       );
       _checkNestedChoice(
+        analyzer,
         parser,
         origins: origins,
         owningRule: owner,
         output: output,
       );
       _checkUnmergedCharacterChoice(
+        analyzer,
         parser,
         origins: origins,
         owningRule: owner,
@@ -1287,6 +1282,7 @@ abstract final class GraphCorrectnessLinter {
         output: output,
       );
       _checkUnusedResult(
+        analyzer,
         parser,
         origins: origins,
         owningRule: owner,
@@ -1302,169 +1298,150 @@ abstract final class GraphCorrectnessLinter {
   }
 
   static void _checkUnnecessaryFlatten(
+    Analyzer analyzer,
     Parser<dynamic> parser, {
     required ParserOriginMap origins,
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! FlattenParser ||
-        parser.message != null ||
-        origins.hasCustomMessage(parser)) {
-      return;
-    }
-    // Do not unwrap parser reference boundaries (`ref0`..`ref9`) or inspect
-    // delegates passed in via formal parameters of reusable helpers.
-    final delegate = parser.delegate;
-    if (origins.isRuleWrapper(delegate) ||
-        origins.isParameterDerived(delegate) ||
-        delegate is OpaqueParser) {
-      return;
-    }
-    if (delegate is! CharacterParser &&
-        delegate is! FlattenParser &&
-        delegate is! NewlineParser &&
-        delegate is! PredicateParser &&
-        delegate is! StringParser &&
-        delegate is! RepeatingCharacterParser) {
+    if (origins.hasCustomMessage(parser)) return;
+    if (parser is FlattenParser &&
+        origins.isParameterDerived(parser.delegate)) {
       return;
     }
 
-    final primarySpan = origins.findSpanOrDescendant(parser);
-    final delegateSpan = origins.findSpanOrDescendant(delegate);
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.unnecessaryFlatten,
-        parser: parser,
-        message:
-            'Redundant `.flatten()`: inner parser already returns the matched '
-            'input string.',
-        primarySpan: primarySpan,
-        owningRule: owningRule,
-        relatedParsers: [delegate],
-        relatedLocations: [
-          if (delegateSpan != null && delegateSpan != primarySpan)
-            GraphRelatedLocation(
-              span: delegateSpan,
-              message:
-                  'Inner parser already returns the accepted input string.',
-            ),
-        ],
-      ),
-    );
+    const UnnecessaryFlattenLinterRule().run(analyzer, parser, (issue) {
+      final delegate = issue.related.first;
+      if (delegate is OpaqueParser) return;
+      final primarySpan = origins.findSpanOrDescendant(parser);
+      final delegateSpan = origins.findSpanOrDescendant(delegate);
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.unnecessaryFlatten,
+          parser: parser,
+          message:
+              'Redundant `.flatten()`: inner parser already returns the '
+              'matched input string.',
+          primarySpan: primarySpan,
+          owningRule: owningRule,
+          relatedParsers: [delegate],
+          relatedLocations: [
+            if (delegateSpan != null && delegateSpan != primarySpan)
+              GraphRelatedLocation(
+                span: delegateSpan,
+                message:
+                    'Inner parser already returns the accepted input string.',
+              ),
+          ],
+        ),
+      );
+    });
   }
 
   static void _checkNestedChoice(
+    Analyzer analyzer,
     Parser<dynamic> parser, {
     required ParserOriginMap origins,
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! ChoiceParser) return;
-    final parentSpan = origins.spanFor(parser);
-    for (var i = 0; i < parser.children.length; i++) {
-      final child = parser.children[i];
-      // Do not unwrap `ruleWrappers` so `ref0(otherChoice)` is never flagged,
-      // and require matching `failureJoiner` so incompatible choices are never
-      // falsely flattened.
-      if (child is ChoiceParser &&
-          parser.failureJoiner == child.failureJoiner) {
-        final childSpan = origins.childSpanFor(parser, i);
-        output.add(
-          GraphIssue(
-            kind: GraphIssueKind.nestedChoice,
-            parser: parser,
-            message:
-                'Nested choice at branch index $i with matching failure joiner '
-                'adds avoidable dispatch overhead; flatten its alternatives '
-                'into the enclosing choice.',
-            primarySpan: childSpan,
-            owningRule: owningRule,
-            primaryChildIndex: i,
-            relatedParsers: [child],
-            relatedLocations: [
-              if (parentSpan != null && parentSpan != childSpan)
-                GraphRelatedLocation(
-                  span: parentSpan,
-                  message: 'Enclosing choice with compatible failure joiner.',
-                ),
-            ],
-          ),
-        );
-      }
-    }
+    const NestedChoiceLinterRule().run(analyzer, parser, (issue) {
+      final i = issue.indexes.single;
+      final child = issue.related.single;
+      final parentSpan = origins.spanFor(parser);
+      final childSpan = origins.childSpanFor(parser, i);
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.nestedChoice,
+          parser: parser,
+          message:
+              'Nested choice at branch index $i with matching failure joiner '
+              'adds avoidable dispatch overhead; flatten its alternatives '
+              'into the enclosing choice.',
+          primarySpan: childSpan,
+          owningRule: owningRule,
+          primaryChildIndex: i,
+          relatedParsers: [child],
+          relatedLocations: [
+            if (parentSpan != null && parentSpan != childSpan)
+              GraphRelatedLocation(
+                span: parentSpan,
+                message: 'Enclosing choice with compatible failure joiner.',
+              ),
+          ],
+        ),
+      );
+    });
   }
 
   static void _checkUnmergedCharacterChoice(
+    Analyzer analyzer,
     Parser<dynamic> parser, {
     required ParserOriginMap origins,
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! ChoiceParser) return;
-    if (parser.failureJoiner != selectFirst &&
-        parser.failureJoiner != selectLast &&
-        parser.failureJoiner != selectFarthest) {
-      return;
-    }
-
     final children = parser.children;
-    var start = -1;
-    for (var i = 0; i <= children.length; i++) {
-      final isMergeable =
-          i < children.length &&
-          children[i] is SingleCharacterParser &&
-          !origins.hasCustomMessage(children[i]);
-      if (isMergeable) {
-        if (start < 0) start = i;
-      } else if (start >= 0) {
-        final end = i - 1;
-        if (i - start >= 2) {
-          final firstSpan = origins.childSpanFor(parser, start);
-          final lastSpan = origins.childSpanFor(parser, end);
-          AstSpan? primarySpan;
-          if (firstSpan != null &&
-              lastSpan != null &&
-              firstSpan.filePath == lastSpan.filePath &&
-              firstSpan.offset < lastSpan.end) {
-            primarySpan = AstSpan(
-              filePath: firstSpan.filePath,
-              offset: firstSpan.offset,
-              length: lastSpan.end - firstSpan.offset,
-            );
-          } else {
-            primarySpan = origins.spanFor(parser) ?? firstSpan;
-          }
-          final relatedLocations = <GraphRelatedLocation>[];
-          final choiceSpan = origins.spanFor(parser);
-          if (choiceSpan != null && choiceSpan != primarySpan) {
-            relatedLocations.add(
-              GraphRelatedLocation(
-                span: choiceSpan,
+    const UnmergedCharacterChoiceLinterRule().run(analyzer, parser, (issue) {
+      var runStart = -1;
+      for (var k = 0; k <= issue.indexes.length; k++) {
+        final hasIdx = k < issue.indexes.length;
+        final isMergeable =
+            hasIdx && !origins.hasCustomMessage(children[issue.indexes[k]]);
+        if (isMergeable) {
+          if (runStart < 0) runStart = k;
+        } else if (runStart >= 0) {
+          final runLen = k - runStart;
+          if (runLen >= 2) {
+            final start = issue.indexes[runStart];
+            final end = issue.indexes[k - 1];
+            final firstSpan = origins.childSpanFor(parser, start);
+            final lastSpan = origins.childSpanFor(parser, end);
+            AstSpan? primarySpan;
+            if (firstSpan != null &&
+                lastSpan != null &&
+                firstSpan.filePath == lastSpan.filePath &&
+                firstSpan.offset < lastSpan.end) {
+              primarySpan = AstSpan(
+                filePath: firstSpan.filePath,
+                offset: firstSpan.offset,
+                length: lastSpan.end - firstSpan.offset,
+              );
+            } else {
+              primarySpan = origins.spanFor(parser) ?? firstSpan;
+            }
+            final relatedLocations = <GraphRelatedLocation>[];
+            final choiceSpan = origins.spanFor(parser);
+            if (choiceSpan != null && choiceSpan != primarySpan) {
+              relatedLocations.add(
+                GraphRelatedLocation(
+                  span: choiceSpan,
+                  message:
+                      'Adjacent character alternatives ($start..$end) inside '
+                      'this choice can be merged.',
+                ),
+              );
+            }
+            output.add(
+              GraphIssue(
+                kind: GraphIssueKind.unmergedCharacterChoice,
+                parser: parser,
                 message:
-                    'Adjacent character alternatives ($start..$end) inside '
-                    'this choice can be merged.',
+                    'Adjacent single-character choice branches ($start..$end) '
+                    'can be merged into a single `anyOf(...)` or `pattern(...)` '
+                    'parser.',
+                primarySpan: primarySpan,
+                owningRule: owningRule,
+                primaryChildIndex: start,
+                relatedParsers: children.sublist(start, end + 1),
+                relatedLocations: relatedLocations,
               ),
             );
           }
-          output.add(
-            GraphIssue(
-              kind: GraphIssueKind.unmergedCharacterChoice,
-              parser: parser,
-              message:
-                  'Adjacent single-character choice branches ($start..$end) '
-                  'can be merged into a single `anyOf(...)` or `pattern(...)` '
-                  'parser.',
-              primarySpan: primarySpan,
-              owningRule: owningRule,
-              primaryChildIndex: start,
-              relatedParsers: children.sublist(start, i),
-              relatedLocations: relatedLocations,
-            ),
-          );
+          runStart = -1;
         }
-        start = -1;
       }
-    }
+    });
   }
 
   static void _checkMergeStringSequence(
@@ -1507,77 +1484,87 @@ abstract final class GraphCorrectnessLinter {
   }
 
   static void _checkUnusedResult(
+    Analyzer analyzer,
     Parser<dynamic> parser, {
     required ParserOriginMap origins,
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    final List<Parser<dynamic>>? roots = switch (parser) {
-      FlattenParser(:final delegate) => [delegate],
-      TrimmingParser(:final left, :final right) => [left, right],
-      SkipParser(:final before, :final after) => [before, after],
-      NotParser(:final delegate) => [delegate],
-      ConstantParser(:final delegate) => [delegate],
-      _ => null,
-    };
-    if (roots == null) return;
+    const UnusedResultLinterRule().run(analyzer, parser, (issue) {
+      final discardedProducers = _resolveDiscardedProducers(
+        issue.related,
+        parser,
+        origins,
+      );
+      if (discardedProducers.isEmpty) return;
 
-    // Breadth-first search from each discarded root to find the nearest
-    // non-synthetic result-producing parser whose value is thrown away.
-    // Stop at reusable parser reference boundaries and consuming/filtering
-    // combinators (`.where`, side-effectful `.map`, `.callCC`).
-    final discardedProducers = <Parser<dynamic>>[];
-    final visited = Set<Parser<dynamic>>.identity()..add(parser);
-    final queue = <Parser<dynamic>>[...roots];
+      final primarySpan = origins.findSpanOrDescendant(parser);
+      final relatedLocations = <GraphRelatedLocation>[];
+      final seenSpans = <AstSpan>{?primarySpan};
+      for (final producer in discardedProducers) {
+        final span = origins.findSpanOrDescendant(producer);
+        if (span != null && seenSpans.add(span)) {
+          relatedLocations.add(
+            GraphRelatedLocation(
+              span: span,
+              message:
+                  'Result produced here is discarded by the enclosing parser.',
+            ),
+          );
+        }
+      }
+
+      output.add(
+        GraphIssue(
+          kind: GraphIssueKind.unusedResult,
+          parser: parser,
+          message:
+              'Outer parser discards the result of an inner result-producing '
+              'parser (`.map`, `.pick`, `.permute`, `.token`, `.cast`, '
+              '`.constant`, or `.flatten`).',
+          primarySpan: primarySpan,
+          owningRule: owningRule,
+          relatedParsers: discardedProducers,
+          relatedLocations: relatedLocations,
+        ),
+      );
+    });
+  }
+
+  static List<Parser<dynamic>> _resolveDiscardedProducers(
+    List<Parser<dynamic>> related,
+    Parser<dynamic> root,
+    ParserOriginMap origins,
+  ) {
+    if (!related.any(origins.isSynthetic)) return related;
+
+    final resolved = <Parser<dynamic>>[];
+    final visited = Set<Parser<dynamic>>.identity()..add(root);
+    final queue = <Parser<dynamic>>[];
+    for (final node in related) {
+      if (origins.isSynthetic(node)) {
+        queue.addAll(node.children);
+      } else if (visited.add(node)) {
+        resolved.add(node);
+      }
+    }
     for (var i = 0; i < queue.length; i++) {
       final current = queue[i];
       if (!visited.add(current)) continue;
-      if (current is OpaqueParser) continue;
-      if (origins.isRuleWrapper(current)) continue;
-      if (current is WhereParser ||
+      if (current is OpaqueParser ||
+          origins.isRuleWrapper(current) ||
+          current is WhereParser ||
           (current is MapParser && current.hasSideEffects) ||
           current is ContinuationParser) {
         continue;
       }
       if (!origins.isSynthetic(current) && _isResultProducing(current)) {
-        discardedProducers.add(current);
+        resolved.add(current);
         continue;
       }
       queue.addAll(current.children);
     }
-
-    if (discardedProducers.isEmpty) return;
-
-    final primarySpan = origins.findSpanOrDescendant(parser);
-    final relatedLocations = <GraphRelatedLocation>[];
-    final seenSpans = <AstSpan>{?primarySpan};
-    for (final producer in discardedProducers) {
-      final span = origins.findSpanOrDescendant(producer);
-      if (span != null && seenSpans.add(span)) {
-        relatedLocations.add(
-          GraphRelatedLocation(
-            span: span,
-            message:
-                'Result produced here is discarded by the enclosing parser.',
-          ),
-        );
-      }
-    }
-
-    output.add(
-      GraphIssue(
-        kind: GraphIssueKind.unusedResult,
-        parser: parser,
-        message:
-            'Outer parser discards the result of an inner result-producing '
-            'parser (`.map`, `.pick`, `.permute`, `.token`, `.cast`, '
-            '`.constant`, or `.flatten`).',
-        primarySpan: primarySpan,
-        owningRule: owningRule,
-        relatedParsers: discardedProducers,
-        relatedLocations: relatedLocations,
-      ),
-    );
+    return resolved;
   }
 
   static bool _isResultProducing(Parser<dynamic> parser) =>
@@ -1650,8 +1637,7 @@ abstract final class GraphCorrectnessLinter {
     required List<GraphIssue> output,
   }) {
     final hasRecordedOrigins = origins.nodeOrigins.isNotEmpty;
-    final groups = DuplicateParserBucketIndex.forAnalyzer(analyzer)
-        .duplicateGroups(origins: origins, skipRuleWrappers: true);
+    final seenGroups = Set<List<Parser<dynamic>>>.identity();
 
     final candidates =
         <
@@ -1663,8 +1649,24 @@ abstract final class GraphCorrectnessLinter {
           })
         >[];
 
-    for (final group in groups) {
-      if (group.first is SettableParser) continue;
+    for (final parser in analyzer.parsers) {
+      if (parser is ResolvableParser ||
+          parser is OpaqueParser ||
+          origins.isSynthetic(parser) ||
+          origins.isRuleWrapper(parser)) {
+        continue;
+      }
+      final rawGroup = analyzer.equalParsers(parser);
+      if (rawGroup is! List<Parser<dynamic>> ||
+          rawGroup.length < 2 ||
+          !seenGroups.add(rawGroup)) {
+        continue;
+      }
+      final group = [
+        for (final node in rawGroup)
+          if (!origins.isSynthetic(node) && !origins.isRuleWrapper(node)) node,
+      ];
+      if (group.length < 2) continue;
       final size = _localSubtreeSize(group.first, origins);
       if (size < minDuplicateParserSubtreeSize) continue;
 
@@ -1782,6 +1784,9 @@ abstract final class GraphCorrectnessLinter {
           origins.spanFor(current) == null;
       if (!origins.isSynthetic(current) && !isImplicitEpsilon) count++;
       if (!identical(current, root) && origins.isRuleWrapper(current)) continue;
+      if (current is SettableParser && current.delegate is FailureParser) {
+        continue;
+      }
       stack.addAll(current.children);
     }
     return count;
@@ -1812,81 +1817,44 @@ abstract final class GraphCorrectnessLinter {
   }) {
     for (final parser in analyzer.parsers) {
       if (!visitedParsers.add(parser)) continue;
-      if (parser is! ChoiceParser) continue;
-      final children = parser.children;
-      if (children.length < 2) continue;
-
       final owner = owningRuleOf(parser);
-
-      // Stop at the first nullable branch (later branches are unreachable).
-      var activeLimit = children.length;
-      for (var i = 0; i < children.length - 1; i++) {
-        if (analyzer.isNullable(children[i])) {
-          activeLimit = i + 1;
-          break;
+      const OverlappingChoiceLinterRule().run(analyzer, parser, (issue) {
+        if (issue.indexes.length < 2 || issue.related.length < 2) return;
+        final i = issue.indexes[0];
+        final j = issue.indexes[1];
+        final branchI = issue.related[0];
+        final branchJ = issue.related[1];
+        if (origins.isSynthetic(branchI) || origins.isSynthetic(branchJ)) {
+          return;
         }
-      }
-
-      final unwrapped = [
-        for (var i = 0; i < activeLimit; i++)
-          origins.unwrapRuleWrappers(children[i]),
-      ];
-
-      final reported = <int>{};
-      for (var i = 0; i < activeLimit; i++) {
-        final branchI = children[i];
-        if (branchI is! SequentialParser ||
-            origins.isSynthetic(branchI) ||
-            branchI.children.isEmpty) {
-          continue;
+        if (branchI.children.isEmpty || branchJ.children.isEmpty) return;
+        if (branchI.children.first is OpaqueParser ||
+            branchJ.children.first is OpaqueParser) {
+          return;
         }
-        final headI = branchI.children.first;
-        if (headI is OpaqueParser) continue;
         final firstSpan = origins.childSpanFor(parser, i);
-        for (var j = i + 1; j < activeLimit; j++) {
-          if (reported.contains(j)) continue;
-          final branchJ = children[j];
-          if (branchJ is! SequentialParser ||
-              origins.isSynthetic(branchJ) ||
-              branchJ.children.isEmpty) {
-            continue;
-          }
-          // Do not stack `overlapping_choice` onto `repeated_choice` or
-          // `shadowed_choice`.
-          if (unwrapped[i].isEqualTo(unwrapped[j])) continue;
-          if (!analyzer.isNullable(branchI) &&
-              _isShadowed(unwrapped[i], unwrapped[j], origins)) {
-            continue;
-          }
-          final headJ = branchJ.children.first;
-          if (headJ is OpaqueParser) continue;
-          if (headI.isEqualTo(headJ)) {
-            reported.add(j);
-            final secondSpan = origins.childSpanFor(parser, j);
-            output.add(
-              GraphIssue(
-                kind: GraphIssueKind.overlappingChoice,
-                parser: parser,
-                message:
-                    'Choice branches at index $i and $j share an identical '
-                    'leading prefix; factor out the common prefix.',
-                primarySpan: secondSpan,
-                owningRule: owner,
-                primaryChildIndex: j,
-                relatedParsers: [branchI],
-                relatedLocations: [
-                  if (firstSpan != null && firstSpan != secondSpan)
-                    GraphRelatedLocation(
-                      span: firstSpan,
-                      message:
-                          'Earlier branch $i shares the same leading prefix.',
-                    ),
-                ],
-              ),
-            );
-          }
-        }
-      }
+        final secondSpan = origins.childSpanFor(parser, j);
+        output.add(
+          GraphIssue(
+            kind: GraphIssueKind.overlappingChoice,
+            parser: parser,
+            message:
+                'Choice branches at index $i and $j share an identical '
+                'leading prefix; factor out the common prefix.',
+            primarySpan: secondSpan,
+            owningRule: owner,
+            primaryChildIndex: j,
+            relatedParsers: [branchI],
+            relatedLocations: [
+              if (firstSpan != null && firstSpan != secondSpan)
+                GraphRelatedLocation(
+                  span: firstSpan,
+                  message: 'Earlier branch $i shares the same leading prefix.',
+                ),
+            ],
+          ),
+        );
+      });
     }
   }
 
@@ -1916,43 +1884,6 @@ abstract final class GraphCorrectnessLinter {
       .replaceAll('\r', r'\r')
       .replaceAll('\t', r'\t');
 
-  /// Mirrors `package:petitparser`'s `ShadowedChoice._isShadowed` using only
-  /// public `package:petitparser` APIs (zero internal imports).
-  static bool _isShadowed(
-    Parser<dynamic> first,
-    Parser<dynamic> second,
-    ParserOriginMap origins,
-  ) {
-    if (first is StringIgnoreCaseParser && second is StringParser) {
-      return _startsWithIgnoreCase(second.literal, first.literal);
-    }
-    if (first is StringParser && second is StringParser) {
-      return second is! StringIgnoreCaseParser &&
-          second.literal.startsWith(first.literal);
-    }
-    if (first is SingleCharacterParser &&
-        second is StringParser &&
-        second.literal.isNotEmpty) {
-      final code = second.literal.codeUnitAt(0);
-      if (second is StringIgnoreCaseParser) {
-        final lower = code | 0x20;
-        if (0x61 <= lower && lower <= 0x7a) {
-          return first.predicate.test(lower) &&
-              first.predicate.test(lower & ~0x20);
-        }
-      }
-      return first.predicate.test(code);
-    }
-    if (first is SingleCharacterParser && second is SingleCharacterParser) {
-      return characterPredicateSubsumes(first.predicate, second.predicate);
-    }
-    if (second is SequentialParser && second.children.isNotEmpty) {
-      final secondHead = origins.unwrapRuleWrappers(second.children.first);
-      return first.isEqualTo(secondHead);
-    }
-    return false;
-  }
-
   /// Pure public-API subsumption test over any two UTF-16 [CharacterPredicate]s:
   /// returns `true` iff every code unit matched by [inner] is also matched by
   /// [outer].
@@ -1968,19 +1899,6 @@ abstract final class GraphCorrectnessLinter {
     }
     for (var code = 0x80; code <= 0xffff; code++) {
       if (inner.test(code) && !outer.test(code)) return false;
-    }
-    return true;
-  }
-
-  static bool _startsWithIgnoreCase(String value, String prefix) {
-    if (prefix.length > value.length) return false;
-    for (var i = 0; i < prefix.length; i++) {
-      final a = prefix.codeUnitAt(i);
-      final b = value.codeUnitAt(i);
-      if (a == b) continue;
-      final lower = a | 0x20;
-      if (0x61 <= lower && lower <= 0x7a && lower == (b | 0x20)) continue;
-      return false;
     }
     return true;
   }

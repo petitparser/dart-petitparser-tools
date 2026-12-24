@@ -850,7 +850,8 @@ class ExprBuilderGrammar extends GrammarDefinition<num> {
 
 class CustomBuildGrammar extends GrammarDefinition<String> {
   @override
-  Parser<String> build() => super.build().map((v) => 'WRAPPED:$v');
+  Parser<String> build({bool labeled = false, ResolveWrapper? wrap}) =>
+      super.build(labeled: labeled, wrap: wrap).map((v) => 'WRAPPED:$v');
   @override
   Parser<String> start() => ref0(wordRule).end();
   Parser<String> wordRule() => letter().plus().flatten();

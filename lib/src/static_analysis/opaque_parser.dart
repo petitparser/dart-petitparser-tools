@@ -116,5 +116,8 @@ class OpaqueParser extends Parser<Object?> {
       super.hasEqualProperties(other) && id == other.id;
 
   @override
+  int get equalHash => Object.hash(super.equalHash, id);
+
+  @override
   String toString() => '${super.toString()}[$description]';
 }
