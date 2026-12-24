@@ -4,8 +4,8 @@ import '../../../static_analysis/static_analysis.dart';
 import 'graph_rule_base.dart';
 
 /// Detects `.flatten()`, `.trim()`, `.skip()`, `.not()`, or `.constant()`
-/// discarding inner result-producing parsers (`.map`, `.where`, `.pick`,
-/// `.permute`, `.token`, `.cast`, `.flatten`) where `!hasSideEffects`.
+/// discarding inner result-producing parsers (`.map`, `.pick`, `.permute`,
+/// `.token`, `.cast`, `.constant`, `.flatten`) where `!hasSideEffects`.
 class UnusedResultRule extends PetitParserGraphRule {
   static const LintCode code = LintCode(
     'unused_result',

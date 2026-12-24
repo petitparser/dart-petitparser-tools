@@ -175,6 +175,21 @@ import 'package:petitparser/petitparser.dart';
 
 final a = char('a').flatten(message: 'expected a');
 final b = seq2(char('a'), char('b')).flatten();
+
+class G extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => seq2(
+    ref0(ident).flatten(),
+    ref1(tok, char('x')),
+  ).flatten().end();
+
+  Parser<String> ident() => letter();
+
+  Parser<String> tok(Parser<String> p) => p.flatten();
+}
+
+Parser<String> dynamicMsg(String label) =>
+    char('a').flatten(message: 'Expected $label');
 ''');
   }
 }
@@ -282,6 +297,7 @@ final a = [char('a'), string('bc'), char('d')].toChoiceParser();
 final b = [char('a'), char('b')].toChoiceParser(
   failureJoiner: selectFarthestJoined,
 );
+final c = [char('a', message: 'custom'), char('b')].toChoiceParser();
 ''');
   }
 }
@@ -361,11 +377,17 @@ import 'package:petitparser/petitparser.dart';
 
 final a = digit().map((v) => v, hasSideEffects: true).flatten();
 final b = char('x').skip(before: whitespace());
+final c = digit().plusString().flatten().where((s) => s.isNotEmpty).not();
 
-class G extends GrammarDefinition<String> {
+class G extends GrammarDefinition<Object?> {
   @override
-  Parser<String> start() => ref0(d).starString().end();
-  Parser<String> d() => digit();
+  Parser<Object?> start() => seq3(
+    ref0(mappedRule).flatten(),
+    char('x').skip(before: ref0(mappedRule)),
+    ref0(mappedRule).not(),
+  ).end();
+
+  Parser<int> mappedRule() => digit().map(int.parse);
 }
 ''');
   }
@@ -425,19 +447,42 @@ class DuplicateParserRuleTest extends AnalysisRuleTest {
     const code = r'''
 import 'package:petitparser/petitparser.dart';
 
-final p = seq2(string('token'), string('token'));
+final p = seq2(
+  seq3(char('('), digit().plusString(), char(')')),
+  seq3(char('('), digit().plusString(), char(')')),
+);
 ''';
-    final firstIdx = code.indexOf("string('token')");
-    final secondIdx = code.indexOf("string('token')", firstIdx + 1);
+    const dup = "seq3(char('('), digit().plusString(), char(')'))";
+    final firstIdx = code.indexOf(dup);
+    final secondIdx = code.indexOf(dup, firstIdx + 1);
     await assertDiagnostics(code, [
       lint(
         secondIdx,
-        "string('token')".length,
-        contextMessages: [
-          contextMessage(testFile, firstIdx, "string('token')".length),
-        ],
+        dup.length,
+        contextMessages: [contextMessage(testFile, firstIdx, dup.length)],
       ),
     ]);
+  }
+
+  Future<void> test_smallLeavesAndTrivialWrappers_noLint() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = seq4(
+  char(','),
+  char(','),
+  string('token'),
+  string('token'),
+);
+final w = seq2(whitespace().star(), whitespace().star());
+
+class G extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => seq2(ref0(a).optional(), ref0(a).optional()).end();
+
+  Parser<String> a() => letter();
+}
+''');
   }
 
   Future<void>
@@ -490,6 +535,14 @@ import 'package:petitparser/petitparser.dart';
 final disjoint = char('a') | char('b');
 final shadowed = char('a') | seq2(char('a'), char('b'));
 final duplicate = char('a') | char('a');
+
+class G extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => (ref0(branchA) | ref0(branchB)).end();
+
+  Parser<Object?> branchA() => seq2(char('a'), char('b'));
+  Parser<Object?> branchB() => seq2(char('a'), char('c'));
+}
 ''');
   }
 }

@@ -15,8 +15,9 @@ This repository contains **one root Dart package (`petitparser_tools`)** alongsi
 - `lib/petitparser_tools.dart`: Public Dart API exports.
 - `lib/src/static_analysis/`: Pure-Dart static analysis core (resolved AST type checking, symbolic evaluator, `OpaqueParser`, `ParserOriginMap`, graph linter, bucketed duplicate index, `RuleAnalysis`, Railroad SVG, Dependency Graph layout, Static Mode Run, and parser discovery).
 - `lib/src/plugin/`: First-party `analysis_server_plugin` rules, quick fixes, and refactoring assists.
+- `lib/src/grammar/`: ANTLR4, ABNF, Yacc/Bison, and Tree-sitter importers, left-recursion elimination, and Dart 3 `GrammarDefinition` exporter.
 - `lib/src/server/`: Companion IDE JSON-RPC and MCP stdio server (`bin/petitparser_ide_server.dart`, `bin/petitparser_mcp_server.dart`), cross-library mixin resolver, cancelable worker `Isolate`, opt-in warm Live runner, and debug harness.
-- `lib/src/cli/`: Onboarding and lifecycle CLI (`bin/petitparser_tools.dart` — `init`, `configure`, `doctor`, `upgrade`, `remove`).
+- `lib/src/cli/`: Onboarding, lifecycle, and import CLI (`bin/petitparser_tools.dart` — `init`, `configure`, `doctor`, `upgrade`, `remove`, `import`).
 - `vscode/`: Universal VS Code extension (TypeScript + esbuild) bundling the root `petitparser_tools` Dart package into `vscode/server/petitparser_tools/` during packaging.
 
 Keep the root `lib/` directory clean (`lib/main.dart` and `lib/petitparser_tools.dart` only). Place implementation details in `lib/src/`; external users should not import files from `lib/src/` directly.
@@ -55,6 +56,16 @@ Keep the root `lib/` directory clean (`lib/main.dart` and `lib/petitparser_tools
 - Preserve three-valued static soundness: unknown/dynamic parser expressions must degrade cleanly to `OpaqueParser` rather than emitting false positives.
 - Never match PetitParser combinators by method name alone; always verify resolved types and declaring libraries via `PetitParserTypeChecker`.
 - Never auto-execute user project Dart code without explicit Workspace Trust and opt-in consent (Static Mode is always the safe default).
+
+### Analyzer Rule Design Principles
+
+- **Respect parser reference boundaries (`origins.isRuleWrapper`)**: Hygiene and performance lints (`unnecessary_flatten`, `unused_result`, `nested_choice`, `redundant_skip_or_trim`, `overlapping_choice`, `duplicate_parser`) must not unwrap or traverse into `ref0`..`ref9` targets or parameterized helper arguments; reusable rules must not be blamed on their callers.
+- **Treat filtering and side-effectful combinators as consuming**: `WhereParser`, `MapParser` with `hasSideEffects: true`, and `ContinuationParser` affect the accepted language or perform effects — never flag them as unused results and never descend through them.
+- **Track explicit AST arguments independently of constant evaluation**: Record explicit non-`null` arguments (such as `message:` via `ParserOriginMap.customMessageNodes`) directly from the AST so dynamic expressions are not conflated with omitted or `null` arguments.
+- **Guard structural/stylistic lints with named thresholds and maximal-subtree suppression**: Put minimum size thresholds in named constants (e.g., `GraphCorrectnessLinter.minDuplicateParserSubtreeSize`) to skip leaf noise and trivial single wrappers, and report only maximal duplicate subtrees so inner children are not re-reported.
+- **Respect PEG semantics and grammar reusability**: Do not require `.end()` on `GrammarDefinition.start()` (definitions are routinely reused in composite contexts), and do not treat LL(1) `FIRST`-set overlap across named productions as a defect.
+- **Suppress overlapping diagnostics**: When a more specific rule provides the preferred fix (e.g., `character_repeater` over `unoptimized_flatten`), suppress the broader rule.
+- **Dogfood and audit before promoting**: Keep `test/plugin/self_lint_test.dart` and `analysis_options.yaml` (`path: .`) enforcing all warning and recommended lint rules, and audit rule changes against `../PetitParserExamples` before promoting a rule to recommended.
 
 ## VS Code Extension (`vscode/`) Conventions
 

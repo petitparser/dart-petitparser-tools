@@ -52,16 +52,15 @@ export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'prefer_typed_map', kind: 'lint', recommended: true, summary: 'Use .map2()..map9() instead of .map() on record parsers' },
   { code: 'prefer_to_choice_parser', kind: 'lint', recommended: true, summary: 'Use [...].toChoiceParser() instead of chained | operators' },
   { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },
-  { code: 'missing_end_on_start', kind: 'lint', summary: 'Append .end() to concrete GrammarDefinition.start()' },
   { code: 'avoid_dynamic_parser_type', kind: 'lint', recommended: true, summary: 'Avoid raw Parser / Parser<dynamic> return types' },
-  { code: 'unnecessary_flatten', kind: 'lint', summary: 'Remove redundant .flatten() on String-producing parser' },
-  { code: 'nested_choice', kind: 'lint', summary: 'Flatten nested ChoiceParser with compatible failureJoiner' },
-  { code: 'unmerged_character_choice', kind: 'lint', summary: 'Merge adjacent char() alternatives into anyOf()/pattern()' },
+  { code: 'unnecessary_flatten', kind: 'lint', recommended: true, summary: 'Remove redundant .flatten() on String-producing parser' },
+  { code: 'nested_choice', kind: 'lint', recommended: true, summary: 'Flatten nested ChoiceParser with compatible failureJoiner' },
+  { code: 'unmerged_character_choice', kind: 'lint', recommended: true, summary: 'Merge adjacent char() alternatives into anyOf()/pattern()' },
   { code: 'merge_string_sequence', kind: 'lint', recommended: true, summary: 'Collapse flattened string/char sequence into string()' },
-  { code: 'unused_result', kind: 'lint', summary: 'Inner map/where/pick result discarded by outer parser' },
-  { code: 'redundant_skip_or_trim', kind: 'lint', summary: 'No-op skip() or duplicate nested trim()' },
+  { code: 'unused_result', kind: 'lint', recommended: true, summary: 'Inner map/pick/token result discarded by outer parser' },
+  { code: 'redundant_skip_or_trim', kind: 'lint', recommended: true, summary: 'No-op skip() or duplicate nested trim()' },
   { code: 'duplicate_parser', kind: 'lint', expensive: true, summary: 'Structurally identical parser built multiple times (opt-in)' },
-  { code: 'overlapping_choice', kind: 'lint', expensive: true, summary: 'Choice branches sharing firstSet prefix (opt-in)' },
+  { code: 'overlapping_choice', kind: 'lint', expensive: true, summary: 'Inline sequence choice branches sharing leading prefix (opt-in)' },
 ];
 
 export const RECOMMENDED_LINT_RULES: readonly string[] = ANALYZER_LINT_RULES

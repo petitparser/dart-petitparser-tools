@@ -139,6 +139,15 @@ final class ParserOriginMap {
   /// `unused_result`.
   final Set<Parser<dynamic>> syntheticNodes = Set.identity();
 
+  /// Parsers constructed with an explicit non-`null` `message:` argument in
+  /// source code, including dynamic expressions that constant evaluation cannot
+  /// fold to a `String`.
+  final Set<Parser<dynamic>> customMessageNodes = Set.identity();
+
+  /// Parser nodes resolved from a formal parameter or pattern variable (for
+  /// example, inside a parametrized helper `Parser<T> tok(Parser<T> p)`).
+  final Set<Parser<dynamic>> parameterDerivedNodes = Set.identity();
+
   /// Marks [parser] as an evaluator-synthesized adapter node.
   T markSynthetic<T extends Parser<dynamic>>(T parser) {
     syntheticNodes.add(parser);
@@ -147,6 +156,26 @@ final class ParserOriginMap {
 
   /// Returns `true` if [parser] was synthesized internally by the evaluator.
   bool isSynthetic(Parser<dynamic> parser) => syntheticNodes.contains(parser);
+
+  /// Records that [parser] had an explicit non-`null` `message:` argument.
+  void markCustomMessage(Parser<dynamic> parser) {
+    customMessageNodes.add(parser);
+  }
+
+  /// Returns `true` if [parser] had an explicit non-`null` `message:` argument.
+  bool hasCustomMessage(Parser<dynamic> parser) =>
+      customMessageNodes.contains(parser);
+
+  /// Records that [parser] was received via a formal parameter or pattern
+  /// variable.
+  void markParameterDerived(Parser<dynamic> parser) {
+    parameterDerivedNodes.add(parser);
+  }
+
+  /// Returns `true` if [parser] originated from a formal parameter or pattern
+  /// variable.
+  bool isParameterDerived(Parser<dynamic> parser) =>
+      parameterDerivedNodes.contains(parser);
 
   /// Records the construction span for [parser].
   void recordNode(Parser<dynamic> parser, AstSpan span) {
@@ -272,6 +301,8 @@ final class ParserOriginMap {
     _rehashMap(settableOrigins);
     _rehashMap(resolvableOrigins);
     _rehashSet(syntheticNodes);
+    _rehashSet(customMessageNodes);
+    _rehashSet(parameterDerivedNodes);
   }
 
   static void _rehashMap<K, V>(Map<K, V> map) {

@@ -64,7 +64,7 @@ What to try once VS Code opens:
 
 1. Open a grammar file (e.g. `lib/src/json/definition.dart`, `lib/src/uri/uri.dart`, or `lib/src/dart/grammar.dart`).
 2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers** and **Parser Inspector** (`First consumers`, `Following consumers`, `Incoming references`, `Outgoing references`).
-3. Click CodeLens actions (`Run`, `Inspect`, `Railroad`, `Dependencies`, `Debug`) above any production.
+3. Click CodeLens actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`) above any production.
 4. In **Run**, type input, switch between **Static** and **Live** (in a trusted workspace), toggle **Text**/**Tree** result views, scrub the time-travel **Debug** bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
 5. **Edit-and-reload loop:**
    - After editing TypeScript in `vscode/`: run `npm --prefix vscode run build` and press **`Cmd+R`** / run **`Developer: Reload Window`** in the Extension Development Host.
@@ -96,7 +96,7 @@ plugins:
     path: ../PetitParserTools
     diagnostics:
       character_repeater: true
-      unoptimized_flatten: true
+      prefer_typed_sequence: true
 ```
 
 Then run `dart analyze` in that project (or run **`Dart: Restart Analysis Server`** in VS Code) to exercise live warnings, lints, quick fixes, and assists against your local edits.
@@ -202,4 +202,4 @@ git push origin vscode-v0.1.0
 Documentation and reflection proposals for [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser) are maintained in:
 
 - [docs/petitparser-readme-snippet.md](docs/petitparser-readme-snippet.md) — `Install in VS Code` badge and quick onboarding section for `package:petitparser`'s README.
-- [docs/upstream-petitparser-proposal.md](docs/upstream-petitparser-proposal.md) — Structured `LinterIssue` metadata, bucketed `O(N)` `DuplicateParser` / `RemoveDuplicate`, and optional labeling during reference resolution (`resolve()` / `GrammarDefinition.build()`).
+- [docs/upstream-petitparser-proposal.md](docs/upstream-petitparser-proposal.md) — Structured `LinterIssue` metadata, bucketed `O(N)` `DuplicateParser` / `RemoveDuplicate`, optional labeling during reference resolution (`resolve()` / `GrammarDefinition.build()`), `DuplicateParser` subtree-size threshold & maximal-subtree suppression, PEG-aware `OverlappingChoice`, and `UnusedResult` / `UnnecessaryFlatten` boundary respect.

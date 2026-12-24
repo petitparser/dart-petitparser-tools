@@ -18,7 +18,7 @@ All Dart functionality lives in **one root Dart package (`petitparser_tools`)** 
 .
 ├── pubspec.yaml                  # Single root Dart package: name: petitparser_tools
 ├── bin/
-│   ├── petitparser_tools.dart    # Onboarding & lifecycle CLI (init/configure/doctor/upgrade/remove)
+│   ├── petitparser_tools.dart    # Onboarding, lifecycle & import CLI (init/configure/doctor/upgrade/remove/import)
 │   ├── petitparser_ide_server.dart   # Companion JSON-RPC IDE server (and --mcp mode)
 │   └── petitparser_mcp_server.dart   # Standalone MCP stdio server for AI coding assistants
 ├── lib/
@@ -27,6 +27,7 @@ All Dart functionality lives in **one root Dart package (`petitparser_tools`)** 
 │   └── src/
 │       ├── static_analysis/      # Pure-Dart static core (symbolic evaluator, graph linter, SVG, Run)
 │       ├── plugin/               # First-party Dart analysis_server_plugin (rules, fixes, assists)
+│       ├── grammar/              # ANTLR4, ABNF, Yacc/Bison, Tree-sitter importers & Dart exporter
 │       ├── server/               # Companion IDE JSON-RPC & MCP server, Live runner, debug harness
 │       └── cli/                  # Comment-preserving analysis_options.yaml patcher & CLI commands
 ├── test/                         # Mirrored Dart test suites (static_analysis, plugin, server, cli)
@@ -64,8 +65,8 @@ final plugin = PetitParserPlugin();
 `PetitParserPlugin` reports `name => 'petitparser_tools'` and registers:
 
 - **`registry.registerWarningRule(...)`** — 16 default-on correctness/crash/infinite-loop warnings (`DiagnosticSeverity.WARNING`).
-- **`registry.registerLintRule(...)`** — 17 opt-in performance and idiomatic lints (`DiagnosticSeverity.INFO`), enabled under `plugins: petitparser_tools: diagnostics:`.
-- **`registry.registerFixForRule(...)`** — 20 quick fixes (`CorrectionApplicability.singleLocation` and `CorrectionApplicability.acrossSingleFile` for IDE "Fix all in file").
+- **`registry.registerLintRule(...)`** — 16 opt-in performance and idiomatic lints (`DiagnosticSeverity.INFO`), enabled under `plugins: petitparser_tools: diagnostics:`.
+- **`registry.registerFixForRule(...)`** — 19 quick fixes (`CorrectionApplicability.singleLocation` and `CorrectionApplicability.acrossSingleFile` for IDE "Fix all in file").
 - **`registry.registerAssist(...)`** — 25 context-menu refactoring assists available without an active diagnostic.
 
 Every `LintCode` is a `static const` singleton using an unprefixed rule name (e.g., `left_recursion`, `character_repeater`). `analysis_server_plugin` automatically namespaces codes under the plugin name, so suppressions take the form:
@@ -102,8 +103,8 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 | Capability | Analyzer Plugin (`lib/main.dart`) | VS Code Extension + `petitparser_ide_server` |
 | :--- | :---: | :---: |
 | Warnings, opt-in lints, clickable `contextMessages` | **Yes** (VS Code, IntelliJ, CI, `dart mcp-server`) | Deduplicates Problems-panel recommendations against plugin diagnostics |
-| Quick fixes (single-location & "Fix all in file") | **Yes** (20 fixes) | Delegates to Dart Analysis Server |
-| Context-menu refactoring assists | **Yes** (24 assists) | Delegates to Dart Analysis Server |
+| Quick fixes (single-location & "Fix all in file") | **Yes** (19 fixes) | Delegates to Dart Analysis Server |
+| Context-menu refactoring assists | **Yes** (25 assists) | Delegates to Dart Analysis Server |
 | Async cross-library mixin resolution | **No** (synchronous visitors; imported mixins degrade safely to `OpaqueParser`) | **Yes** (`AnalysisContextCollection` + `session.getResolvedLibrary`) |
 | CodeLens (counts, badges, quick actions) | **No** | **Yes** |
 | Native TreeViews (`Parsers`, `Parser Inspector`) | **No** | **Yes** |
@@ -185,7 +186,7 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 | Authoring Style | Example | Discovery & Evaluation Behavior |
 | :--- | :--- | :--- |
 | **1. Concrete `GrammarDefinition<T>`** | `class JsonDefinition extends GrammarDefinition<Json>` | Root is `start()`; all non-parametrized parsers checked for reachability and `unused_parser`. `ref0`..`ref9` resolve across class + linearized mixins. |
-| **2. `mixin Bar on GrammarDefinition<T>`** | `mixin DartLexicalGrammar on GrammarDefinition<...>` | Each non-parametrized parser is evaluated as a local root; `unused_parser` and `missing_end_on_start` are suppressed. |
+| **2. `mixin Bar on GrammarDefinition<T>`** | `mixin DartLexicalGrammar on GrammarDefinition<...>` | Each non-parametrized parser is evaluated as a local root; `unused_parser` is suppressed. |
 | **3. `ExpressionBuilder<T>` Blocks** | `final b = ExpressionBuilder<num>(); b.group()..left(...); return b.build();` | Tracks multiple builders and `.group()` handles in order, replays onto a real `ExpressionBuilder<Object?>()` with `loopback`, and calls `.build()`. |
 | **4. Implicit Multi-Parser Variable/Function Grammars** | `final uri = seq2(_scheme, _authority); final _scheme = ...;` (e.g., `uri.dart`) | Detects top-level `Parser` variables/functions that reference sibling top-level `Parser` declarations within the library and synthesizes an implicit grammar grouping (so `uri`, `_scheme`, `_authority`, `_path`, `_query`, `_fragment` get full Railroad, Dependencies, Parser Inspector, and Run support). |
 | **5. Standalone & Inline `Parser` Expressions** | `final p = undefined<int>(); p.set(...); return resolve(p);` | Evaluates top-level, static, and local `Parser` declarations (following `undefined()` → `.set(...)` and `resolve(...)`), plus inline parsers discovered during workspace scans. |
@@ -237,7 +238,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `unreachable_optional` | `UnreachableOptional` | `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser. |
 | `unused_parser` | Reachability from `start()` | Concrete `GrammarDefinition` parser unreachable from `start()` (skipped on mixins and `@override` methods). |
 
-### 4.2 Opt-In Lint Rules (17 Rules)
+### 4.2 Opt-In Lint Rules (16 Rules)
 
 | Rule Code | Tier | Recommended Preset | What It Detects |
 | :--- | :---: | :---: | :--- |
@@ -248,22 +249,21 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `prefer_typed_map` | 1 | Yes | `.map((x) => ...)` on positional record parsers `Parser<(T1, ..., TN)>` instead of `.map2()`..`.map9()`. |
 | `prefer_to_choice_parser` | 1 | Yes | Chained `a \| b \| ...` operators instead of `[a, b, ...].toChoiceParser()`. |
 | `avoid_single_char_string` | 1 | Yes | Single-character `string('x')` instead of `char('x')`. |
-| `missing_end_on_start` | 1 | — | Concrete `GrammarDefinition.start()` missing `.end()`. |
 | `avoid_dynamic_parser_type` | 1 | Yes | Raw `Parser` or `Parser<dynamic>` return types on parser methods. |
-| `unnecessary_flatten` | 2 | — | `.flatten()` (without `message:`) wrapping a parser that already returns `String`. |
-| `nested_choice` | 2 | — | Nested `ChoiceParser` with compatible `failureJoiner`. |
-| `unmerged_character_choice` | 2 | — | Adjacent `SingleCharacterParser` alternatives mergeable into `anyOf()` / `pattern()`. |
+| `unnecessary_flatten` | 2 | Yes | `.flatten()` (without `message:`) wrapping a direct `String`-producing parser. |
+| `nested_choice` | 2 | Yes | Nested `ChoiceParser` with compatible `failureJoiner`. |
+| `unmerged_character_choice` | 2 | Yes | Adjacent `SingleCharacterParser` alternatives (without custom `message:`) mergeable into `anyOf()` / `pattern()`. |
 | `merge_string_sequence` | 2 | Yes | Flattened sequence of `char`/`string` literals collapsible into a single `string(...)`. |
-| `unused_result` | 2 | — | Inner `.map`/`.where`/`.pick`/`.permute`/`.token`/`.cast`/`.flatten` result discarded by outer parser (`!hasSideEffects`). |
-| `redundant_skip_or_trim` | 2 | — | No-op `.skip()` or redundant nested `.trim()`. |
-| `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical parser built multiple times (bucketed `O(N)` index, with `contextMessages`). |
-| `overlapping_choice` | 2 | — *(opt-in)* | Choice branches sharing identical `firstSet` prefixes. |
+| `unused_result` | 2 | Yes | Inner `.map`/`.pick`/`.permute`/`.token`/`.cast`/`.constant`/`.flatten` result discarded by outer parser (stopping at rule boundaries, `.where`, side-effectful `.map`, and `.callCC`). |
+| `redundant_skip_or_trim` | 2 | Yes | No-op `.skip()` or redundant nested `.trim()`. |
+| `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical non-trivial parser subtree (`>= 4` local nodes, maximal subtrees only) built multiple times (bucketed `O(N)` index, with `contextMessages`). |
+| `overlapping_choice` | 2 | — *(opt-in)* | Inline `SequentialParser` choice branches sharing an identical leading prefix. |
 
-### 4.3 Quick Fixes (20) & Refactoring Assists (25)
+### 4.3 Quick Fixes (19) & Refactoring Assists (25)
 
-- **18 Quick Fixes:** `ReplaceWithStringRepeater`, `AddFlattenMessage`, `WrapWithRef`, `ReplaceRefWithTypedRef`, `ReplaceWithTypedSequence`, `ReplaceStringWithChar`, `AddEndToStart`, `RemoveUnnecessaryFlatten`, `SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `RemoveUnreachableOptional`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`, `DeleteUnusedParser`, `RemoveNullableLookahead`, `CollapseStringSequence`, and `RemoveRedundantSkipOrTrim`. Safe semantics-preserving fixes support `CorrectionApplicability.acrossSingleFile` ("Fix all in file").
-- **24 Refactoring Assists:**
-  - Style conversions (8): `[...].toSequenceParser()` ↔ `seqN(...)` (with `.map` → `.mapN` upgrade), `a & b` ↔ `seq2(a, b)`, `a | b` ↔ `[a, b].toChoiceParser()`, `.plus().flatten()` ↔ `.plusString()` (and `star`/`times`/`repeat`).
+- **19 Quick Fixes:** `ReplaceWithStringRepeater`, `AddFlattenMessage`, `WrapWithRef`, `ReplaceRefWithTypedRef`, `ReplaceWithTypedSequence`, `ReplaceMapWithTypedMap`, `ReplaceWithChoiceParser`, `ReplaceStringWithChar`, `RemoveUnnecessaryFlatten`, `SwapShadowedChoiceBranches`, `RemoveRepeatedChoiceBranch`, `RemoveUnreachableChoiceBranches`, `RemoveUnreachableOptional`, `FlattenNestedChoice`, `MergeCharacterChoiceBranches`, `DeleteUnusedParser`, `RemoveNullableLookahead`, `CollapseStringSequence`, and `RemoveRedundantSkipOrTrim`. Safe semantics-preserving fixes support `CorrectionApplicability.acrossSingleFile` ("Fix all in file").
+- **25 Refactoring Assists:**
+  - Style conversions (9): `[...].toSequenceParser()` ↔ `seqN(...)` (with `.map` → `.mapN` upgrade), `.map((x) => ...)` → `.mapN(...)`, `a & b` ↔ `seq2(a, b)`, `a | b` ↔ `[a, b].toChoiceParser()`, `.plus().flatten()` ↔ `.plusString()` (and `star`/`times`/`repeat`).
   - Wrap / unwrap combinators (11): `.trim()`, `.flatten()`, `.token()`, `.optional()`, `.star()`, `.plus()`, `.end()`, `.and()`, `.not()`, `.skip(...)`, and unwrap combinator.
   - Parser & branch refactorings (5): Extract expression to parser, inline non-recursive parser, move choice branch up/down, and scaffold standalone `Parser` into `GrammarDefinition`.
 
@@ -309,13 +309,14 @@ Splitting **Railroad** (`railroadPanel.ts`) and **Dependencies** (`dependenciesP
 
 VS Code lazily registers `petitparser_mcp_server` via `vscode.lm.registerMcpServerDefinitionProvider` (enabled by default in read-only Static Mode via `petitparser.mcp.enabled`; `--allow-live` is only passed when both Workspace Trust and `petitparser.mcp.allowLive` are enabled). Standalone MCP hosts can also invoke `petitparser_mcp_server` directly over stdio.
 
-Exposed tools (5):
+Exposed tools (6):
 
 - `petitparser_discover_parsers` — Discovers grammars, mixins, implicit variable/function parsers, standalone/inline parsers, clusters, SCCs, and recommendations.
 - `petitparser_inspect_grammar` — Lists grammars, parsers, nullability, cycles, parametrized parsers, and `OpaqueParser`/skipped-action fidelity.
 - `petitparser_rule_sets` — Returns `FIRST`/`FOLLOW` consumers, callers, callees, call-site spans, and properties for a parser.
 - `petitparser_dependency_graph` — Returns parser dependency graph (`json`, `svg`, `dot`, `mermaid`, or `all`) with optional focus hops and layout.
 - `petitparser_run` — Executes Static Mode (or opt-in Live Mode when `--allow-live` is enabled) returning result, trace, farthest-failure diagnosis, profile, backtrack hotspots, and progress metrics.
+- `petitparser_import_grammar` — Imports ANTLR4, ABNF, Yacc/Bison, or Tree-sitter grammars into a Dart 3 `GrammarDefinition` or `GrammarModel` JSON IR.
 
 ### 5.5 Universal VSIX Bundling & Resource Lifecycle (`bundle-server.mjs` & `sdkResolver.ts`)
 
@@ -338,7 +339,8 @@ Both the VS Code onboarding manager (`onboardingCore.ts` / `onboarding.ts`) and 
 - **Comment- & Formatting-Preserving YAML Editing:** Preserves comments, sibling plugins, and `dependency_overrides:`; warns on legacy `analyzer: plugins:`, source-less plugin blocks, and included-file plugin collisions; deletes the entire `plugins:` key when removing the sole plugin so a bare null `plugins:` scalar (which clears inherited plugins in `package:analyzer`) is never left behind.
 - **CLI Commands:**
   - `petitparser_tools init [--recommended] [--vscode] [--install-vscode]`
-  - `petitparser_tools configure [--preset default|recommended|strict] [--enable <rule>] [--disable <rule>] [--severity <rule>=<level>]`
+  - `petitparser_tools configure [--preset recommended|strict|minimal] [--enable <rule>] [--disable <rule>] [--severity <rule>=<level>]`
+  - `petitparser_tools import <files...> [--format ...] [-o <output>]`
   - `petitparser_tools upgrade [--check]` (queries `pub.dev` API and updates version constraint)
   - `petitparser_tools doctor` (verifies Dart SDK floor, plugin placement, valid source, and nested shadowing)
   - `petitparser_tools remove [--vscode]`

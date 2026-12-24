@@ -182,8 +182,7 @@ GrammarModel importAbnfGrammars(
   final combined = sources.map((s) => s.content).join('\n\n');
   final normalized = _normalizeAbnf(combined);
   final diagnostics = <GrammarDiagnostic>[];
-  final parser = AbnfGrammarDefinition().build();
-  final result = parser.parse(normalized);
+  final result = _abnfParser.parse(normalized);
 
   if (result is Failure) {
     final loc = normalized.locationAt(result.position);
@@ -429,6 +428,8 @@ String _normalizeAbnf(String raw) {
   final joined = dedented.join('\r\n');
   return joined.endsWith('\r\n') ? joined : '$joined\r\n';
 }
+
+final _abnfParser = AbnfGrammarDefinition().build();
 
 /// RFC 5234 Appendix B.1 Core Rules (normalized via [CodePointSet]).
 final Map<String, GrammarRule> _abnfCoreRules = {

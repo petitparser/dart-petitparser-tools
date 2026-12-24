@@ -3,7 +3,6 @@
 import 'package:analysis_server_plugin/src/correction/fix_generators.dart'; // ignore: implementation_imports
 import 'package:analyzer/error/error.dart';
 import 'package:analyzer_plugin/utilities/fixes/fixes.dart';
-import 'package:petitparser_tools/src/plugin/fixes/add_end_to_start.dart';
 import 'package:petitparser_tools/src/plugin/fixes/add_flatten_message.dart';
 import 'package:petitparser_tools/src/plugin/fixes/fix_kinds.dart';
 import 'package:petitparser_tools/src/plugin/fixes/replace_map_with_typed_map.dart';
@@ -16,7 +15,6 @@ import 'package:petitparser_tools/src/plugin/fixes/wrap_with_ref.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/avoid_single_char_string.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/direct_call_in_grammar.dart';
-import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_map.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
@@ -36,7 +34,6 @@ void main() {
     defineReflectiveTests(ReplaceWithChoiceParserFixTest);
     defineReflectiveTests(ReplaceMapWithTypedMapFixTest);
     defineReflectiveTests(ReplaceStringWithCharFixTest);
-    defineReflectiveTests(AddEndToStartFixTest);
   });
 }
 
@@ -152,12 +149,12 @@ class AddFlattenMessageFixTest extends PetitParserFixTest {
       r'''
 import 'package:petitparser/petitparser.dart';
 
-final p = digit().plus().flatten();
+final p = seq2(char('a'), char('b')).flatten();
 ''',
       r'''
 import 'package:petitparser/petitparser.dart';
 
-final p = digit().plus().flatten(message: 'expected');
+final p = seq2(char('a'), char('b')).flatten(message: 'expected');
 ''',
     );
 
@@ -165,12 +162,12 @@ final p = digit().plus().flatten(message: 'expected');
       r'''
 import 'package:petitparser/petitparser.dart';
 
-final p = digit().plus().flatten(message: null);
+final p = seq2(char('a'), char('b')).flatten(message: null);
 ''',
       r'''
 import 'package:petitparser/petitparser.dart';
 
-final p = digit().plus().flatten(message: 'expected');
+final p = seq2(char('a'), char('b')).flatten(message: 'expected');
 ''',
     );
   }
@@ -579,78 +576,6 @@ import 'package:petitparser/petitparser.dart';
 
 final p1 = char('a', ignoreCase: true);
 final p2 = char('😀', unicode: true);
-''',
-    );
-  }
-}
-
-@reflectiveTest
-class AddEndToStartFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => MissingEndOnStartRule.code;
-  @override
-  ProducerGenerator get fixGenerator => AddEndToStart.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.addEndToStart;
-
-  @override
-  void setUp() {
-    rule = MissingEndOnStartRule();
-    super.setUp();
-  }
-
-  Future<void> test_expressionBodyAndBinaryNeedsParens() async {
-    await assertHasFix(
-      r'''
-import 'package:petitparser/petitparser.dart';
-
-class G extends GrammarDefinition<Object?> {
-  @override
-  Parser<Object?> start() => char('a') | char('b');
-}
-''',
-      r'''
-import 'package:petitparser/petitparser.dart';
-
-class G extends GrammarDefinition<Object?> {
-  @override
-  Parser<Object?> start() => (char('a') | char('b')).end();
-}
-''',
-    );
-  }
-
-  Future<void> test_blockBodyWithMultipleReturns() async {
-    await assertHasFix(
-      r'''
-import 'package:petitparser/petitparser.dart';
-
-class G extends GrammarDefinition<String> {
-  G(this.flag);
-  final bool flag;
-  @override
-  Parser<String> start() {
-    if (flag) {
-      return char('a');
-    }
-    return char('b').end();
-  }
-}
-''',
-      r'''
-import 'package:petitparser/petitparser.dart';
-
-class G extends GrammarDefinition<String> {
-  G(this.flag);
-  final bool flag;
-  @override
-  Parser<String> start() {
-    if (flag) {
-      return char('a').end();
-    }
-    return char('b').end();
-  }
-}
 ''',
     );
   }

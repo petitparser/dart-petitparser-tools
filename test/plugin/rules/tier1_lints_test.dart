@@ -4,7 +4,6 @@ import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/avoid_dynamic_parser_type.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/avoid_single_char_string.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/character_repeater.dart';
-import 'package:petitparser_tools/src/plugin/rules/ast/missing_end_on_start.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_to_choice_parser.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_map.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/prefer_typed_ref.dart';
@@ -22,7 +21,6 @@ void main() {
     defineReflectiveTests(PreferTypedMapRuleTest);
     defineReflectiveTests(AvoidSingleCharStringRuleTest);
     defineReflectiveTests(UnoptimizedFlattenRuleTest);
-    defineReflectiveTests(MissingEndOnStartRuleTest);
     defineReflectiveTests(AvoidDynamicParserTypeRuleTest);
     defineReflectiveTests(CharacterRepeaterRuleTest);
   });
@@ -234,15 +232,26 @@ final p = digit().plus().flatten(message: 'digits expected');
   }
 
   Future<void> test_flattenWithoutMessageOrNullMessage() async {
-    await assertDiagnostics(
-      r'''
+    const code = r'''
 import 'package:petitparser/petitparser.dart';
 
-final p1 = digit().plus().flatten();
-final p2 = digit().plus().flatten(message: null);
-''',
-      [lint(74, 7), lint(111, 7)],
-    );
+final p1 = seq2(char('a'), char('b')).flatten();
+final p2 = seq2(char('a'), char('b')).flatten(message: null);
+''';
+    final firstFlatten = code.indexOf('flatten');
+    final secondFlatten = code.indexOf('flatten', firstFlatten + 1);
+    await assertDiagnostics(code, [
+      lint(firstFlatten, 7),
+      lint(secondFlatten, 7),
+    ]);
+  }
+
+  Future<void> test_characterRepeaterFlatten_suppressed() async {
+    await assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = digit().plus().flatten();
+''');
   }
 
   Future<void> test_unrelatedFlatten_noFalsePositive() async {
@@ -252,77 +261,6 @@ class Custom {
 }
 final x = Custom().flatten();
 ''');
-  }
-}
-
-@reflectiveTest
-class MissingEndOnStartRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = MissingEndOnStartRule();
-    super.setUp();
-  }
-
-  Future<void> test_anchoredAndAbstractAndMixin_noDiagnostic() async {
-    await assertNoDiagnostics(r'''
-import 'package:petitparser/petitparser.dart';
-
-mixin M on GrammarDefinition<String> {
-  Parser<String> part() => letter();
-}
-
-abstract class Base extends GrammarDefinition<String> {
-  @override
-  Parser<String> start() => letter();
-}
-
-class Good1 extends GrammarDefinition<String> {
-  @override
-  Parser<String> start() => letter().end();
-}
-
-class Good2 extends GrammarDefinition<String> {
-  @override
-  Parser<String> start() => letter().end().map((v) => v);
-}
-
-class Good3 extends GrammarDefinition<String> {
-  @override
-  Parser<String> start() => letter().skip(after: endOfInput());
-}
-
-class Good4 extends GrammarDefinition<(String, void)> {
-  @override
-  Parser<(String, void)> start() => letter().then(endOfInput());
-}
-
-class Good5 extends GrammarDefinition<List<dynamic>> {
-  @override
-  Parser<List<dynamic>> start() => letter().seq(endOfInput());
-}
-
-class Good6 extends GrammarDefinition<String> {
-  Good6(this.flag);
-  final bool flag;
-  @override
-  Parser<String> start() => flag ? letter().end() : digit().end();
-}
-''');
-  }
-
-  Future<void> test_missingEndOnConcreteStart() async {
-    await assertDiagnostics(
-      r'''
-import 'package:petitparser/petitparser.dart';
-
-class Bad extends GrammarDefinition<String> {
-  @override
-  Parser<String> start() => letter();
-}
-''',
-      [lint(123, 5)],
-    );
   }
 }
 

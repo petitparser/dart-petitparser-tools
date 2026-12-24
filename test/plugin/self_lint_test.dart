@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/src/cli/constants.dart';
 import 'package:petitparser_tools/src/plugin/plugin.dart';
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 final class _CollectingPluginRegistry extends RegistryBase
     with RegistryMixin
@@ -39,6 +40,37 @@ final class _CollectingPluginRegistry extends RegistryBase
 }
 
 void main() {
+  test('analysis_options.yaml enables all recommended lint rules', () {
+    final doc = loadYaml(File('analysis_options.yaml').readAsStringSync());
+    check(doc).isA<YamlMap>();
+    final plugins = (doc as YamlMap)['plugins'];
+    check(plugins).isA<YamlMap>();
+    final pluginConfig = (plugins as YamlMap)['petitparser_tools'];
+    check(pluginConfig).isA<YamlMap>();
+    final diagnostics = (pluginConfig as YamlMap)['diagnostics'];
+    check(diagnostics).isA<YamlMap>();
+    final diagMap = diagnostics as YamlMap;
+
+    final knownRuleCodes = {
+      for (final rule in ToolConstants.allRules) rule.code,
+    };
+    final unknownCodes = diagMap.keys
+        .cast<String>()
+        .where((code) => !knownRuleCodes.contains(code))
+        .toList();
+    check(
+      unknownCodes,
+      because: 'analysis_options.yaml must not list unknown or removed rules',
+    ).isEmpty;
+
+    for (final rule in ToolConstants.recommendedLintRules) {
+      check(
+        diagMap[rule],
+        because: 'recommended lint rule $rule must be enabled',
+      ).equals(true);
+    }
+  });
+
   test(
     'repository PetitParser code passes all warning and recommended lint rules',
     () async {

@@ -3,8 +3,8 @@ import 'package:analyzer/error/error.dart';
 import '../../../static_analysis/static_analysis.dart';
 import 'graph_rule_base.dart';
 
-/// Detects choice branches sharing identical FIRST sets (common-prefix
-/// factoring opportunity; opt-in).
+/// Detects inline `SequentialParser` choice branches sharing an identical
+/// leading prefix (common-prefix factoring opportunity; opt-in).
 class OverlappingChoiceRule extends PetitParserGraphRule {
   static const LintCode code = LintCode(
     'overlapping_choice',
@@ -17,8 +17,8 @@ class OverlappingChoiceRule extends PetitParserGraphRule {
     : super(
         name: 'overlapping_choice',
         description:
-            'Detects choice branches with identical FIRST sets that indicate '
-            'a common-prefix factoring opportunity.',
+            'Detects inline SequentialParser choice branches sharing an '
+            'identical leading prefix.',
       );
 
   @override

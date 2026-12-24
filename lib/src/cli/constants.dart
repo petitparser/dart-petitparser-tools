@@ -169,11 +169,6 @@ abstract final class ToolConstants {
       summary: 'Use char() instead of single-character string()',
     ),
     AnalyzerRuleDescriptor(
-      code: 'missing_end_on_start',
-      kind: AnalyzerRuleKind.lint,
-      summary: 'Append .end() to concrete GrammarDefinition.start()',
-    ),
-    AnalyzerRuleDescriptor(
       code: 'avoid_dynamic_parser_type',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
@@ -182,16 +177,19 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'unnecessary_flatten',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Remove redundant .flatten() on String-producing parser',
     ),
     AnalyzerRuleDescriptor(
       code: 'nested_choice',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Flatten nested ChoiceParser with compatible failureJoiner',
     ),
     AnalyzerRuleDescriptor(
       code: 'unmerged_character_choice',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'Merge adjacent char() alternatives into anyOf()/pattern()',
     ),
     AnalyzerRuleDescriptor(
@@ -203,11 +201,13 @@ abstract final class ToolConstants {
     AnalyzerRuleDescriptor(
       code: 'unused_result',
       kind: AnalyzerRuleKind.lint,
-      summary: 'Inner map/where/pick result discarded by outer parser',
+      recommended: true,
+      summary: 'Inner map/pick/token result discarded by outer parser',
     ),
     AnalyzerRuleDescriptor(
       code: 'redundant_skip_or_trim',
       kind: AnalyzerRuleKind.lint,
+      recommended: true,
       summary: 'No-op skip() or duplicate nested trim()',
     ),
     AnalyzerRuleDescriptor(
@@ -220,7 +220,8 @@ abstract final class ToolConstants {
       code: 'overlapping_choice',
       kind: AnalyzerRuleKind.lint,
       expensive: true,
-      summary: 'Choice branches sharing firstSet prefix (opt-in)',
+      summary:
+          'Inline sequence choice branches sharing leading prefix (opt-in)',
     ),
   ];
 
@@ -240,7 +241,12 @@ abstract final class ToolConstants {
     'prefer_to_choice_parser',
     'avoid_single_char_string',
     'avoid_dynamic_parser_type',
+    'unnecessary_flatten',
+    'nested_choice',
+    'unmerged_character_choice',
     'merge_string_sequence',
+    'unused_result',
+    'redundant_skip_or_trim',
   ];
 
   /// Critical crash/infinite-loop warnings promoted to `error` by

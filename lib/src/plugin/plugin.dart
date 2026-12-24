@@ -9,7 +9,6 @@ import 'assists/inline_parser.dart';
 import 'assists/move_choice_branch.dart';
 import 'assists/wrap_in_grammar_definition.dart';
 import 'assists/wrap_unwrap_combinator.dart';
-import 'fixes/add_end_to_start.dart';
 import 'fixes/add_flatten_message.dart';
 import 'fixes/collapse_string_sequence.dart';
 import 'fixes/delete_unused_parser.dart';
@@ -37,7 +36,6 @@ import 'rules/ast/expression_builder_misuse.dart';
 import 'rules/ast/invalid_pattern.dart';
 import 'rules/ast/invalid_pick_or_permute_index.dart';
 import 'rules/ast/invalid_repeat_bounds.dart';
-import 'rules/ast/missing_end_on_start.dart';
 import 'rules/ast/prefer_to_choice_parser.dart';
 import 'rules/ast/prefer_typed_map.dart';
 import 'rules/ast/prefer_typed_ref.dart';
@@ -99,7 +97,6 @@ class PetitParserPlugin extends Plugin {
       ..registerLintRule(PreferToChoiceParserRule())
       ..registerLintRule(AvoidSingleCharStringRule())
       ..registerLintRule(UnoptimizedFlattenRule())
-      ..registerLintRule(MissingEndOnStartRule())
       ..registerLintRule(AvoidDynamicParserTypeRule())
       ..registerLintRule(CharacterRepeaterRule())
       ..registerLintRule(UnnecessaryFlattenRule())
@@ -133,7 +130,6 @@ class PetitParserPlugin extends Plugin {
         AvoidSingleCharStringRule.code,
         ReplaceStringWithChar.new,
       )
-      ..registerFixForRule(MissingEndOnStartRule.code, AddEndToStart.new)
       ..registerFixForRule(
         UnnecessaryFlattenRule.code,
         RemoveUnnecessaryFlatten.new,

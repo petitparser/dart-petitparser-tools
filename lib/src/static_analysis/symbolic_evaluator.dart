@@ -3586,6 +3586,10 @@ final class _EvaluatorSession {
     final direct = scope[element];
     if (direct is _ParserValue) {
       _readScopeElements?.add(element);
+      if (element is FormalParameterElement ||
+          element is PatternVariableElement) {
+        origins.markParameterDerived(direct.parser);
+      }
       return direct.parser;
     }
 
@@ -3595,6 +3599,10 @@ final class _EvaluatorSession {
     final fromVar = scope[variableElement];
     if (fromVar is _ParserValue) {
       _readScopeElements?.add(variableElement);
+      if (variableElement is FormalParameterElement ||
+          variableElement is PatternVariableElement) {
+        origins.markParameterDerived(fromVar.parser);
+      }
       return fromVar.parser;
     }
 
@@ -4373,35 +4381,47 @@ final class _EvaluatorSession {
       return p;
     }
 
+    final hasExplicitMsg = _hasExplicitMessage(call.argumentList);
+    Parser<dynamic> recordChar(Parser<dynamic> p) {
+      if (hasExplicitMsg) origins.markCustomMessage(p);
+      return record(p);
+    }
+
     try {
       switch (name) {
         case 'any':
           final unicode = namedBool('unicode');
           if (unicode == null) return _makeOpaque('any', span);
           final msg = namedString('message');
-          return record(
+          return recordChar(
             msg == null
                 ? any(unicode: unicode)
                 : any(message: msg, unicode: unicode),
           );
         case 'digit':
           final msg = namedString('message');
-          return record(msg == null ? digit() : digit(message: msg));
+          return recordChar(msg == null ? digit() : digit(message: msg));
         case 'letter':
           final msg = namedString('message');
-          return record(msg == null ? letter() : letter(message: msg));
+          return recordChar(msg == null ? letter() : letter(message: msg));
         case 'lowercase':
           final msg = namedString('message');
-          return record(msg == null ? lowercase() : lowercase(message: msg));
+          return recordChar(
+            msg == null ? lowercase() : lowercase(message: msg),
+          );
         case 'uppercase':
           final msg = namedString('message');
-          return record(msg == null ? uppercase() : uppercase(message: msg));
+          return recordChar(
+            msg == null ? uppercase() : uppercase(message: msg),
+          );
         case 'whitespace':
           final msg = namedString('message');
-          return record(msg == null ? whitespace() : whitespace(message: msg));
+          return recordChar(
+            msg == null ? whitespace() : whitespace(message: msg),
+          );
         case 'word':
           final msg = namedString('message');
-          return record(msg == null ? word() : word(message: msg));
+          return recordChar(msg == null ? word() : word(message: msg));
         case 'char':
           if (args.isEmpty) return _makeOpaque('char', span);
           final value = _evalString(args[0], scope);
@@ -4410,7 +4430,7 @@ final class _EvaluatorSession {
           if (value == null || ignoreCase == null || unicode == null) {
             return _makeOpaque('char', span);
           }
-          return record(
+          return recordChar(
             char(
               value,
               message: namedString('message'),
@@ -4426,7 +4446,7 @@ final class _EvaluatorSession {
           if (chars == null || ignoreCase == null || unicode == null) {
             return _makeOpaque('anyOf', span);
           }
-          return record(
+          return recordChar(
             anyOf(
               chars,
               message: namedString('message'),
@@ -4442,7 +4462,7 @@ final class _EvaluatorSession {
           if (chars == null || ignoreCase == null || unicode == null) {
             return _makeOpaque('noneOf', span);
           }
-          return record(
+          return recordChar(
             noneOf(
               chars,
               message: namedString('message'),
@@ -4458,7 +4478,7 @@ final class _EvaluatorSession {
           if (pat == null || ignoreCase == null || unicode == null) {
             return _makeOpaque('pattern', span);
           }
-          return record(
+          return recordChar(
             pattern(
               pat,
               message: namedString('message'),
@@ -4478,7 +4498,7 @@ final class _EvaluatorSession {
               unicode == null) {
             return _makeOpaque('range', span);
           }
-          return record(
+          return recordChar(
             range(
               start,
               stop,
@@ -5099,7 +5119,11 @@ final class _EvaluatorSession {
       final paramElement = formal.declaredFragment?.element;
       if (paramElement == null) continue;
       if (i < evaluatedArgs.length) {
-        parametrizedScope[paramElement] = evaluatedArgs[i];
+        final arg = evaluatedArgs[i];
+        if (arg is _ParserValue) {
+          origins.markParameterDerived(arg.parser);
+        }
+        parametrizedScope[paramElement] = arg;
       } else if (formal.defaultClause?.value != null) {
         final defaultVal = _evalExpressionValue(
           formal.defaultClause!.value,
@@ -5127,6 +5151,15 @@ final class _EvaluatorSession {
     }
 
     return placeholder;
+  }
+
+  static bool _hasExplicitMessage(ArgumentList argumentList) {
+    final messageArg = PetitParserTypeChecker.namedArgument(
+      argumentList,
+      'message',
+    );
+    return messageArg != null &&
+        !ConstantEval.isNullConstant(messageArg.argumentExpression);
   }
 
   static bool _evalArgListsEqual(List<_EvalValue> a, List<_EvalValue> b) {
@@ -5890,7 +5923,11 @@ final class _EvaluatorSession {
           origins.recordChild(p, 1, AstSpan.fromEntity(filePath, args[0]));
           return record(p);
         case 'flatten':
-          return record(target.flatten(message: namedString('message')));
+          final flattened = target.flatten(message: namedString('message'));
+          if (_hasExplicitMessage(call.argumentList)) {
+            origins.markCustomMessage(flattened);
+          }
+          return record(flattened);
         case 'token':
           return record(target.token());
         case 'pick':

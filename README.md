@@ -62,7 +62,7 @@ VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hos
 
 ## Features
 
-- **Analyzer Diagnostics & Assists:** 16 default-on correctness warnings with clickable related locations, 17 opt-in performance and style lints, 20 quick fixes, and 25 refactoring assists for `GrammarDefinition`, mixins, `ExpressionBuilder`, and standalone `Parser` expressions.
+- **Analyzer Diagnostics & Assists:** 16 default-on correctness warnings with clickable related locations, 16 opt-in performance and style lints, 19 quick fixes, and 25 refactoring assists for `GrammarDefinition`, mixins, `ExpressionBuilder`, and standalone `Parser` expressions.
 - **Visualizers & Parser Inspector:** Dedicated **Railroad** and **Dependencies** Webview panels (pan/zoom, follow-selection with Pin, SVG/DOT/Mermaid export), plus **Parsers** and **Parser Inspector** Activity Bar views (`FIRST`/`FOLLOW` consumers, incoming/outgoing references, cycles, and Problems-panel recommendations).
 - **Interactive Run & Parser Debugger:** Safe **Static Mode** (result Text/Tree view, trace, profile, progress chart, backtrack heatmap), opt-in **Live Mode** in trusted workspaces, a time-travel step scrubber synced with editor highlights, and one-click **`Debug in Dart`**.
 - **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, parser Run execution, and external grammar import (`petitparser_import_grammar`) over standard MCP stdio.
@@ -84,7 +84,12 @@ plugins:
       prefer_to_choice_parser: true
       avoid_single_char_string: true
       avoid_dynamic_parser_type: true
+      unnecessary_flatten: true
+      nested_choice: true
+      unmerged_character_choice: true
       merge_string_sequence: true
+      unused_result: true
+      redundant_skip_or_trim: true
 
       # Promote a critical warning to error, or disable a warning
       left_recursion: error
@@ -116,7 +121,7 @@ Enabled automatically whenever the plugin is active (`DiagnosticSeverity.WARNING
 | `unreachable_optional` | `optional()` wrapping an already-nullable parser. | Remove redundant `.optional()` *(fix all in file)* |
 | `unused_parser` | Parser unreachable from `start()`. | Delete unused parser |
 
-### Opt-In Lint Rules (17)
+### Opt-In Lint Rules (16)
 
 Disabled by default (`DiagnosticSeverity.INFO`). Enable under `diagnostics:` in `analysis_options.yaml` (`true` or a severity).
 
@@ -127,18 +132,17 @@ Disabled by default (`DiagnosticSeverity.INFO`). Enable under `diagnostics:` in 
 | `prefer_typed_ref` | `recommended` | Use typed `ref0`..`ref9` instead of untyped `ref()`. | Replace with `refN` *(fix all in file)* |
 | `prefer_typed_sequence` | `recommended` | Use `seq2`..`seq9` instead of `[...].toSequenceParser()` or `p1 & p2 & ...` chains. | Replace with `seqN(...)` (and upgrade `.map()` to `.mapN()`) |
 | `avoid_single_char_string` | `recommended` | Use `char()` instead of single-character `string()`. | Replace with `char(...)` *(fix all in file)* |
-| `missing_end_on_start` | — | Append `.end()` to concrete `GrammarDefinition.start()`. | Append `.end()` |
 | `prefer_typed_map` | `recommended` | Use `.map2()`..`.map9()` instead of `.map()` on positional record parsers. | Replace with `.mapN(...)` |
 | `prefer_to_choice_parser` | `recommended` | Use `[...].toChoiceParser()` instead of chained `\|` operators. | Replace with `[...].toChoiceParser()` |
 | `avoid_dynamic_parser_type` | `recommended` | Avoid raw `Parser` / `Parser<dynamic>` parser return types. | — |
-| `unnecessary_flatten` | — | Remove redundant `.flatten()` on a `String`-producing parser. | Remove `.flatten()` *(fix all in file)* |
-| `nested_choice` | — | Flatten nested `ChoiceParser` with compatible `failureJoiner`. | Flatten nested choice *(fix all in file)* |
-| `unmerged_character_choice` | — | Merge adjacent `char()` alternatives into `anyOf()`/`pattern()`. | Merge into `anyOf(...)` |
+| `unnecessary_flatten` | `recommended` | Remove redundant `.flatten()` on a `String`-producing parser. | Remove `.flatten()` *(fix all in file)* |
+| `nested_choice` | `recommended` | Flatten nested `ChoiceParser` with compatible `failureJoiner`. | Flatten nested choice *(fix all in file)* |
+| `unmerged_character_choice` | `recommended` | Merge adjacent `char()` alternatives into `anyOf()`/`pattern()`. | Merge into `anyOf(...)` |
 | `merge_string_sequence` | `recommended` | Collapse flattened string/char sequence into `string()`. | Collapse into `string(...)` |
-| `unused_result` | — | Inner `map`/`where`/`pick` result discarded by outer parser. | — |
-| `redundant_skip_or_trim` | — | No-op `.skip()` or duplicate nested `.trim()`. | Remove redundant `.skip()` / `.trim()` *(fix all in file)* |
-| `duplicate_parser` | — | Structurally identical parser built multiple times *(expensive)*. | — |
-| `overlapping_choice` | — | Choice branches sharing `firstSet` prefix *(expensive)*. | — |
+| `unused_result` | `recommended` | Inner `map`/`pick`/`token` result discarded by outer parser. | — |
+| `redundant_skip_or_trim` | `recommended` | No-op `.skip()` or duplicate nested `.trim()`. | Remove redundant `.skip()` / `.trim()` *(fix all in file)* |
+| `duplicate_parser` | — | Structurally identical non-trivial parser built multiple times *(expensive)*. | — |
+| `overlapping_choice` | — | Inline sequence choice branches sharing a leading prefix *(expensive)*. | — |
 
 ## Screenshots
 

@@ -227,15 +227,20 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
       'prefer_to_choice_parser',
       'merge_string_sequence',
       'avoid_dynamic_parser_type',
+      'unnecessary_flatten',
+      'nested_choice',
+      'unmerged_character_choice',
+      'unused_result',
+      'redundant_skip_or_trim',
     ]) {
       assert.equal(inspected.diagnostics[added], true);
     }
-    for (const removed of [
+    for (const optInOnly of [
       'unoptimized_flatten',
-      'missing_end_on_start',
-      'unused_result',
+      'duplicate_parser',
+      'overlapping_choice',
     ]) {
-      assert.equal(inspected.diagnostics[removed], undefined);
+      assert.equal(inspected.diagnostics[optInOnly], undefined);
     }
   });
 

@@ -1092,7 +1092,7 @@ abstract final class ParserDiscovery {
       'Flatten the nested choice directly into the outer choice list.',
     GraphIssueKind.unmergedCharacterChoice => 'Merge adjacent character parsers into a single `anyOf(...)` or `pattern(...)`.',
     GraphIssueKind.mergeStringSequence => 'Collapse consecutive character/string literals followed by `.flatten()` into `string(...)`.',
-    GraphIssueKind.unusedResult => 'Remove the discarded `.map`/`.where`/`.token` inside `.flatten()`/`.trim()`/`.skip()`.',
+    GraphIssueKind.unusedResult => 'Remove the discarded `.map`/`.pick`/`.token` inside `.flatten()`/`.trim()`/`.skip()`.',
     GraphIssueKind.redundantSkipOrTrim =>
       'Remove the no-op `.skip()` or redundant nested `.trim()`.',
     GraphIssueKind.duplicateParser =>

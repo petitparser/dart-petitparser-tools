@@ -252,6 +252,11 @@ final class GrammarGraphAnalysis {
 /// 3. Keep [GraphIssue], [GraphIssueKind], and [GraphRelatedLocation] unchanged
 ///    so the analyzer plugin and IDE server require no downstream changes.
 abstract final class GraphCorrectnessLinter {
+  /// Minimum local structural node count (excluding synthetic adapters and
+  /// counting each parser reference boundary as 1 node) required for
+  /// `duplicate_parser` to report a duplicate subtree.
+  static const int minDuplicateParserSubtreeSize = 4;
+
   /// Runs all default-on correctness graph warnings (11 rules, including
   /// `unused_parser`) over [evaluation], returning deduplicated
   /// [GraphIssue]s with exact primary and related spans.
@@ -1302,9 +1307,19 @@ abstract final class GraphCorrectnessLinter {
     required RuleKey? owningRule,
     required List<GraphIssue> output,
   }) {
-    if (parser is! FlattenParser || parser.message != null) return;
-    final delegate = origins.unwrapRuleWrappers(parser.delegate);
-    if (delegate is OpaqueParser) return;
+    if (parser is! FlattenParser ||
+        parser.message != null ||
+        origins.hasCustomMessage(parser)) {
+      return;
+    }
+    // Do not unwrap parser reference boundaries (`ref0`..`ref9`) or inspect
+    // delegates passed in via formal parameters of reusable helpers.
+    final delegate = parser.delegate;
+    if (origins.isRuleWrapper(delegate) ||
+        origins.isParameterDerived(delegate) ||
+        delegate is OpaqueParser) {
+      return;
+    }
     if (delegate is! CharacterParser &&
         delegate is! FlattenParser &&
         delegate is! NewlineParser &&
@@ -1315,7 +1330,7 @@ abstract final class GraphCorrectnessLinter {
     }
 
     final primarySpan = origins.findSpanOrDescendant(parser);
-    final delegateSpan = origins.findSpanOrDescendant(parser.delegate);
+    final delegateSpan = origins.findSpanOrDescendant(delegate);
     output.add(
       GraphIssue(
         kind: GraphIssueKind.unnecessaryFlatten,
@@ -1396,7 +1411,9 @@ abstract final class GraphCorrectnessLinter {
     var start = -1;
     for (var i = 0; i <= children.length; i++) {
       final isMergeable =
-          i < children.length && children[i] is SingleCharacterParser;
+          i < children.length &&
+          children[i] is SingleCharacterParser &&
+          !origins.hasCustomMessage(children[i]);
       if (isMergeable) {
         if (start < 0) start = i;
       } else if (start >= 0) {
@@ -1507,6 +1524,8 @@ abstract final class GraphCorrectnessLinter {
 
     // Breadth-first search from each discarded root to find the nearest
     // non-synthetic result-producing parser whose value is thrown away.
+    // Stop at reusable parser reference boundaries and consuming/filtering
+    // combinators (`.where`, side-effectful `.map`, `.callCC`).
     final discardedProducers = <Parser<dynamic>>[];
     final visited = Set<Parser<dynamic>>.identity()..add(parser);
     final queue = <Parser<dynamic>>[...roots];
@@ -1514,6 +1533,12 @@ abstract final class GraphCorrectnessLinter {
       final current = queue[i];
       if (!visited.add(current)) continue;
       if (current is OpaqueParser) continue;
+      if (origins.isRuleWrapper(current)) continue;
+      if (current is WhereParser ||
+          (current is MapParser && current.hasSideEffects) ||
+          current is ContinuationParser) {
+        continue;
+      }
       if (!origins.isSynthetic(current) && _isResultProducing(current)) {
         discardedProducers.add(current);
         continue;
@@ -1545,7 +1570,7 @@ abstract final class GraphCorrectnessLinter {
         parser: parser,
         message:
             'Outer parser discards the result of an inner result-producing '
-            'parser (`.map`, `.where`, `.pick`, `.permute`, `.token`, `.cast`, '
+            'parser (`.map`, `.pick`, `.permute`, `.token`, `.cast`, '
             '`.constant`, or `.flatten`).',
         primarySpan: primarySpan,
         owningRule: owningRule,
@@ -1563,8 +1588,7 @@ abstract final class GraphCorrectnessLinter {
       (parser is MapParser && !parser.hasSideEffects) ||
       parser is PermuteParser ||
       parser is PickParser ||
-      parser is TokenParser ||
-      parser is WhereParser;
+      parser is TokenParser;
 
   static void _checkRedundantSkipOrTrim(
     Parser<dynamic> parser, {
@@ -1629,8 +1653,20 @@ abstract final class GraphCorrectnessLinter {
     final groups = DuplicateParserBucketIndex.forAnalyzer(analyzer)
         .duplicateGroups(origins: origins, skipRuleWrappers: true);
 
+    final candidates =
+        <
+          ({
+            int size,
+            List<Parser<dynamic>> instances,
+            List<MapEntry<AstSpan, Parser<dynamic>>>? spanEntries,
+            List<Parser<dynamic>> rawGroup,
+          })
+        >[];
+
     for (final group in groups) {
       if (group.first is SettableParser) continue;
+      final size = _localSubtreeSize(group.first, origins);
+      if (size < minDuplicateParserSubtreeSize) continue;
 
       if (hasRecordedOrigins) {
         // Deduplicate by exact `AstSpan` so parametrized parser expansions of
@@ -1644,8 +1680,33 @@ abstract final class GraphCorrectnessLinter {
           bySpan.putIfAbsent(span, () => node);
         }
         if (bySpan.length < 2) continue;
-
         final entries = bySpan.entries.toList(growable: false);
+        candidates.add((
+          size: size,
+          instances: [for (final e in entries) e.value],
+          spanEntries: entries,
+          rawGroup: group,
+        ));
+      } else {
+        candidates.add((
+          size: size,
+          instances: group,
+          spanEntries: null,
+          rawGroup: group,
+        ));
+      }
+    }
+
+    // Report maximal duplicate subtrees first and suppress child groups whose
+    // instances are all strict local descendants of already-reported groups.
+    candidates.sort((a, b) => b.size.compareTo(a.size));
+    final coveredDescendants = Set<Parser<dynamic>>.identity();
+
+    for (final candidate in candidates) {
+      if (candidate.instances.every(coveredDescendants.contains)) continue;
+
+      final entries = candidate.spanEntries;
+      if (entries != null) {
         final firstSpan = entries.first.key;
         final repeated = entries[1];
         final relatedLocations = <GraphRelatedLocation>[
@@ -1679,6 +1740,7 @@ abstract final class GraphCorrectnessLinter {
         );
       } else {
         // Direct raw `Analyzer` test without AST spans.
+        final group = candidate.rawGroup;
         final repeated = group[1];
         output.add(
           GraphIssue(
@@ -1692,6 +1754,43 @@ abstract final class GraphCorrectnessLinter {
           ),
         );
       }
+
+      for (final instance in candidate.instances) {
+        _collectStrictLocalDescendants(instance, origins, coveredDescendants);
+      }
+    }
+  }
+
+  /// Counts non-synthetic nodes in [root]'s local subtree, treating each nested
+  /// parser reference boundary (`origins.isRuleWrapper`) as a single atomic
+  /// node so `ref0(x)` does not inflate the size with `x`'s body.
+  static int _localSubtreeSize(Parser<dynamic> root, ParserOriginMap origins) {
+    final visited = Set<Parser<dynamic>>.identity();
+    final stack = <Parser<dynamic>>[root];
+    var count = 0;
+    while (stack.isNotEmpty) {
+      final current = stack.removeLast();
+      if (!visited.add(current)) continue;
+      if (!origins.isSynthetic(current)) count++;
+      if (!identical(current, root) && origins.isRuleWrapper(current)) continue;
+      stack.addAll(current.children);
+    }
+    return count;
+  }
+
+  static void _collectStrictLocalDescendants(
+    Parser<dynamic> root,
+    ParserOriginMap origins,
+    Set<Parser<dynamic>> out,
+  ) {
+    final stack = <Parser<dynamic>>[...root.children];
+    final visited = Set<Parser<dynamic>>.identity()..add(root);
+    while (stack.isNotEmpty) {
+      final current = stack.removeLast();
+      if (!visited.add(current)) continue;
+      out.add(current);
+      if (origins.isRuleWrapper(current)) continue;
+      stack.addAll(current.children);
     }
   }
 
@@ -1723,27 +1822,36 @@ abstract final class GraphCorrectnessLinter {
         for (var i = 0; i < activeLimit; i++)
           origins.unwrapRuleWrappers(children[i]),
       ];
-      final firstSets = [
-        for (var i = 0; i < activeLimit; i++) analyzer.firstSet(children[i]),
-      ];
 
       final reported = <int>{};
       for (var i = 0; i < activeLimit; i++) {
-        final firstI = firstSets[i];
-        if (firstI.isEmpty || firstI.any((p) => p is OpaqueParser)) continue;
+        final branchI = children[i];
+        if (branchI is! SequentialParser ||
+            origins.isSynthetic(branchI) ||
+            branchI.children.isEmpty) {
+          continue;
+        }
+        final headI = branchI.children.first;
+        if (headI is OpaqueParser) continue;
         final firstSpan = origins.childSpanFor(parser, i);
         for (var j = i + 1; j < activeLimit; j++) {
           if (reported.contains(j)) continue;
+          final branchJ = children[j];
+          if (branchJ is! SequentialParser ||
+              origins.isSynthetic(branchJ) ||
+              branchJ.children.isEmpty) {
+            continue;
+          }
           // Do not stack `overlapping_choice` onto `repeated_choice` or
           // `shadowed_choice`.
           if (unwrapped[i].isEqualTo(unwrapped[j])) continue;
-          if (!analyzer.isNullable(children[i]) &&
+          if (!analyzer.isNullable(branchI) &&
               _isShadowed(unwrapped[i], unwrapped[j], origins)) {
             continue;
           }
-          final firstJ = firstSets[j];
-          if (firstJ.isEmpty || firstJ.any((p) => p is OpaqueParser)) continue;
-          if (_isParserSetEqual(firstI, firstJ)) {
+          final headJ = branchJ.children.first;
+          if (headJ is OpaqueParser) continue;
+          if (headI.isEqualTo(headJ)) {
             reported.add(j);
             final secondSpan = origins.childSpanFor(parser, j);
             output.add(
@@ -1751,17 +1859,18 @@ abstract final class GraphCorrectnessLinter {
                 kind: GraphIssueKind.overlappingChoice,
                 parser: parser,
                 message:
-                    'Choice branches at index $i and $j have identical '
-                    'FIRST sets; consider factoring out their common prefix.',
+                    'Choice branches at index $i and $j share an identical '
+                    'leading prefix; factor out the common prefix.',
                 primarySpan: secondSpan,
                 owningRule: owner,
                 primaryChildIndex: j,
-                relatedParsers: [children[i]],
+                relatedParsers: [branchI],
                 relatedLocations: [
                   if (firstSpan != null && firstSpan != secondSpan)
                     GraphRelatedLocation(
                       span: firstSpan,
-                      message: 'Earlier branch $i has an identical FIRST set.',
+                      message:
+                          'Earlier branch $i shares the same leading prefix.',
                     ),
                 ],
               ),
@@ -1770,21 +1879,6 @@ abstract final class GraphCorrectnessLinter {
         }
       }
     }
-  }
-
-  static bool _isParserSetEqual(
-    Iterable<Parser<dynamic>> first,
-    Iterable<Parser<dynamic>> second,
-  ) {
-    final firstList = first.toList(growable: false);
-    final secondList = second.toList(growable: false);
-    for (final a in firstList) {
-      if (!secondList.any(a.isEqualTo)) return false;
-    }
-    for (final b in secondList) {
-      if (!firstList.any(b.isEqualTo)) return false;
-    }
-    return true;
   }
 
   /// Returns the unique BMP UTF-16 code unit matched by [predicate], or `null`

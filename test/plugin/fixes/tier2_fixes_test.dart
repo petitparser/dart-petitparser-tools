@@ -446,12 +446,6 @@ import 'package:petitparser/petitparser.dart';
 final p = [anyOf('ab'), string('cd')].toChoiceParser();
 ''',
     );
-
-    await assertNoFix(r'''
-import 'package:petitparser/petitparser.dart';
-
-final p = char('a', message: 'custom') | char('b');
-''');
   }
 }
 

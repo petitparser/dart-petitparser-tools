@@ -1,6 +1,6 @@
 # Upstream Proposal for `package:petitparser` Reflection, Optimizer & Resolution
 
-This document captures three concrete, backwards-compatible improvements identified while building `petitparser_tools`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
+This document captures concrete, backwards-compatible improvements identified while building `petitparser_tools`, ready to submit as upstream PRs to [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser).
 
 ---
 
@@ -184,3 +184,79 @@ Resolution invariants to preserve:
 - Removes the `_resolveWithLabels` and `_KeepLabelOptimizeRule` workarounds in `petitparser_tools` Live Mode.
 - Makes `Labeled only` filtering, Trace, Profile, Diagnose, Backtrack, and the Time-Travel Debugger work accurately for private productions, parametrized productions (`ref1`..`ref9`), `undefined()` placeholders, and custom `build()` overrides.
 - Equally useful outside the IDE for standalone `trace(grammar.build(labeled: true))` and `profile(grammar.build(labeled: true))` workflows.
+
+---
+
+## 4. `DuplicateParser` Minimum Subtree Size Threshold & Maximal-Subtree Suppression
+
+### Current Limitation
+
+In `lib/src/reflection/internal/linter_rules.dart`, `DuplicateParser` reports every equivalence class of structurally identical `Parser` nodes with `length >= 2`, regardless of size or containment. On real-world grammars (e.g., `DartGrammarDefinition`, `BibTeXDefinition`), this floods output with:
+
+- Single leaf parsers (`char(',')`, `char('{')`, `any()`, `whitespace()`, `letter()`).
+- Trivial single-combinator wrappers (`whitespace().star()`, `ref0(expr).optional()`, `letter().not()`).
+- Cascading child diagnostics: whenever a parent subtree like `seq3(char('{'), ref0(body), char('}'))` is duplicated, `char('{')` and `char('}')` are also reported separately.
+
+### Proposed Improvement
+
+1. Add a named threshold constant (and optional constructor parameter) on `DuplicateParser`:
+
+   ```dart
+   class DuplicateParser extends LinterRule {
+     /// Minimum local structural node count (counting each [LabeledParser]
+     /// reference boundary as 1 atomic node) required to report a duplicate.
+     static const int defaultMinSubtreeSize = 4;
+
+     const DuplicateParser({
+       this.minSubtreeSize = defaultMinSubtreeSize,
+       super.title = 'Duplicate parser',
+       ...
+     });
+
+     final int minSubtreeSize;
+   }
+   ```
+
+2. Compute each candidate's **local subtree size**, counting nodes in its subtree without descending past nested `LabeledParser` rule boundaries so `ref0(rule)` counts as 1 node rather than the entire target production. Skip candidates with `size < minSubtreeSize`.
+3. Apply **maximal-subtree suppression**: sort qualifying duplicate groups by descending local subtree size, maintain a `Set<Parser>.identity()` of strict local descendants of already-reported groups (again stopping at `LabeledParser` boundaries), and skip any candidate group whose instances are all already covered.
+
+### Impact
+
+- Eliminates leaf noise and cascading child duplicates while keeping meaningful structural duplicates (such as repeated `seq3(char('('), digit().plusString(), char(')'))` or repeated multi-step combinator chains).
+- Configurable via `minSubtreeSize` for callers that prefer stricter or looser reporting.
+
+---
+
+## 5. `OverlappingChoice` PEG-Aware Inline Common-Prefix Detection
+
+### Current Limitation
+
+`OverlappingChoice` compares `analyzer.firstSet(branchI)` and `analyzer.firstSet(branchJ)` across arbitrary choice alternatives, including separate `ref0(...)` productions. In PEG grammars, ordered choice intentionally resolves overlapping `FIRST` sets via backtracking (for example, `float | integer`, `assign | call`, `keywordMessage | unaryMessage`, `multilineString | simpleString`, `uriAutolink | emailAutolink`). Factoring across named productions usually hurts readability and forces awkward AST plumbing, and branches like `uriAutolink | emailAutolink` do not even share a factorable prefix parser.
+
+### Proposed Improvement
+
+Restrict `OverlappingChoice` to **directly factorable inline common prefixes**:
+
+1. Only inspect pairs `(i, j)` of reachable branches where both `children[i]` and `children[j]` are direct `SequentialParser` instances (do **not** unwrap `LabeledParser` rule boundaries) with non-empty `children`.
+2. Continue skipping duplicate (`isEqualTo`) and shadowed (`_isShadowed`) pairs.
+3. Report an issue when the leading children match structurally (`branchI.children.first.isEqualTo(branchJ.children.first)`), rather than comparing arbitrary transitive `FIRST` sets.
+
+### Impact
+
+- Eliminates cross-rule PEG false positives while preserving high-signal suggestions for directly factorable inline sequences (e.g., `seq2(char('a'), char('b')) | seq2(char('a'), char('c'))`).
+
+---
+
+## 6. `UnusedResult` & `UnnecessaryFlatten` Soundness & Boundary Respect
+
+### Current Limitation
+
+When run on resolved grammars with `LabeledParser` rule boundaries, both `UnusedResult` and `UnnecessaryFlatten` can cross production boundaries and blame callers for reusable rules:
+
+- `UnusedResult` traverses into `ref0(...)` targets (e.g., `p.skip(before: ref0(hidden))` or `ref0(interrupt).not()`), and treats `WhereParser` as a discardable result transformation even though `.where(...)` is a filtering predicate that changes the accepted language and consumes its inner parser's result.
+- `UnnecessaryFlatten` unwraps `LabeledParser` rule boundaries, flagging `ref0(ident).flatten()` whenever `ident` happens to currently return a `String` primitive.
+
+### Proposed Improvement
+
+- In `UnusedResult`: stop traversal at `LabeledParser` rule boundaries, `WhereParser`, `MapParser` with `hasSideEffects: true`, and `ContinuationParser`; remove `WhereParser` from the set of discardable result-producing parsers.
+- In `UnnecessaryFlatten`: do **not** unwrap `LabeledParser` rule boundaries when inspecting `parser.delegate`.

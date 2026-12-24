@@ -5,6 +5,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../../../static_analysis/static_analysis.dart';
+import 'character_repeater.dart';
 import 'petitparser_rule.dart';
 
 /// Flags `.flatten()` calls without a `message:` argument, which prevents
@@ -60,6 +61,10 @@ class _Visitor extends SimpleAstVisitor<void> {
         !ConstantEval.isNullConstant(messageArg.argumentExpression)) {
       return;
     }
+
+    // Avoid overlapping with `character_repeater`, whose fix replaces the
+    // entire `<char>.<repeater>().flatten()` chain with `.*String()`.
+    if (CharacterRepeaterRule.match(node) != null) return;
 
     rule.reportAtNode(node.methodName);
   }

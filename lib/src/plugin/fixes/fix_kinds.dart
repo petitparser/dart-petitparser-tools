@@ -71,12 +71,6 @@ abstract final class PetitParserFixKinds {
     "Replace single-character 'string' calls with 'char' everywhere in file",
   );
 
-  static const addEndToStart = FixKind(
-    'petitparser.fix.addEndToStart',
-    DartFixKindPriority.standard,
-    "Append '.end()' to 'start()'",
-  );
-
   static const removeUnnecessaryFlatten = FixKind(
     'petitparser.fix.removeUnnecessaryFlatten',
     DartFixKindPriority.standard,

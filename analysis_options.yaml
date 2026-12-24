@@ -31,14 +31,13 @@ plugins:
       prefer_to_choice_parser: true
       avoid_single_char_string: true
       avoid_dynamic_parser_type: true
+      unnecessary_flatten: true
+      nested_choice: true
+      unmerged_character_choice: true
       merge_string_sequence: true
+      unused_result: true
+      redundant_skip_or_trim: true
       # Other
-      unoptimized_flatten: false
-      missing_end_on_start: false
-      unnecessary_flatten: false
-      nested_choice: false
-      unmerged_character_choice: false
-      unused_result: false
-      redundant_skip_or_trim: false
-      duplicate_parser: false
-      overlapping_choice: false
+      unoptimized_flatten: true
+      duplicate_parser: true
+      overlapping_choice: true

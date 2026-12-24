@@ -156,15 +156,20 @@ plugins:
         'prefer_to_choice_parser',
         'merge_string_sequence',
         'avoid_dynamic_parser_type',
+        'unnecessary_flatten',
+        'nested_choice',
+        'unmerged_character_choice',
+        'unused_result',
+        'redundant_skip_or_trim',
       ]) {
         check(diagnostics[added]).equals(true);
       }
-      for (final removed in const [
+      for (final optInOnly in const [
         'unoptimized_flatten',
-        'missing_end_on_start',
-        'unused_result',
+        'duplicate_parser',
+        'overlapping_choice',
       ]) {
-        check(diagnostics.containsKey(removed)).isFalse;
+        check(diagnostics.containsKey(optInOnly)).isFalse;
       }
     });
 
