@@ -63,7 +63,7 @@ VS Code registers `petitparser_mcp_server` automatically. For standalone MCP hos
 ## Features
 
 - **Analyzer Diagnostics & Assists:** 16 default-on correctness warnings with clickable related locations, 16 opt-in performance and style lints, 19 quick fixes, and 25 refactoring assists for `GrammarDefinition`, mixins, `ExpressionBuilder`, and standalone `Parser` expressions.
-- **Visualizers & Parser Inspector:** Dedicated **Railroad** and **Dependencies** Webview panels (pan/zoom, follow-selection with Pin, SVG/DOT/Mermaid export), plus **Parsers** and **Parser Inspector** Activity Bar views (`FIRST`/`FOLLOW` consumers, incoming/outgoing references, cycles, and Problems-panel recommendations).
+- **Visualizers & Parser Inspector:** Dedicated **Railroad** and **Dependencies** Webview panels (pan/zoom, follow-selection with Pin, SVG/DOT/Mermaid export), plus **Parsers** and **Parser Inspector** Activity Bar views (`FIRST`/`FOLLOW` consumers, incoming/outgoing references, and cycles).
 - **Interactive Run & Parser Debugger:** Safe **Static Mode** (result Text/Tree view, trace, profile, progress chart, backtrack heatmap), opt-in **Live Mode** in trusted workspaces, a time-travel step scrubber synced with editor highlights, and one-click **`Debug in Dart`**.
 - **MCP Server:** Exposes parser discovery, grammar inspection, dependency graphs, parser Run execution, and external grammar import (`petitparser_import_grammar`) over standard MCP stdio.
 

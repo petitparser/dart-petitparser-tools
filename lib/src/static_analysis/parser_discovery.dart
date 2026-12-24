@@ -724,103 +724,9 @@ abstract final class ParserDiscovery {
       );
     }
 
-    // 2. Per-parser structural, caching, optimizer, end-of-input & opaque
-    // recommendations.
+    // 2. Per-parser structural & opaque recommendations.
     for (final discovered in parsers) {
-      // 2a. Rebuilt inside a loop or on every call to imperative code.
-      if (discovered.isInsideLoop) {
-        final isBuild =
-            discovered.kind == DiscoveredParserKind.grammarBuildCall;
-        recs.add(
-          ParserRecommendation(
-            code: isBuild ? 'cache_grammar_build' : 'cache_parser_instance',
-            category: RecommendationCategory.performance,
-            severity: RecommendationSeverity.warning,
-            parserId: discovered.id,
-            parserName: discovered.displayName,
-            message: isBuild
-                ? "GrammarDefinition '.build()' is invoked inside a loop in '${discovered.enclosingName ?? discovered.name}', rebuilding and resolving the entire parser graph on every iteration."
-                : "Inline parser '${discovered.displayName}' is reconstructed on every loop iteration.",
-            suggestion: 'Hoist the parser construction outside the loop into a `final` local variable, `static final` field, or top-level `final` constant.',
-            span: discovered.span,
-          ),
-        );
-      } else if (discovered.isRebuiltPerCall &&
-          (discovered.kind == DiscoveredParserKind.grammarBuildCall ||
-              discovered.nodeCount >= 3)) {
-        final isBuild =
-            discovered.kind == DiscoveredParserKind.grammarBuildCall;
-        recs.add(
-          ParserRecommendation(
-            code: isBuild ? 'cache_grammar_build' : 'cache_parser_instance',
-            category: RecommendationCategory.performance,
-            severity: RecommendationSeverity.info,
-            parserId: discovered.id,
-            parserName: discovered.displayName,
-            message: isBuild
-                ? "GrammarDefinition '.build()' is executed inside '${discovered.enclosingName ?? discovered.name}' on every call."
-                : "Parser '${discovered.displayName}' (${discovered.nodeCount} nodes) is built freshly on every call to '${discovered.enclosingName ?? discovered.name}'.",
-            suggestion: 'Cache the built parser in a `static final` field or top-level `final` variable so combinator construction and `resolve()` run once.',
-            span: discovered.span,
-          ),
-        );
-      }
-
-      // 2b. Missing `.end()` on concrete `GrammarDefinition.start()` or inline
-      // `.parse(...)` entry parsers.
-      if (discovered.grammar != null &&
-          !discovered.grammar!.isMixin &&
-          !discovered.grammar!.isAbstract &&
-          !discovered.grammar!.isImplicit &&
-          discovered.grammar!.startParser != null) {
-        final startAnalyzer =
-            grammarAnalyses[discovered.grammar!]?.startAnalyzer;
-        final hasEnd =
-            startAnalyzer?.parsers.any((p) => p is EndOfInputParser) ?? false;
-        if (!hasEnd && !discovered.hasOpaque && discovered.nodeCount > 0) {
-          recs.add(
-            ParserRecommendation(
-              code: 'add_end_matcher',
-              category: RecommendationCategory.correctness,
-              severity: RecommendationSeverity.info,
-              parserId: discovered.id,
-              parserName: discovered.displayName,
-              message:
-                  "Concrete grammar '${discovered.name}' has a `start()` parser without `.end()`, so trailing unparsed input will silently succeed.",
-              suggestion: 'Append `.end()` to `start()` unless prefix/streaming parsing is intentional.',
-              span:
-                  discovered.grammar!.origins.ruleDefinitions[discovered
-                      .grammar!
-                      .startRuleKey] ??
-                  discovered.span,
-            ),
-          );
-        }
-      } else if (discovered.standalone != null &&
-          discovered.kind == DiscoveredParserKind.inlineInvocation &&
-          !discovered.hasOpaque &&
-          discovered.nodeCount >= 2) {
-        final analyzer = standaloneAnalyzers[discovered.standalone!];
-        final hasEnd =
-            analyzer?.parsers.any((p) => p is EndOfInputParser) ?? false;
-        if (!hasEnd) {
-          recs.add(
-            ParserRecommendation(
-              code: 'add_end_matcher',
-              category: RecommendationCategory.correctness,
-              severity: RecommendationSeverity.info,
-              parserId: discovered.id,
-              parserName: discovered.displayName,
-              message:
-                  "Inline parser '${discovered.displayName}' does not call `.end()`, so partial prefixes will report success.",
-              suggestion: 'Add `.end()` if the entire input string must match.',
-              span: discovered.span,
-            ),
-          );
-        }
-      }
-
-      // 2c. Promote complex standalone/inline parser to GrammarDefinition.
+      // 2a. Promote complex standalone/inline parser to GrammarDefinition.
       if (discovered.standalone != null &&
           discovered.kind != DiscoveredParserKind.grammarBuildCall) {
         final analyzer = standaloneAnalyzers[discovered.standalone!];
@@ -848,7 +754,7 @@ abstract final class ParserDiscovery {
         }
       }
 
-      // 2d. Opaque / skipped action transparency notice.
+      // 2b. Opaque / skipped action transparency notice.
       if (discovered.hasOpaque || discovered.skippedActionKinds.isNotEmpty) {
         final details = <String>[
           if (discovered.hasOpaque) 'opaque/dynamic expressions',

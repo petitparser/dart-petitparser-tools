@@ -89,7 +89,7 @@
     "viewsWelcome": [
       {
         "view": "petitparser.parsers",
-        "contents": "No PetitParser files found in this workspace. Open a Dart file importing package:petitparser to inspect grammars and parsers. Recommendations appear in the Problems panel.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
+        "contents": "No PetitParser files found in this workspace. Open a Dart file importing package:petitparser to inspect grammars and parsers.\n[Import Grammar...](command:petitparser.importGrammar)\n[Enable Analyzer Plugin in Project](command:petitparser.enableInProject)"
       },
       {
         "view": "petitparser.parserInspector",

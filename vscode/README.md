@@ -20,8 +20,8 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
     - `PetitParser: Remove from Project`
 - **Inline CodeLens:**
   - Consistent quick actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`), `parametrized parser (N)` labels, and compact status badges (`ε`, `↻`, `N warnings`) above grammars and parsers.
-- **Two Native Sidebar TreeViews + Problems Panel Integration:**
-  - **Parsers:** Lists workspace Dart files containing PetitParser grammars and parser declarations lazily (`Files → Grammar definitions → Parsers / Parametrized parsers`, plus top-level parser declarations directly under each file), auto-expanding the active editor's file. Recommendations are published directly to VS Code's standard **Problems** panel (deduplicated against `petitparser_tools` diagnostics).
+- **Two Native Sidebar TreeViews:**
+  - **Parsers:** Lists workspace Dart files containing PetitParser grammars and parser declarations lazily (`Files → Grammar definitions → Parsers / Parametrized parsers`, plus top-level parser declarations directly under each file), auto-expanding the active editor's file.
   - **Parser Inspector (Cursor-Synced, Pinnable):** Automatically updates as the cursor moves across Dart parsers to display top-level properties (**Name**, **Type**, **Nullable**, **Recursion**, **Reachable**, **Fidelity**), followed by four collapsed-by-default groups (**First consumers**, **Following consumers**, **Incoming references**, and **Outgoing references**) with one-click navigation and a **Pin** toggle.
 - **Separate Railroad & Dependencies Webviews (`ViewColumn.Beside`):**
   - Both panels default to **100% zoom** (with cursor-anchored pan/zoom and click-to-reset 100%) and **follow editor/sidebar selection automatically** across files, grammars, and parsers, with a **Pin** toggle in the toolbar to lock onto the current target.

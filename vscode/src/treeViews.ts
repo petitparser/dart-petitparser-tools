@@ -2,7 +2,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { RecommendationDiagnosticsManager } from './diagnostics';
 import {
   buildInspectorProperties,
   INSPECTOR_GROUP_IDS,
@@ -101,10 +100,7 @@ export class ParsersTreeDataProvider
   private scanPromise: Promise<void> | null = null;
   private activeFilePath: string | null = null;
 
-  constructor(
-    private readonly serverClient: PetitParserServerClient,
-    private readonly diagnostics?: RecommendationDiagnosticsManager,
-  ) {}
+  constructor(private readonly serverClient: PetitParserServerClient) {}
 
   get currentInspect(): InspectGrammarResult | null {
     return this.activeFilePath
@@ -142,19 +138,11 @@ export class ParsersTreeDataProvider
       if (editor.document.isDirty) {
         await this.serverClient.syncOverlay(filePath, editor.document.getText());
       }
-      const [inspect, discovery] = await Promise.all([
-        this.serverClient.inspectGrammar({ filePath }),
-        this.serverClient.discoverParsers({
-          filePath,
-          includeDependencies: true,
-          includeSharedSubparserRecommendations: true,
-        }),
-      ]);
+      const inspect = await this.serverClient.inspectGrammar({ filePath });
       // Guard against stale async completion after switching tabs.
       if (this.activeFilePath !== filePath) return;
       this.fileErrors.delete(filePath);
       this.inspectCache.set(filePath, inspect);
-      this.diagnostics?.updateForFile(filePath, discovery.recommendations);
     } catch (err) {
       if (this.activeFilePath !== filePath) return;
       const message = String(err);
@@ -184,7 +172,6 @@ export class ParsersTreeDataProvider
       if (this.discoveredFiles.delete(resolved)) {
         changed = true;
       }
-      this.diagnostics?.clearForFile(resolved);
     }
 
     if (changed) {
@@ -205,7 +192,6 @@ export class ParsersTreeDataProvider
     const hadCache = this.invalidateWithDependents(resolved);
     this.inflightInspect.delete(resolved);
     this.fileErrors.delete(resolved);
-    this.diagnostics?.clearForFile(resolved);
     if (this.activeFilePath === resolved) {
       this.activeFilePath = null;
     }

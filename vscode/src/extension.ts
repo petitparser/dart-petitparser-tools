@@ -4,7 +4,6 @@ import * as vscode from 'vscode';
 import { PetitParserCodeLensProvider } from './codeLensProvider';
 import { PetitParserDebugLauncher } from './debugLauncher';
 import { DependenciesPanelManager } from './dependenciesPanel';
-import { RecommendationDiagnosticsManager } from './diagnostics';
 import { PetitParserMcpProvider } from './mcpProvider';
 import {
   disposeNavigationResources,
@@ -31,13 +30,9 @@ import {
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('PetitParser Tools');
   const serverClient = new PetitParserServerClient(context, output);
-  const diagnostics = new RecommendationDiagnosticsManager();
   const onboarding = new OnboardingManager(context, serverClient);
   const codeLensProvider = new PetitParserCodeLensProvider(serverClient);
-  const parsersProvider = new ParsersTreeDataProvider(
-    serverClient,
-    diagnostics,
-  );
+  const parsersProvider = new ParsersTreeDataProvider(serverClient);
   const parserInspectorProvider = new ParserInspectorTreeDataProvider(
     serverClient,
     context.extensionUri,
@@ -157,7 +152,6 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     output,
     serverClient,
-    diagnostics,
     codeLensProvider,
     parsersProvider,
     parserInspectorProvider,
@@ -801,9 +795,6 @@ export function activate(context: vscode.ExtensionContext): void {
       const filePath = doc.uri.fsPath;
       const isPetitParser = looksLikePetitParserDart(text);
       parsersProvider.handleDocumentEditedOrSaved(filePath, text);
-      if (!isPetitParser) {
-        diagnostics.clearForFile(filePath);
-      }
       const watchedByRun = runPanel.isWatchingFile(filePath);
       if (!isPetitParser && !watchedByRun) return;
 

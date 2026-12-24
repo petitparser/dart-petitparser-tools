@@ -236,7 +236,7 @@ mixin LexicalTokens on GrammarDefinition {
         check(summary['parserCount'] as int).isGreaterOrEqual(5);
         check(summary['clusterCount'] as int).isGreaterOrEqual(2);
         check(summary['dependencyCount'] as int).isGreaterOrEqual(3);
-        check(summary['recommendationCount'] as int).isGreaterOrEqual(2);
+        check(summary['recommendationCount'] as int).isGreaterOrEqual(1);
 
         final parsers = (result['parsers'] as List)
             .cast<Map<String, Object?>>();
@@ -254,8 +254,8 @@ mixin LexicalTokens on GrammarDefinition {
         final recs = (result['recommendations'] as List)
             .cast<Map<String, Object?>>();
         final recCodes = {for (final r in recs) r['code'] as String};
-        check(recCodes).contains('cache_grammar_build');
-        check(recCodes).contains('cache_parser_instance');
+        check(recCodes.contains('cache_grammar_build')).isFalse;
+        check(recCodes.contains('cache_parser_instance')).isFalse;
       },
     );
 

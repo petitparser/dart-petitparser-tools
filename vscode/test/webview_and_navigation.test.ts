@@ -16,7 +16,6 @@ import {
   DEFAULT_MAX_DEBUG_STEPS,
   MAX_ALLOWED_DEBUG_STEPS,
 } from '../src/debugLaunchConfig';
-import { buildRecommendationDiagnosticSpecs } from '../src/diagnosticSpecs';
 import {
   buildInspectorProperties,
   INSPECTOR_GROUP_IDS,
@@ -379,63 +378,6 @@ describe('findRuleAtPosition and findTargetAtPosition cursor synchronization', (
         ruleName: 'start',
       },
     );
-  });
-});
-
-describe('buildRecommendationDiagnosticSpecs (Problems window integration)', () => {
-  it('filters verify_with_live_mode, deduplicates against analyzer plugin diagnostics, and preserves related spans', () => {
-    const specs = buildRecommendationDiagnosticSpecs(
-      [
-        {
-          code: 'verify_with_live_mode',
-          severity: 'info',
-          category: 'correctness',
-          parserId: 'p1',
-          parserName: 'MyGrammar',
-          message: 'Static mode notice',
-          suggestion: 'Use Live mode',
-          span: { filePath: '/repo/lib/a.dart', offset: 10, length: 5, line: 2, column: 3 },
-          relatedSpans: [],
-        },
-        {
-          code: 'left_recursion',
-          severity: 'error',
-          category: 'correctness',
-          parserId: 'p2',
-          parserName: 'MyGrammar.expr',
-          message: 'Direct left recursion detected.',
-          suggestion: 'Refactor into repetition.',
-          span: { filePath: '/repo/lib/a.dart', offset: 40, length: 4, line: 5, column: 10 },
-          relatedSpans: [],
-        },
-        {
-          code: 'add_end_matcher',
-          severity: 'info',
-          category: 'correctness',
-          parserId: 'p3',
-          parserName: 'MyGrammar.start',
-          message: 'Start parser does not end with .end().',
-          suggestion: 'Append .end().',
-          span: { filePath: '/repo/lib/a.dart', offset: 80, length: 5, line: 9, column: 10 },
-          relatedSpans: [
-            { filePath: '/repo/lib/a.dart', offset: 120, length: 4, line: 12, column: 5, label: 'expr' },
-          ],
-        },
-      ],
-      new Map([
-        [
-          path.resolve('/repo/lib/a.dart'),
-          [{ code: 'petitparser_tools/left_recursion', line: 4 }],
-        ],
-      ]),
-    );
-
-    assert.equal(specs.length, 1);
-    assert.equal(specs[0].code, 'add_end_matcher');
-    assert.equal(specs[0].severity, 'info');
-    assert.equal(specs[0].startLine, 8);
-    assert.equal(specs[0].related.length, 1);
-    assert.equal(specs[0].related[0].message, 'Related: expr');
   });
 });
 

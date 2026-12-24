@@ -102,7 +102,7 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 
 | Capability | Analyzer Plugin (`lib/main.dart`) | VS Code Extension + `petitparser_ide_server` |
 | :--- | :---: | :---: |
-| Warnings, opt-in lints, clickable `contextMessages` | **Yes** (VS Code, IntelliJ, CI, `dart mcp-server`) | Deduplicates Problems-panel recommendations against plugin diagnostics |
+| Warnings, opt-in lints, clickable `contextMessages` | **Yes** (VS Code, IntelliJ, CI, `dart mcp-server`) | Delegates diagnostics to Dart Analysis Server (`petitparser_tools`) |
 | Quick fixes (single-location & "Fix all in file") | **Yes** (19 fixes) | Delegates to Dart Analysis Server |
 | Context-menu refactoring assists | **Yes** (25 assists) | Delegates to Dart Analysis Server |
 | Async cross-library mixin resolution | **No** (synchronous visitors; imported mixins degrade safely to `OpaqueParser`) | **Yes** (`AnalysisContextCollection` + `session.getResolvedLibrary`) |
@@ -271,7 +271,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 
 ## 5. VS Code Extension & Companion IDE/MCP Server (`vscode/` + `lib/src/server/`)
 
-The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Problems panel, Quick Picks, native `Dart-Code` debugger) with **three focused Webviews** (`Railroad`, `Dependencies`, and `Run`).
+The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Quick Picks, native `Dart-Code` debugger) with **three focused Webviews** (`Railroad`, `Dependencies`, and `Run`).
 
 ### 5.1 Native VS Code Surfaces
 
@@ -280,8 +280,6 @@ The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Prob
 2. **Activity Bar — Two Native TreeViews (`treeViews.ts`):**
    - **Parsers:** Lazily lists workspace Dart files containing PetitParser definitions using a flat two-phase hierarchy (`Files → Grammar definitions → Parsers / Parametrized parsers`, with standalone parser declarations directly under each file), auto-expanding the active editor's file while excluding `test/`, `.dart_tool/`, `build/`, and `.git/`.
    - **Parser Inspector (Cursor-Synced, Pinnable):** Updates automatically as the cursor moves across parsers to show top-level properties (**Name**, **Type**, **Nullable**, **Recursion**, **Reachable**, **Fidelity**), followed by four collapsed-by-default groups (**First consumers**, **Following consumers**, **Incoming references**, and **Outgoing references**) with one-click source jumps and a **Pin** toggle.
-3. **Problems-Panel Recommendations (`diagnostics.ts` / `diagnosticSpecs.ts`):**
-   Discovery recommendations are published to VS Code's standard **Problems** panel (`DiagnosticCollection('petitparser')`) rather than cluttering TreeViews, and are automatically deduplicated against diagnostics emitted by the Dart Analysis Server (`petitparser_tools`).
 
 ### 5.2 Separate Railroad & Dependencies Webviews (`ViewColumn.Beside`)
 

@@ -587,11 +587,11 @@ class LogProcessor {
 
       // 3. Actionable recommendations emitted:
       final recCodes = {for (final r in report.recommendations) r.code};
-      check(recCodes).contains('cache_grammar_build');
-      check(recCodes).contains('cache_parser_instance');
       check(recCodes).contains('deduplicate_shared_parser');
       check(recCodes).contains('extract_grammar_definition');
-      check(recCodes).contains('add_end_matcher');
+      check(recCodes.contains('cache_grammar_build')).isFalse;
+      check(recCodes.contains('cache_parser_instance')).isFalse;
+      check(recCodes.contains('add_end_matcher')).isFalse;
 
       // Implicit grammar for directly-referencing top-level variables (`kvParser`).
       final kvGrammar = report.evaluation.grammars.firstWhere(
