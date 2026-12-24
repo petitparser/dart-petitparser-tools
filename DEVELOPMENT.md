@@ -196,10 +196,3 @@ git push origin vscode-v0.1.0
    ```bash
    npx --yes ovsx publish vscode/petitparser-tools-*.vsix -p "$OVSX_PAT"
    ```
-
-## Upstream `petitparser` Notes
-
-Documentation and reflection proposals for [`petitparser/dart-petitparser`](https://github.com/petitparser/dart-petitparser) are maintained in:
-
-- [docs/petitparser-readme-snippet.md](docs/petitparser-readme-snippet.md) — `Install in VS Code` badge and quick onboarding section for `package:petitparser`'s README.
-- [docs/upstream-petitparser-proposal.md](docs/upstream-petitparser-proposal.md) — Structured `LinterIssue` metadata, bucketed `O(N)` `DuplicateParser` / `RemoveDuplicate`, optional labeling during reference resolution (`resolve()` / `GrammarDefinition.build()`), `DuplicateParser` subtree-size threshold & maximal-subtree suppression, PEG-aware `OverlappingChoice`, and `UnusedResult` / `UnnecessaryFlatten` boundary respect.
