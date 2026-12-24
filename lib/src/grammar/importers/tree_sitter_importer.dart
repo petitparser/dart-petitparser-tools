@@ -49,12 +49,16 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ref1(_lex, char(';')).map((_) => const _JsNoop()),
   ].toChoiceParser();
 
+  Parser<Object?> optSemi() => ref1(_lex, char(';')).optional();
+
+  Parser<Object?> optComma() => ref1(_lex, char(',')).optional();
+
   Parser<Object?> varDecl() => seq5(
     [ref0(kwConst), ref0(kwLet), ref0(kwVar)].toChoiceParser(),
     ref0(ident),
     ref1(_lex, char('=')),
     ref0(expression),
-    ref1(_lex, char(';')).optional(),
+    ref0(optSemi),
   ).map5((_, name, _, init, _) => _JsVarDecl(name as String, init as _JsExpr));
 
   Parser<Object?> functionDecl() =>
@@ -72,18 +76,18 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ref0(kwExports),
     ref1(_lex, char('=')),
     ref0(expression),
-    ref1(_lex, char(';')).optional(),
+    ref0(optSemi),
   ).map6((_, _, _, _, expr, _) => _JsExportsStmt(expr as _JsExpr));
 
   Parser<Object?> returnStmt() => seq3(
     ref0(kwReturn),
     ref0(expression).optional(),
-    ref1(_lex, char(';')).optional(),
+    ref0(optSemi),
   ).map3((_, expr, _) => _JsReturnStmt(expr as _JsExpr?));
 
   Parser<Object?> exprStmt() => seq2(
     ref0(expression),
-    ref1(_lex, char(';')).optional(),
+    ref0(optSemi),
   ).map2((expr, _) => _JsExprStmt(expr as _JsExpr));
 
   Parser<Object?> block() =>
@@ -96,7 +100,7 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
       seq4(
         ref1(_lex, char('(')),
         ref0(ident).starSeparated(ref1(_lex, char(','))),
-        ref1(_lex, char(',')).optional(),
+        ref0(optComma),
         ref1(_lex, char(')')),
       ).map4(
         (_, params, _, _) =>
@@ -186,11 +190,14 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     ref0(argList).map((args) => _CallOp(args as List<_JsArg>)),
   ].toChoiceParser();
 
+  Parser<SeparatedList<Object?, Object?>> argItems() =>
+      ref0(argItem).starSeparated(ref1(_lex, char(',')));
+
   Parser<Object?> argList() =>
       seq4(
         ref1(_lex, char('(')),
-        ref0(argItem).starSeparated(ref1(_lex, char(','))),
-        ref1(_lex, char(',')).optional(),
+        ref0(argItems),
+        ref0(optComma),
         ref1(_lex, char(')')),
       ).map4(
         (_, items, _, _) =>
@@ -221,8 +228,8 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
   Parser<Object?> arrayLiteral() =>
       seq4(
         ref1(_lex, char('[')),
-        ref0(argItem).starSeparated(ref1(_lex, char(','))),
-        ref1(_lex, char(',')).optional(),
+        ref0(argItems),
+        ref0(optComma),
         ref1(_lex, char(']')),
       ).map4(
         (_, items, _, _) =>
@@ -233,7 +240,7 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
       seq4(
         ref1(_lex, char('{')),
         ref0(objectProp).starSeparated(ref1(_lex, char(','))),
-        ref1(_lex, char(',')).optional(),
+        ref0(optComma),
         ref1(_lex, char('}')),
       ).map4(
         (_, props, _, _) => _JsObjectExpr(
@@ -300,19 +307,17 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
     [ref0(singleQuotedString), ref0(doubleQuotedString)].toChoiceParser(),
   );
 
-  Parser<Object?> singleQuotedString() =>
-      [ref0(jsEscape).skip(before: char(r'\')), pattern(r"^'\")]
-          .toChoiceParser()
-          .star()
-          .skip(before: char("'"), after: char("'"))
-          .map((chars) => chars.join());
+  Parser<Object?> singleQuotedString() => [ref0(jsEscape), pattern(r"^'\")]
+      .toChoiceParser()
+      .star()
+      .skip(before: char("'"), after: char("'"))
+      .map((chars) => chars.join());
 
-  Parser<Object?> doubleQuotedString() =>
-      [ref0(jsEscape).skip(before: char(r'\')), pattern(r'^"\')]
-          .toChoiceParser()
-          .star()
-          .skip(before: char('"'), after: char('"'))
-          .map((chars) => chars.join());
+  Parser<Object?> doubleQuotedString() => [ref0(jsEscape), pattern(r'^"\')]
+      .toChoiceParser()
+      .star()
+      .skip(before: char('"'), after: char('"'))
+      .map((chars) => chars.join());
 
   Parser<Object?> jsEscape() => [
     pattern('0-9A-Fa-f')
@@ -337,7 +342,7 @@ final class TreeSitterJsGrammarDefinition extends GrammarDefinition {
         _ => s,
       },
     ),
-  ].toChoiceParser();
+  ].toChoiceParser().skip(before: char(r'\'));
 
   Parser<Object?> templateLiteral() => ref1(
     _lex,

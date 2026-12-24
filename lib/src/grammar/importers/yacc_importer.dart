@@ -237,19 +237,17 @@ final class YaccGrammarDefinition extends GrammarDefinition {
   Parser<Object?> stringLiteral() => ref1(_lex, ref0(stringLiteralRaw));
   Parser<Object?> charLiteral() => ref1(_lex, ref0(charLiteralRaw));
 
-  Parser<Object?> stringLiteralRaw() =>
-      [ref0(cEscape).skip(before: char(r'\')), pattern(r'^"\')]
-          .toChoiceParser()
-          .star()
-          .skip(before: char('"'), after: char('"'))
-          .map((chars) => chars.join());
+  Parser<Object?> stringLiteralRaw() => [ref0(cEscape), pattern(r'^"\')]
+      .toChoiceParser()
+      .star()
+      .skip(before: char('"'), after: char('"'))
+      .map((chars) => chars.join());
 
-  Parser<Object?> charLiteralRaw() =>
-      [ref0(cEscape).skip(before: char(r'\')), pattern(r"^'\")]
-          .toChoiceParser()
-          .star()
-          .skip(before: char("'"), after: char("'"))
-          .map((chars) => chars.join());
+  Parser<Object?> charLiteralRaw() => [ref0(cEscape), pattern(r"^'\")]
+      .toChoiceParser()
+      .star()
+      .skip(before: char("'"), after: char("'"))
+      .map((chars) => chars.join());
 
   Parser<String> cEscape() => [
     pattern('0-9A-Fa-f')
@@ -260,7 +258,7 @@ final class YaccGrammarDefinition extends GrammarDefinition {
         .repeatString(1, 3)
         .map((oct) => String.fromCharCode(int.parse(oct, radix: 8))),
     any().map(_decodeCescape),
-  ].toChoiceParser();
+  ].toChoiceParser().skip(before: char(r'\'));
 
   Parser<Object?> angleTag() => ref1(_lex, ref0(angleTagRaw));
 

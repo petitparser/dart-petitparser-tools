@@ -1764,14 +1764,23 @@ abstract final class GraphCorrectnessLinter {
   /// Counts non-synthetic nodes in [root]'s local subtree, treating each nested
   /// parser reference boundary (`origins.isRuleWrapper`) as a single atomic
   /// node so `ref0(x)` does not inflate the size with `x`'s body.
+  ///
+  /// When AST origins are recorded, unattributed internal default
+  /// [EpsilonParser] nodes (such as the implicit `after` parser inside a
+  /// one-sided `.skip(before: ...)`) are excluded from the count.
   static int _localSubtreeSize(Parser<dynamic> root, ParserOriginMap origins) {
+    final hasRecordedOrigins = origins.nodeOrigins.isNotEmpty;
     final visited = Set<Parser<dynamic>>.identity();
     final stack = <Parser<dynamic>>[root];
     var count = 0;
     while (stack.isNotEmpty) {
       final current = stack.removeLast();
       if (!visited.add(current)) continue;
-      if (!origins.isSynthetic(current)) count++;
+      final isImplicitEpsilon =
+          hasRecordedOrigins &&
+          current is EpsilonParser &&
+          origins.spanFor(current) == null;
+      if (!origins.isSynthetic(current) && !isImplicitEpsilon) count++;
       if (!identical(current, root) && origins.isRuleWrapper(current)) continue;
       stack.addAll(current.children);
     }

@@ -265,10 +265,8 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
         ),
       );
 
-  Parser<Object?> elemLabel() => seq2(
-    ref0(ident),
-    [ref1(_lex, string('+=')), ref1(_lex, char('='))].toChoiceParser(),
-  );
+  Parser<Object?> elemLabel() =>
+      seq2(ref0(ident), ref1(_lex, [string('+='), char('=')].toChoiceParser()));
 
   Parser<Object?> quantifier() => seq2(
     ref1(_lex, anyOf('?*+')),
@@ -381,24 +379,22 @@ final class AntlrGrammarDefinition extends GrammarDefinition {
 
   Parser<Object?> quotedString() => ref1(_lex, ref0(quotedStringRaw));
 
-  Parser<Object?> quotedStringRaw() =>
-      [ref0(stringEscape).skip(before: char(r'\')), pattern(r"^'\")]
-          .toChoiceParser()
-          .star()
-          .skip(before: char("'"), after: char("'"))
-          .map((chars) => chars.join());
+  Parser<Object?> quotedStringRaw() => [ref0(stringEscape), pattern(r"^'\")]
+      .toChoiceParser()
+      .star()
+      .skip(before: char("'"), after: char("'"))
+      .map((chars) => chars.join());
 
-  Parser<Object?> doubleQuotedRaw() =>
-      [ref0(stringEscape).skip(before: char(r'\')), pattern(r'^"\')]
-          .toChoiceParser()
-          .star()
-          .skip(before: char('"'), after: char('"'))
-          .map((chars) => chars.join());
+  Parser<Object?> doubleQuotedRaw() => [ref0(stringEscape), pattern(r'^"\')]
+      .toChoiceParser()
+      .star()
+      .skip(before: char('"'), after: char('"'))
+      .map((chars) => chars.join());
 
   Parser<Object?> stringEscape() => [
     ref0(unicodeEscape).map((cp) => String.fromCharCode(cp as int)),
     any().map((s) => String.fromCharCode(_antlrEscapeCode(s.codeUnitAt(0)))),
-  ].toChoiceParser();
+  ].toChoiceParser().skip(before: char(r'\'));
 
   Parser<Object?> unicodeEscape() => [
     pattern('0-9A-Fa-f')

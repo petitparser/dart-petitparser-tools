@@ -234,8 +234,16 @@ Parser<Object?> _compileExpr(
             ? inner.repeatLazy(limitParser, min, unbounded)
             : inner.repeatGreedy(limitParser, min, unbounded);
       }
-      if (asString && min == 0) return inner.star().flatten();
-      if (asString && min == 1) return inner.plus().flatten();
+      if (asString && min == 0) {
+        return inner is Parser<String>
+            ? inner.starString()
+            : inner.star().flatten(message: 'expected zero or more matches');
+      }
+      if (asString && min == 1) {
+        return inner is Parser<String>
+            ? inner.plusString()
+            : inner.plus().flatten(message: 'expected one or more matches');
+      }
       if (min == 0) return inner.star();
       if (min == 1) return inner.plus();
       return inner.repeat(min, unbounded);

@@ -52,7 +52,7 @@ final class AbnfGrammarDefinition extends GrammarDefinition {
   Parser<String> rulename() => seq2(
     ref0(alpha),
     [ref0(alpha), ref0(digitChar), char('-')].toChoiceParser().star(),
-  ).flatten();
+  ).flatten(message: 'rule name expected');
 
   Parser<String> definedAs() => [
     string('=/'),
