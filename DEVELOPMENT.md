@@ -65,8 +65,6 @@ code -n --extensionDevelopmentPath="$PWD/vscode" ../PetitParserExamples
 code -n --extensionDevelopmentPath="$PWD/vscode" ../PetitXml
 ```
 
-*(Or open the `vscode/` folder in VS Code and press **`F5`** using `vscode/.vscode/launch.json`.)*
-
 In dev mode, `sdkResolver.ts` runs `bin/petitparser_ide_server.dart` directly from your repository checkout and rebuilds the cached `.dill` snapshot whenever Dart sources change.
 
 What to try once VS Code opens:
