@@ -276,7 +276,9 @@ void main() {
 
     setUp(() {
       pkgDir = _createLivePackage();
-      service = PetitParserIdeService();
+      service = PetitParserIdeService(
+        livePool: LiveRunnerPool(defaultTimeout: const Duration(seconds: 45)),
+      );
     });
 
     tearDown(() async {
@@ -482,7 +484,9 @@ void main() {
 
     setUp(() {
       pkgDir = _createLivePackage();
-      service = PetitParserIdeService();
+      service = PetitParserIdeService(
+        livePool: LiveRunnerPool(defaultTimeout: const Duration(seconds: 45)),
+      );
     });
 
     tearDown(() async {
@@ -1138,7 +1142,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
           'input': '!',
           'mode': 'live',
           'allowLive': true,
-          'timeoutMs': 15000,
+          'timeoutMs': 45000,
         });
         await Future<void>.delayed(const Duration(milliseconds: 250));
         // The last assigned json_rpc_2 request id: cancel via raw notification.

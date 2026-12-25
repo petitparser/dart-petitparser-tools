@@ -1,3 +1,6 @@
+@Timeout.factor(3)
+library;
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';

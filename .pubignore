@@ -7,6 +7,7 @@ DEVELOPMENT.md
 analysis_options.yaml
 build/
 coverage/
+dart_test.yaml
 doc/api/
 docs/
 pubspec_overrides.yaml
