@@ -679,6 +679,61 @@ plugins:
           buildMeta,
         ).version,
       ).equals('1.0.0+build-1');
+
+      // Malformed JSON and unexpected top-level shape throw cleanly.
+      check(
+        () => PubDevClient.parsePackageResponse('petitparser_tools', '{bad'),
+      ).throws<PubDevLookupException>();
+      check(() => PubDevClient.parsePackageResponse('petitparser_tools', '[]'))
+          .throws<PubDevLookupException>();
+      check(() => PubDevClient.parsePackageResponse('petitparser_tools', '{}'))
+          .throws<PubDevLookupException>();
+
+      // Fallback to `latest` when `versions` is absent (stable and prerelease).
+      check(
+        PubDevClient.parsePackageResponse(
+          'petitparser_tools',
+          jsonEncode({
+            'latest': {'version': '1.2.3'},
+          }),
+        ).version,
+      ).equals('1.2.3');
+      check(
+            () => PubDevClient.parsePackageResponse(
+              'petitparser_tools',
+              jsonEncode({
+                'latest': {'version': '1.2.3-beta.1'},
+              }),
+            ),
+          )
+          .throws<PubDevLookupException>()
+          .has('message', (e) => e.message)
+          .contains('--prerelease');
+
+      // normalizeTargetConstraint wraps plain SemVer and preserves ranges.
+      check(PubDevClient.normalizeTargetConstraint('0.2.0')).equals('^0.2.0');
+      check(PubDevClient.normalizeTargetConstraint('>=0.2.0 <1.0.0'))
+          .equals('>=0.2.0 <1.0.0');
+      check(() => PubDevClient.normalizeTargetConstraint('   '))
+          .throws<FormatException>();
+    });
+
+    test('PubDevClient handles HTTP 500 error cleanly', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((request) {
+        request.response
+          ..statusCode = HttpStatus.internalServerError
+          ..close();
+      });
+
+      final baseUri = Uri.parse('http://127.0.0.1:${server.port}/api/packages');
+      await check(
+        PubDevClient.fetchLatestRelease(
+          'petitparser_tools',
+          apiBaseUri: baseUri,
+        ),
+      ).throws<PubDevLookupException>();
     });
   });
 }

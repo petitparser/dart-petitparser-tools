@@ -771,6 +771,114 @@ class SlowGrammar extends GrammarDefinition {
         await serverDone;
       },
     );
+
+    test('dispatches overlay, ruleSets, railroadSvg, dependencyGraph, codeLens, diagnostics, and RPC error codes', () async {
+      final pipe = StreamChannelController<String>();
+      final server = PetitParserRpcServer(
+        pipe.foreign,
+        idleTimeout: null,
+        service: PetitParserIdeService(
+          workerPool: CancelableWorkerPool(
+            defaultTimeout: const Duration(milliseconds: 50),
+          ),
+        ),
+      );
+      final serverDone = server.listen();
+      final client = rpc.Client(pipe.local);
+      final listenFuture = client.listen();
+
+      try {
+        final filePath = p.join(pkgDir.path, 'lib', 'grammar.dart');
+        final setRes = await client.sendRequest('petitparser/setOverlay', {
+          'filePath': filePath,
+          'content': File(filePath).readAsStringSync(),
+        }) as Map<String, Object?>;
+        check(setRes['ok']).equals(true);
+
+        final ruleSets = await client.sendRequest('petitparser/ruleSets', {
+          'filePath': filePath,
+          'grammarName': 'CalcGrammar',
+          'ruleName': 'start',
+        }) as Map<String, Object?>;
+        check(ruleSets['firstSet']).isA<List<Object?>>();
+
+        final railroad = await client.sendRequest('petitparser/railroadSvg', {
+          'filePath': filePath,
+          'grammarName': 'CalcGrammar',
+          'allRules': true,
+        }) as Map<String, Object?>;
+        check(railroad['svg'] as String).contains('<svg');
+
+        final depGraph = await client.sendRequest(
+          'petitparser/dependencyGraph',
+          {
+            'filePath': filePath,
+            'grammarName': 'CalcGrammar',
+            'format': 'json',
+          },
+        ) as Map<String, Object?>;
+        check(depGraph['nodes']).isA<List<Object?>>();
+
+        final codeLens = await client.sendRequest('petitparser/codeLens', {
+          'filePath': filePath,
+        }) as Map<String, Object?>;
+        check(codeLens['lenses']).isA<List<Object?>>();
+
+        final diagnostics = await client.sendRequest(
+          'petitparser/diagnostics',
+          {'filePath': filePath, 'includePerformanceLints': true},
+        ) as Map<String, Object?>;
+        check(diagnostics['diagnostics']).isA<List<Object?>>();
+
+        final removeRes = await client.sendRequest(
+          'petitparser/removeOverlay',
+          {'filePath': filePath},
+        ) as Map<String, Object?>;
+        check(removeRes['ok']).equals(true);
+
+        // Missing required parameter -> rpcInvalidParamsErrorCode (-32602).
+        try {
+          await client.sendRequest('petitparser/inspectGrammar', {});
+          fail('Expected RpcException for missing filePath');
+        } on rpc.RpcException catch (e) {
+          check(e.code).equals(rpcInvalidParamsErrorCode);
+        }
+
+        // Worker timeout -> rpcRequestTimedOutErrorCode (-32001).
+        final slowPath = p.join(pkgDir.path, 'lib', 'slow_timeout.dart');
+        File(slowPath).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+class SlowTimeoutGrammar extends GrammarDefinition {
+  @override
+  Parser start() => ref0(exp).seq(char('b'));
+  Parser exp() => [
+    char('a').seq(ref0(exp)).seq(ref0(exp)),
+    char('a'),
+  ].toChoiceParser();
+}
+''');
+        await client.sendRequest('petitparser/inspectGrammar', {
+          'filePath': slowPath,
+        });
+        try {
+          await client.sendRequest('petitparser/run', {
+            'filePath': slowPath,
+            'input': 'aaaaaaaaaaaaaaaaaaaaaaaaaaa!',
+            'maxSteps': 50000000,
+            'timeoutMs': 10,
+          });
+          fail('Expected RpcException for worker timeout');
+        } on rpc.RpcException catch (e) {
+          check(e.code).equals(rpcRequestTimedOutErrorCode);
+        }
+      } finally {
+        await client.sendRequest('shutdown');
+        await client.close();
+        await listenFuture;
+        await serverDone;
+      }
+    });
   });
 
   group('PetitParserMcpServer & CLI executables', () {

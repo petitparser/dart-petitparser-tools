@@ -203,4 +203,102 @@ final f = kNull;
       check(ConstantEval.isNullConstant(initOf('f'))).isTrue;
     },
   );
+
+  test('ConstantEval handles doubles, string lists, int binary ops, and interpolations', () async {
+    final result = await _resolveSnippet(tempDir, 'constants_extra.dart', '''
+const kDouble = 1.5;
+const kStrList = ['x', 'y'];
+const kZero = 0;
+final d1 = -kDouble;
+final d2 = (2.25);
+final s1 = kStrList;
+final s2 = ['a', 'b'];
+final s3 = [s1.length.toString()];
+final iAdd = 2 + 3;
+final iSub = 7 - 4;
+final iMul = 3 * 5;
+final iDiv = 9 ~/ 2;
+final iMod = 9 % 4;
+final iDivZero = 9 ~/ kZero;
+final iModZero = 9 % kZero;
+final interp = 'n=\${2 + 1},b=\${true}';
+final notNull = 42;
+''');
+
+    Expression initOf(String name) {
+      for (final decl
+          in result.unit.declarations
+              .whereType<TopLevelVariableDeclaration>()) {
+        for (final variable in decl.variables.variables) {
+          if (variable.name.lexeme == name) {
+            return variable.initializer!;
+          }
+        }
+      }
+      throw StateError('Missing $name');
+    }
+
+    check(ConstantEval.evalDouble(initOf('d1'))).equals(-1.5);
+    check(ConstantEval.evalDouble(initOf('d2'))).equals(2.25);
+    check(ConstantEval.evalDouble(null)).isNull;
+    check(ConstantEval.evalStringList(initOf('s1')))
+        .isNotNull()
+        .deepEquals(['x', 'y']);
+    check(ConstantEval.evalStringList(initOf('s2')))
+        .isNotNull()
+        .deepEquals(['a', 'b']);
+    check(ConstantEval.evalStringList(initOf('s3'))).isNull;
+    check(ConstantEval.evalStringList(null)).isNull;
+    check(ConstantEval.evalInt(initOf('iAdd'))).equals(5);
+    check(ConstantEval.evalInt(initOf('iSub'))).equals(3);
+    check(ConstantEval.evalInt(initOf('iMul'))).equals(15);
+    check(ConstantEval.evalInt(initOf('iDiv'))).equals(4);
+    check(ConstantEval.evalInt(initOf('iMod'))).equals(1);
+    check(ConstantEval.evalInt(initOf('iDivZero'))).isNull;
+    check(ConstantEval.evalInt(initOf('iModZero'))).isNull;
+    check(ConstantEval.evalString(initOf('interp'))).equals('n=3,b=true');
+    check(ConstantEval.isNullConstant(initOf('notNull'))).isFalse;
+  });
+
+  test('OpaqueParser exposes failure messages, identity equality, copy, and parse behavior', () {
+    final descriptions = <String, String>{
+      'external:foo': "External parser 'foo'",
+      'external_parametrized:bar': "External parametrized parser 'bar'",
+      'external_set:x': 'Dynamically assigned SettableParser',
+      'parametrized_depth:rec': "recursion limit reached in 'rec'",
+      'call:helper': "Dynamic call 'helper()'",
+      'method:foo': "Unsupported parser method '.foo()'",
+      'ref:missing': "Unresolved reference 'missing'",
+      'binary:+': "Unsupported operator '+'",
+      'budget_exceeded': 'Static analysis node budget exceeded',
+      'conditional': 'Dynamic conditional expression',
+      'switch': 'Dynamic switch expression',
+      'cascade': 'Dynamic cascade expression',
+      'block': 'Complex function body',
+      'unresolved_id': 'Unresolved parser reference',
+      'conditional_set': 'Dynamically assigned SettableParser',
+      'parametrized_depth': 'Parametrized parser recursion limit reached',
+      'parametrized_arg': 'Dynamic parser argument',
+      'opaque': 'Dynamic parser cannot run in Static mode',
+      'custom_xyz': "Dynamic parser 'custom_xyz'",
+    };
+    for (final entry in descriptions.entries) {
+      final parser = OpaqueParser(description: entry.key);
+      check(parser.failureMessage).contains(entry.value);
+    }
+
+    final explicit = OpaqueParser(description: 'foo', reason: 'custom msg');
+    check(explicit.failureMessage).equals('custom msg');
+    check(explicit.fastParseOn('abc', 0)).equals(-1);
+    final parsed = explicit.parse('abc');
+    check(parsed.message).equals('custom msg');
+
+    final copy = explicit.copy();
+    check(copy.id).equals(explicit.id);
+    check(explicit.hasEqualProperties(copy)).isTrue;
+    check(explicit.equalHash).equals(copy.equalHash);
+
+    final other = OpaqueParser(description: 'foo', reason: 'custom msg');
+    check(explicit.hasEqualProperties(other)).isFalse;
+  });
 }

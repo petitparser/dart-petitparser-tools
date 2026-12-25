@@ -878,6 +878,32 @@ import 'package:petitparser/petitparser.dart';
 final p = string('ab', message: 'ab');
 ''',
         );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = (char('a') & string('bc')).flatten(message: 'abc');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('abc', message: 'abc');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [char('a'), char('b'), char('c')].toSequenceParser().flatten(message: 'abc');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('abc', message: 'abc');
+''',
+        );
       });
 
       fixTest('fixAllInFile', (t) async {
