@@ -802,6 +802,7 @@ final class PetitParserIdeService {
     );
     payload['debugSpans'] = debugSpans;
     payload.putIfAbsent('debugSteps', () => const <Object?>[]);
+    payload.putIfAbsent('debugLabels', () => const <String>[]);
     payload.putIfAbsent('debugStepsTruncated', () => false);
 
     // Render the identical theme-aware Progress SVG chart in Dart.
@@ -919,19 +920,40 @@ final class PetitParserIdeService {
     }
 
     final debugSteps = payload['debugSteps'];
+    final rawLabels = payload['debugLabels'];
+    final labels = rawLabels is List ? rawLabels : const <Object?>[];
+    String? labelAt(Object? id) {
+      if (id is int && id >= 0 && id < labels.length) {
+        final value = labels[id];
+        if (value is String) return value;
+      }
+      return null;
+    }
+
     if (debugSteps is List) {
       for (final item in debugSteps) {
         if (item is! Map) continue;
         Map<String, Object?>? resolved;
-        final ruleName = item['ruleName'];
-        if (ruleName is String && ruleSpans.containsKey(ruleName)) {
+        final ruleName = labelAt(item['ruleNameId']);
+        if (ruleName != null && ruleSpans.containsKey(ruleName)) {
           resolved = ruleSpans[ruleName];
-        } else {
-          final stack = item['ruleStack'];
-          if (stack is List && stack.isNotEmpty) {
-            final top = stack.last;
-            if (top is String && ruleSpans.containsKey(top)) {
-              resolved = ruleSpans[top];
+        } else if (item['isRule'] == true) {
+          final selfLabel = labelAt(item['labelId']);
+          if (selfLabel != null && ruleSpans.containsKey(selfLabel)) {
+            resolved = ruleSpans[selfLabel];
+          }
+        }
+        if (resolved == null) {
+          final parentIdx = item['parentIndex'];
+          if (parentIdx is int &&
+              parentIdx >= 0 &&
+              parentIdx < debugSteps.length) {
+            final parent = debugSteps[parentIdx];
+            if (parent is Map) {
+              final parentLabel = labelAt(parent['labelId']);
+              if (parentLabel != null && ruleSpans.containsKey(parentLabel)) {
+                resolved = ruleSpans[parentLabel];
+              }
             }
           }
         }
@@ -1285,6 +1307,14 @@ final class PetitParserIdeService {
       return id;
     });
 
+    final debugLabels = <String>[];
+    final labelIds = <String, int>{};
+    int internLabel(String text) => labelIds.putIfAbsent(text, () {
+      final id = debugLabels.length;
+      debugLabels.add(text);
+      return id;
+    });
+
     final serializedSteps = <Map<String, Object?>>[
       for (final s in steps)
         {
@@ -1292,14 +1322,14 @@ final class PetitParserIdeService {
           'step': s.step,
           if (s.traceId != null) 'traceId': s.traceId,
           'phase': s.phase.name,
-          'label': s.label,
-          if (s.ruleKey != null) 'ruleName': s.ruleKey!.name,
+          'labelId': internLabel(s.label),
+          if (s.ruleKey != null) 'ruleNameId': internLabel(s.ruleKey!.name),
           'isRule': s.isRule,
           'startPosition': s.startPosition,
           'endPosition': s.endPosition,
           'position': s.position,
           'outcome': s.outcome.name,
-          'ruleStack': s.ruleStack,
+          if (s.parentIndex != null) 'parentIndex': s.parentIndex,
           'visitCount': s.visitCount,
           if (s.durationMicros != null) 'durationMicros': s.durationMicros,
           if (s.valuePreview != null) 'valuePreview': s.valuePreview,
@@ -1310,6 +1340,7 @@ final class PetitParserIdeService {
 
     return {
       'debugSteps': serializedSteps,
+      'debugLabels': debugLabels,
       'debugStepsTruncated': truncated,
       'debugSpans': debugSpans,
     };

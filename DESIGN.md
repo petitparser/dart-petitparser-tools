@@ -122,8 +122,8 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
 │  │ Dart-Code Extension          │   │ PetitParser Tools Extension       │  │
 │  │ • Squiggles / Problems       │   │ • One-Click Onboarding & Lints UI │  │
 │  │ • Quick Fixes & Assists      │   │ • CodeLens & Editor Decorations   │  │
-│  │ • Dart Navigation & Debug    │   │ • Parsers TreeView  │  │
-│  └──────────────┬───────────────┘   │ • Parser Inspector TreeView   │  │
+│  │ • Dart Navigation & Debug    │   │ • Parsers TreeView                │  │
+│  └──────────────┬───────────────┘   │ • Parser Inspector TreeView       │  │
 │                 │ LSP               │ • Railroad Webview (SVG)          │  │
 │                 │                   │ • Dependencies Webview (SVG/DOT)  │  │
 │                 │                   │ • Run & Time-Travel Webview       │  │

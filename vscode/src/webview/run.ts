@@ -35,8 +35,10 @@ import {
   findStepIndexForProduction,
   findStepIndexForTraceId,
   findWorstBacktrackCliff,
+  getDebugStepLabel,
   mapProgressXToStep,
   offsetToLineColumn,
+  reconstructDebugRuleStack,
 } from './timeTravel';
 
 interface VsCodeApi {
@@ -1830,6 +1832,7 @@ function renderDiagnoseTab(r: RunResult): void {
           ? () => {
               const stepIdx = findStepIndexForDiagnose(
                 latestResult?.debugSteps ?? [],
+                latestResult?.debugLabels ?? [],
                 d,
               );
               openStepInDebugger(stepIdx);
@@ -2043,6 +2046,7 @@ function renderProfileTab(r: RunResult): void {
           ? () => {
               const stepIdx = findStepIndexForProduction(
                 latestResult?.debugSteps ?? [],
+                latestResult?.debugLabels ?? [],
                 entry,
               );
               openStepInDebugger(stepIdx);
@@ -2158,6 +2162,7 @@ function renderBacktrackTab(r: RunResult): void {
           ? () => {
               const stepIdx = findStepIndexForBacktrack(
                 latestResult?.debugSteps ?? [],
+                latestResult?.debugLabels ?? [],
                 b,
               );
               openStepInDebugger(stepIdx);
@@ -2417,9 +2422,11 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
           : 'fail';
   const statusIcon = createStatusIcon(iconKind);
 
+  const labels = r.debugLabels ?? [];
+  const stepLabel = getDebugStepLabel(step, labels);
   const labelEl = document.createElement('strong');
   labelEl.className = 'pp-mono';
-  labelEl.textContent = step.label;
+  labelEl.textContent = stepLabel;
 
   const startLc = offsetToLineColumn(latestInput, step.startPosition);
   const endLc = offsetToLineColumn(latestInput, step.endPosition);
@@ -2517,17 +2524,22 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
     }
   };
 
-  if (step.ruleStack.length === 0) {
-    appendStackFrame(step.label, true);
+  const ruleStack = reconstructDebugRuleStack(
+    r.debugSteps ?? [],
+    step.index,
+    labels,
+  );
+  if (ruleStack.length === 0) {
+    appendStackFrame(stepLabel, true);
   } else {
-    step.ruleStack.forEach((prodName, idx) => {
+    ruleStack.forEach((prodName, idx) => {
       if (idx > 0) {
         const sep = document.createElement('span');
         sep.className = 'pp-dbg-counter';
         sep.textContent = '→';
         dbgStackEl.appendChild(sep);
       }
-      appendStackFrame(prodName, idx === step.ruleStack.length - 1);
+      appendStackFrame(prodName, idx === ruleStack.length - 1);
     });
   }
 }
@@ -2666,7 +2678,11 @@ btnDbgFarthestFail.addEventListener('click', () => {
 btnDbgWorstCliff.addEventListener('click', () => {
   const steps = latestResult?.debugSteps ?? [];
   if (!latestResult || steps.length === 0) return;
-  const cliff = findWorstBacktrackCliff(steps, latestResult.backtrackHotspots);
+  const cliff = findWorstBacktrackCliff(
+    steps,
+    latestResult.debugLabels ?? [],
+    latestResult.backtrackHotspots,
+  );
   if (cliff) {
     setActiveDebugStep(cliff.index);
   }

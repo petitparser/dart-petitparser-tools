@@ -1020,6 +1020,7 @@ final class _CompiledLiveTarget {
         'heatmap': const <Object?>[],
         'progress': const <Object?>[],
         'debugSteps': const <Object?>[],
+        'debugLabels': const <String>[],
         'debugStepsTruncated': false,
         'printedLines': printedLines,
         'liveReflection': liveReflection,
@@ -1145,6 +1146,7 @@ final class _CompiledLiveTarget {
       'heatmap': session.buildHeatmap(),
       'progress': progress,
       'debugSteps': session.debugSteps,
+      'debugLabels': session.debugLabels,
       'debugStepsTruncated': session.debugStepsTruncated,
       'printedLines': printedLines,
       'liveReflection': liveReflection,
@@ -1423,8 +1425,17 @@ final class _LiveSession {
   final List<_MutableTrace> _rootTraces = [];
   final List<_MutableTrace> _traceStack = [];
   final List<String> _ruleStack = [];
+  final List<int?> _ruleStepIndexStack = [];
   final List<Map<String, Object?>> rawProgress = [];
   final List<Map<String, Object?>> debugSteps = [];
+  final List<String> debugLabels = [];
+  final Map<String, int> _debugLabelIds = {};
+
+  int _internLabel(String label) => _debugLabelIds.putIfAbsent(label, () {
+    final id = debugLabels.length;
+    debugLabels.add(label);
+    return id;
+  });
 
   int steps = 0;
   int lastPosition = 0;
@@ -1436,7 +1447,7 @@ final class _LiveSession {
   final List<Map<String, Object?>> _farthestFailures = [];
   final Set<String> _farthestDedup = {};
 
-  void _recordDebugStep({
+  int? _recordDebugStep({
     required _NodeMeta meta,
     required int? traceId,
     required String phase,
@@ -1444,34 +1455,39 @@ final class _LiveSession {
     required int endPosition,
     required int position,
     required String outcome,
+    required int? parentIndex,
     required int visitCount,
     int? durationMicros,
     String? valuePreview,
     String? failureMessage,
   }) {
-    if (maxDebugSteps <= 0) return;
+    if (maxDebugSteps <= 0) return null;
     if (debugSteps.length >= maxDebugSteps) {
       debugStepsTruncated = true;
-      return;
+      return null;
     }
+    final index = debugSteps.length;
+    final labelId = _internLabel(meta.label);
+    final ruleName = meta.ruleName;
     debugSteps.add(<String, Object?>{
-      'index': debugSteps.length,
+      'index': index,
       'step': steps,
       if (traceId != null) 'traceId': traceId,
       'phase': phase,
-      'label': meta.label,
-      if (meta.ruleName != null) 'ruleName': meta.ruleName,
+      'labelId': labelId,
+      if (ruleName != null) 'ruleNameId': _internLabel(ruleName),
       'isRule': meta.isRule,
       'startPosition': startPosition,
       'endPosition': endPosition,
       'position': position,
       'outcome': outcome,
-      'ruleStack': List<String>.of(_ruleStack),
+      if (parentIndex != null) 'parentIndex': parentIndex,
       'visitCount': visitCount,
       if (durationMicros != null) 'durationMicros': durationMicros,
       if (valuePreview != null) 'valuePreview': valuePreview,
       if (failureMessage != null) 'failureMessage': failureMessage,
     });
+    return index;
   }
 
   _pp.Result<R> invoke<R>(
@@ -1505,6 +1521,10 @@ final class _LiveSession {
       }
     }
 
+    final parentRuleStepIndex = _ruleStepIndexStack.isEmpty
+        ? null
+        : _ruleStepIndexStack.last;
+
     if (meta.isRule) {
       _ruleStack.add(meta.label);
     }
@@ -1527,7 +1547,7 @@ final class _LiveSession {
       } else {
         traceTruncated = true;
       }
-      _recordDebugStep(
+      final enterIndex = _recordDebugStep(
         meta: meta,
         traceId: traceNode?.id,
         phase: 'enter',
@@ -1535,8 +1555,12 @@ final class _LiveSession {
         endPosition: startPos,
         position: startPos,
         outcome: 'pending',
+        parentIndex: parentRuleStepIndex,
         visitCount: visitCount,
       );
+      if (meta.isRule) {
+        _ruleStepIndexStack.add(enterIndex);
+      }
     }
 
     try {
@@ -1584,6 +1608,7 @@ final class _LiveSession {
           endPosition: endPos,
           position: endPos,
           outcome: result is _pp.Success ? 'success' : 'failure',
+          parentIndex: parentRuleStepIndex,
           visitCount: visitCount,
           durationMicros: durationUs,
           valuePreview: preview,
@@ -1603,6 +1628,9 @@ final class _LiveSession {
 
       if (meta.isRule) {
         _ruleStack.removeLast();
+        if (_ruleStepIndexStack.isNotEmpty) {
+          _ruleStepIndexStack.removeLast();
+        }
       }
 
       return result;
@@ -1617,6 +1645,7 @@ final class _LiveSession {
           endPosition: lastPosition,
           position: lastPosition,
           outcome: 'aborted',
+          parentIndex: parentRuleStepIndex,
           visitCount: visitCount,
           durationMicros: endMicros - startMicros,
           failureMessage: e is _StepBudgetExceeded
@@ -1632,6 +1661,9 @@ final class _LiveSession {
       }
       if (meta.isRule && _ruleStack.isNotEmpty) {
         _ruleStack.removeLast();
+      }
+      if (meta.isRule && _ruleStepIndexStack.isNotEmpty) {
+        _ruleStepIndexStack.removeLast();
       }
       rethrow;
     }

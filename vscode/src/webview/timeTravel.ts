@@ -119,6 +119,82 @@ export function findFarthestFailureStepIndex(
 }
 
 /**
+ * Resolves the interned label string for a debug step.
+ */
+export function getDebugStepLabel(
+  step: RunDebugStepPayload,
+  labels: readonly string[],
+): string {
+  const id = step.labelId;
+  if (id >= 0 && id < labels.length) {
+    return labels[id];
+  }
+  return '';
+}
+
+/**
+ * Resolves the interned rule name for a debug step, if any.
+ */
+export function getDebugStepRuleName(
+  step: RunDebugStepPayload,
+  labels: readonly string[],
+): string | undefined {
+  const id = step.ruleNameId;
+  if (id === undefined || id < 0 || id >= labels.length) {
+    return undefined;
+  }
+  return labels[id];
+}
+
+/**
+ * Resolves the active top rule name at `stepIndex` in O(1) time via
+ * `parentIndex`.
+ */
+export function getDebugStepTopRule(
+  steps: readonly RunDebugStepPayload[],
+  stepIndex: number,
+  labels: readonly string[],
+): string | undefined {
+  if (stepIndex < 0 || stepIndex >= steps.length) return undefined;
+  const step = steps[stepIndex];
+  if (step.isRule) {
+    return getDebugStepLabel(step, labels);
+  }
+  const parentIdx = step.parentIndex;
+  if (parentIdx === undefined || parentIdx < 0 || parentIdx >= steps.length) {
+    return undefined;
+  }
+  return getDebugStepLabel(steps[parentIdx], labels);
+}
+
+/**
+ * Reconstructs the active parser rule stack at `stepIndex` by walking
+ * `parentIndex` links from root to leaf.
+ */
+export function reconstructDebugRuleStack(
+  steps: readonly RunDebugStepPayload[],
+  stepIndex: number,
+  labels: readonly string[],
+): string[] {
+  if (stepIndex < 0 || stepIndex >= steps.length) return [];
+  const step = steps[stepIndex];
+  const stack: string[] = [];
+  let cur = step.parentIndex;
+  while (cur !== undefined && cur >= 0 && cur < steps.length) {
+    const parent = steps[cur];
+    stack.push(getDebugStepLabel(parent, labels));
+    const next = parent.parentIndex;
+    if (next === undefined || next >= cur) break;
+    cur = next;
+  }
+  stack.reverse();
+  if (step.isRule) {
+    stack.push(getDebugStepLabel(step, labels));
+  }
+  return stack;
+}
+
+/**
  * Locates the worst backtracking cliff in `steps` — the largest backward cursor
  * drop (`prev.position - curr.position > 0`). If no strict cursor drop exists
  * (e.g. zero-length rule re-entered repeatedly at the same offset), falls back
@@ -126,6 +202,7 @@ export function findFarthestFailureStepIndex(
  */
 export function findWorstBacktrackCliff(
   steps: readonly RunDebugStepPayload[],
+  labels: readonly string[],
   hotspots?: readonly RunBacktrackHotspotPayload[],
 ): BacktrackCliffMatch | null {
   if (steps.length === 0) return null;
@@ -141,8 +218,8 @@ export function findWorstBacktrackCliff(
         fromPosition: prev.position,
         toPosition: curr.position,
         drop,
-        fromLabel: prev.label,
-        toLabel: curr.label,
+        fromLabel: getDebugStepLabel(prev, labels),
+        toLabel: getDebugStepLabel(curr, labels),
       };
     }
   }
@@ -159,13 +236,14 @@ export function findWorstBacktrackCliff(
   }
   if (highestVisitIdx !== -1) {
     const s = steps[highestVisitIdx];
+    const label = getDebugStepLabel(s, labels);
     return {
       index: highestVisitIdx,
       fromPosition: s.startPosition,
       toPosition: s.position,
       drop: 0,
-      fromLabel: s.label,
-      toLabel: s.label,
+      fromLabel: label,
+      toLabel: label,
       fallbackByVisitCount: true,
     };
   }
@@ -173,18 +251,20 @@ export function findWorstBacktrackCliff(
   if (hotspots && hotspots.length > 0) {
     const worst = hotspots[0];
     for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      const ruleName = getDebugStepRuleName(s, labels);
+      const label = getDebugStepLabel(s, labels);
       if (
-        (steps[i].ruleName === worst.ruleName ||
-          steps[i].label === worst.label) &&
-        steps[i].startPosition === worst.worstOffset
+        (ruleName === worst.ruleName || label === worst.label) &&
+        s.startPosition === worst.worstOffset
       ) {
         return {
           index: i,
           fromPosition: worst.worstOffset,
-          toPosition: steps[i].position,
+          toPosition: s.position,
           drop: 0,
-          fromLabel: steps[i].label,
-          toLabel: steps[i].label,
+          fromLabel: label,
+          toLabel: label,
           fallbackByVisitCount: true,
         };
       }
@@ -256,6 +336,7 @@ export function findBoundaryOutcomeStepIndex(
  */
 export function findStepIndexForDiagnose(
   steps: readonly RunDebugStepPayload[],
+  labels: readonly string[],
   entry: Pick<RunDiagnoseEntryPayload, 'position' | 'parserLabel' | 'ruleStack'>,
 ): number | null {
   if (steps.length === 0) return null;
@@ -269,24 +350,24 @@ export function findStepIndexForDiagnose(
   // (a) Exit failure/aborted step at exact position matching parserLabel or top rule.
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
+    const label = getDebugStepLabel(s, labels);
     if (
       s.phase === 'exit' &&
       isFailure(s) &&
       s.position === entry.position &&
-      (s.label === entry.parserLabel || (topRule !== undefined && s.label === topRule))
+      (label === entry.parserLabel || (topRule !== undefined && label === topRule))
     ) {
       return i;
     }
   }
-  // (b) Any failure/aborted step at exact position whose ruleStack ends with topRule.
+  // (b) Any failure/aborted step at exact position whose active rule stack ends with topRule.
   if (topRule !== undefined) {
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
       if (
         isFailure(s) &&
         s.position === entry.position &&
-        s.ruleStack.length > 0 &&
-        s.ruleStack[s.ruleStack.length - 1] === topRule
+        getDebugStepTopRule(steps, i, labels) === topRule
       ) {
         return i;
       }
@@ -317,12 +398,13 @@ export function findStepIndexForDiagnose(
  */
 export function findStepIndexForProduction(
   steps: readonly RunDebugStepPayload[],
+  labels: readonly string[],
   entry: Pick<RunProfileEntryPayload, 'label' | 'ruleName' | 'failures'>,
 ): number | null {
   if (steps.length === 0) return null;
   const matches = (s: RunDebugStepPayload): boolean =>
-    Boolean(entry.ruleName && s.ruleName === entry.ruleName) ||
-    s.label === entry.label;
+    Boolean(entry.ruleName && getDebugStepRuleName(s, labels) === entry.ruleName) ||
+    getDebugStepLabel(s, labels) === entry.label;
 
   let firstMatch: number | null = null;
   let firstExit: number | null = null;
@@ -348,12 +430,13 @@ export function findStepIndexForProduction(
  */
 export function findStepIndexForBacktrack(
   steps: readonly RunDebugStepPayload[],
+  labels: readonly string[],
   entry: Pick<RunBacktrackHotspotPayload, 'label' | 'ruleName' | 'worstOffset'>,
 ): number | null {
   if (steps.length === 0) return null;
   const matches = (s: RunDebugStepPayload): boolean =>
-    Boolean(entry.ruleName && s.ruleName === entry.ruleName) ||
-    s.label === entry.label;
+    Boolean(entry.ruleName && getDebugStepRuleName(s, labels) === entry.ruleName) ||
+    getDebugStepLabel(s, labels) === entry.label;
 
   let bestAtWorst: number | null = null;
   let bestAtWorstVisits = -1;

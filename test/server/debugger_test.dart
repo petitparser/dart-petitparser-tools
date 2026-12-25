@@ -149,13 +149,32 @@ void main() {
         );
         final staticSteps = (staticRes['debugSteps'] as List)
             .cast<Map<String, Object?>>();
+        final staticLabels = (staticRes['debugLabels'] as List).cast<String>();
         final staticSpans = (staticRes['debugSpans'] as List)
             .cast<Map<String, Object?>>();
         check(staticRes['debugStepsTruncated']).equals(false);
         check(staticSteps).isNotEmpty;
+        check(staticLabels).isNotEmpty;
+        check(staticLabels.length).isLessThan(staticSteps.length);
         check(staticSpans).isNotEmpty;
         check(staticSpans.length).isLessThan(staticSteps.length);
         for (final step in staticSteps) {
+          check(step.containsKey('label')).isFalse;
+          check(step.containsKey('ruleName')).isFalse;
+          check(step.containsKey('ruleStack')).isFalse;
+          final labelId = step['labelId'] as int;
+          check(labelId).isGreaterOrEqual(0);
+          check(labelId).isLessThan(staticLabels.length);
+          final ruleNameId = step['ruleNameId'] as int?;
+          if (ruleNameId != null) {
+            check(ruleNameId).isGreaterOrEqual(0);
+            check(ruleNameId).isLessThan(staticLabels.length);
+          }
+          final parentIndex = step['parentIndex'] as int?;
+          if (parentIndex != null) {
+            check(parentIndex).isGreaterOrEqual(0);
+            check(parentIndex).isLessThan(step['index'] as int);
+          }
           final spanId = step['spanId'] as int?;
           if (spanId != null) {
             check(spanId).isGreaterOrEqual(0);
@@ -167,7 +186,7 @@ void main() {
         check(
           staticSteps.any(
             (s) =>
-                s['label'] == 'evenNumber' &&
+                staticLabels[s['labelId'] as int] == 'evenNumber' &&
                 s['phase'] == 'enter' &&
                 (s['visitCount'] as int) >= 2,
           ),
@@ -186,15 +205,28 @@ void main() {
         check(liveRes['valuePreview']).equals('AstResult(B:42)');
         final liveSteps = (liveRes['debugSteps'] as List)
             .cast<Map<String, Object?>>();
+        final liveLabels = (liveRes['debugLabels'] as List).cast<String>();
         final liveSpans = (liveRes['debugSpans'] as List)
             .cast<Map<String, Object?>>();
         check(liveRes['debugStepsTruncated']).equals(false);
         check(liveSteps).isNotEmpty;
+        check(liveLabels).isNotEmpty;
+        check(liveLabels.length).isLessThan(liveSteps.length);
         check(liveSpans).isNotEmpty;
+        for (final step in liveSteps) {
+          check(step.containsKey('label')).isFalse;
+          check(step.containsKey('ruleName')).isFalse;
+          check(step.containsKey('ruleStack')).isFalse;
+          final parentIndex = step['parentIndex'] as int?;
+          if (parentIndex != null) {
+            check(parentIndex).isGreaterOrEqual(0);
+            check(parentIndex).isLessThan(step['index'] as int);
+          }
+        }
         check(
           liveSteps.any(
             (s) =>
-                s['label'] == 'branchB' &&
+                liveLabels[s['labelId'] as int] == 'branchB' &&
                 s['phase'] == 'exit' &&
                 s['outcome'] == 'success' &&
                 s['valuePreview'] == 'AstResult(B:42)' &&
@@ -226,10 +258,11 @@ void main() {
         check(liveBoom['runtimeError']).isNotNull();
         final boomSteps = (liveBoom['debugSteps'] as List)
             .cast<Map<String, Object?>>();
+        final boomLabels = (liveBoom['debugLabels'] as List).cast<String>();
         check(
           boomSteps.any(
             (s) =>
-                s['label'] == 'boom' &&
+                boomLabels[s['labelId'] as int] == 'boom' &&
                 s['phase'] == 'exit' &&
                 s['outcome'] == 'aborted' &&
                 (s['failureMessage'] as String? ?? '').contains('kaboom:99'),

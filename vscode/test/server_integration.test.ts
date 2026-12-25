@@ -505,6 +505,7 @@ class Holder {
           'progress',
           'progressSvg',
           'debugSteps',
+          'debugLabels',
           'debugStepsTruncated',
           'debugSpans',
         ],
@@ -529,6 +530,7 @@ class Holder {
       assert.equal(pgOk.mode, 'static');
       assert.equal(pgOk.hasLabeledParsers, true);
       assert.ok(pgOk.debugSteps.length > 0);
+      assert.ok(pgOk.debugLabels.length > 0);
       assert.ok(pgOk.debugSpans.length > 0);
       assert.equal(pgOk.debugStepsTruncated, false);
       assertPayloadContract(
@@ -538,18 +540,18 @@ class Holder {
           'index',
           'step',
           'phase',
-          'label',
+          'labelId',
           'isRule',
           'startPosition',
           'endPosition',
           'position',
           'outcome',
-          'ruleStack',
           'visitCount',
         ],
         [
           'traceId',
-          'ruleName',
+          'ruleNameId',
+          'parentIndex',
           'durationMicros',
           'valuePreview',
           'failureMessage',
@@ -648,6 +650,7 @@ class Holder {
             'progress',
             'progressSvg',
             'debugSteps',
+            'debugLabels',
             'debugStepsTruncated',
             'debugSpans',
             'warmRunnerReused',
@@ -735,6 +738,7 @@ class Holder {
         assert.equal(factoryLive.isSuccess, true);
         assert.equal(factoryLive.valuePreview, 'OK:42');
         assert.ok(factoryLive.debugSteps.length > 0);
+        assert.ok(factoryLive.debugLabels.length > 0);
         assert.ok(factoryLive.debugSpans.length > 0);
 
         // Level 2 Debug in Dart harness: gate, generate, execute, and cleanup!

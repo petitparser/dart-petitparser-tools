@@ -304,14 +304,14 @@ export interface RunDebugStepPayload {
   step: number;
   traceId?: number;
   phase: RunDebugStepPhase;
-  label: string;
-  ruleName?: string;
+  labelId: number;
+  ruleNameId?: number;
   isRule: boolean;
   startPosition: number;
   endPosition: number;
   position: number;
   outcome: RunDebugStepOutcome;
-  ruleStack: string[];
+  parentIndex?: number;
   visitCount: number;
   durationMicros?: number;
   valuePreview?: string;
@@ -412,6 +412,7 @@ export interface RunResult {
   progress: RunProgressPointPayload[];
   progressSvg: string;
   debugSteps: RunDebugStepPayload[];
+  debugLabels: string[];
   debugStepsTruncated: boolean;
   debugSpans: SpanPayload[];
   warmRunnerReused?: boolean;

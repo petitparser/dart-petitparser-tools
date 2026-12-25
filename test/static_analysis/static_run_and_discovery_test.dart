@@ -312,15 +312,20 @@ class BacktrackGrammar extends GrammarDefinition {
       check(ok.debugStepsTruncated).isFalse;
       check(ok.debugSteps).isNotEmpty;
 
-      // Verify chronological enter/exit pairing, ruleStack, originSpan, and
-      // backtrack cliff (branchA advances to 5, fails, branchB re-enters at 0).
+      // Verify chronological enter/exit pairing, parentIndex links,
+      // debugRuleStackAt, originSpan, and backtrack cliff (branchA advances to
+      // 5, fails, branchB re-enters at 0).
       check(ok.debugSteps.first.phase).equals(RunDebugStepPhase.enter);
       check(ok.debugSteps.first.label).equals('start');
-      check(ok.debugSteps.first.ruleStack).deepEquals(['start']);
+      check(ok.debugSteps.first.parentIndex).isNull;
+      check(ok.debugRuleStackAt(0)).deepEquals(['start']);
       check(ok.debugSteps.first.originSpan).isNotNull();
 
       check(ok.debugSteps.last.phase).equals(RunDebugStepPhase.exit);
       check(ok.debugSteps.last.label).equals('start');
+      check(ok.debugSteps.last.parentIndex).isNull;
+      check(ok.debugRuleStackAt(ok.debugSteps.length - 1))
+          .deepEquals(['start']);
       check(ok.debugSteps.last.outcome).equals(RunDebugStepOutcome.success);
       check(ok.debugSteps.last.startPosition).equals(0);
       check(ok.debugSteps.last.endPosition).equals(6);
@@ -331,10 +336,18 @@ class BacktrackGrammar extends GrammarDefinition {
           .toList();
       check(wordEnters.length).equals(2);
       check(wordEnters[0].visitCount).equals(1);
-      check(wordEnters[0].ruleStack)
+      check(wordEnters[0].parentIndex)
+          .isNotNull()
+          .isLessThan(wordEnters[0].index);
+      check(ok.debugSteps[wordEnters[0].parentIndex!].label).equals('branchA');
+      check(ok.debugRuleStackAt(wordEnters[0].index))
           .deepEquals(['start', 'expr', 'branchA', 'word']);
       check(wordEnters[1].visitCount).equals(2);
-      check(wordEnters[1].ruleStack)
+      check(wordEnters[1].parentIndex)
+          .isNotNull()
+          .isLessThan(wordEnters[1].index);
+      check(ok.debugSteps[wordEnters[1].parentIndex!].label).equals('branchB');
+      check(ok.debugRuleStackAt(wordEnters[1].index))
           .deepEquals(['start', 'expr', 'branchB', 'word']);
       check(wordEnters[0].traceId).isNotNull();
 
@@ -348,13 +361,20 @@ class BacktrackGrammar extends GrammarDefinition {
             .hasMatch(_stripStyleBlocks(ok.progressSvg)),
       ).isFalse;
 
-      // Configurable cap: small cap truncates cleanly.
+      // Configurable cap: small cap truncates cleanly with non-dangling parentIndex links.
       final capped = compiled.run(
         'hello?',
         config: const StaticRunConfig(maxDebugSteps: 4),
       );
       check(capped.debugSteps.length).equals(4);
       check(capped.debugStepsTruncated).isTrue;
+      for (final step in capped.debugSteps) {
+        if (step.parentIndex != null) {
+          check(step.parentIndex!).isGreaterOrEqual(0);
+          check(step.parentIndex!).isLessThan(step.index);
+        }
+        check(capped.debugRuleStackAt(step.index)).isNotEmpty;
+      }
 
       // Configurable cap: 0 disables debug step recording completely.
       final disabled = compiled.run(

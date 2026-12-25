@@ -84,8 +84,12 @@ import {
   findStepIndexForProduction,
   findStepIndexForTraceId,
   findWorstBacktrackCliff,
+  getDebugStepLabel,
+  getDebugStepRuleName,
+  getDebugStepTopRule,
   mapProgressXToStep,
   offsetToLineColumn,
+  reconstructDebugRuleStack,
 } from '../src/webview/timeTravel';
 import {
   buildWebviewCsp,
@@ -767,20 +771,20 @@ describe('Live Mode Workspace Trust, opt-in policy & factory sanitization', () =
 });
 
 describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering', () => {
+  const sampleLabels = ['start', 'branchA', 'word', 'branchB', 'char("x")'];
   const sampleSteps: RunDebugStepPayload[] = [
     {
       index: 0,
       step: 1,
       traceId: 1,
       phase: 'enter',
-      label: 'start',
-      ruleName: 'start',
+      labelId: 0,
+      ruleNameId: 0,
       isRule: true,
       startPosition: 0,
       endPosition: 0,
       position: 0,
       outcome: 'pending',
-      ruleStack: ['start'],
       visitCount: 1,
       spanId: 0,
     },
@@ -789,14 +793,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 2,
       traceId: 2,
       phase: 'enter',
-      label: 'branchA',
-      ruleName: 'branchA',
+      labelId: 1,
+      ruleNameId: 1,
       isRule: true,
       startPosition: 0,
       endPosition: 0,
       position: 0,
       outcome: 'pending',
-      ruleStack: ['start', 'branchA'],
+      parentIndex: 0,
       visitCount: 1,
       spanId: 1,
     },
@@ -805,14 +809,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 3,
       traceId: 3,
       phase: 'enter',
-      label: 'word',
-      ruleName: 'word',
+      labelId: 2,
+      ruleNameId: 2,
       isRule: true,
       startPosition: 0,
       endPosition: 0,
       position: 0,
       outcome: 'pending',
-      ruleStack: ['start', 'branchA', 'word'],
+      parentIndex: 1,
       visitCount: 1,
       spanId: 2,
     },
@@ -821,14 +825,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 4,
       traceId: 3,
       phase: 'exit',
-      label: 'word',
-      ruleName: 'word',
+      labelId: 2,
+      ruleNameId: 2,
       isRule: true,
       startPosition: 0,
       endPosition: 5,
       position: 5,
       outcome: 'success',
-      ruleStack: ['start', 'branchA', 'word'],
+      parentIndex: 1,
       visitCount: 1,
       durationMicros: 12,
       valuePreview: 'hello',
@@ -839,14 +843,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 5,
       traceId: 2,
       phase: 'exit',
-      label: 'branchA',
-      ruleName: 'branchA',
+      labelId: 1,
+      ruleNameId: 1,
       isRule: true,
       startPosition: 0,
       endPosition: 5,
       position: 5,
       outcome: 'failure',
-      ruleStack: ['start', 'branchA'],
+      parentIndex: 0,
       visitCount: 1,
       durationMicros: 20,
       failureMessage: '"!" expected',
@@ -857,14 +861,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 6,
       traceId: 4,
       phase: 'enter',
-      label: 'branchB',
-      ruleName: 'branchB',
+      labelId: 3,
+      ruleNameId: 3,
       isRule: true,
       startPosition: 0,
       endPosition: 0,
       position: 0,
       outcome: 'pending',
-      ruleStack: ['start', 'branchB'],
+      parentIndex: 0,
       visitCount: 1,
       spanId: 3,
     },
@@ -873,14 +877,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 7,
       traceId: 5,
       phase: 'enter',
-      label: 'word',
-      ruleName: 'word',
+      labelId: 2,
+      ruleNameId: 2,
       isRule: true,
       startPosition: 0,
       endPosition: 0,
       position: 0,
       outcome: 'pending',
-      ruleStack: ['start', 'branchB', 'word'],
+      parentIndex: 5,
       visitCount: 2,
       spanId: 2,
     },
@@ -889,14 +893,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 8,
       traceId: 5,
       phase: 'exit',
-      label: 'word',
-      ruleName: 'word',
+      labelId: 2,
+      ruleNameId: 2,
       isRule: true,
       startPosition: 0,
       endPosition: 5,
       position: 5,
       outcome: 'success',
-      ruleStack: ['start', 'branchB', 'word'],
+      parentIndex: 5,
       visitCount: 2,
       durationMicros: 10,
       valuePreview: 'hello',
@@ -907,14 +911,14 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 9,
       traceId: 4,
       phase: 'exit',
-      label: 'branchB',
-      ruleName: 'branchB',
+      labelId: 3,
+      ruleNameId: 3,
       isRule: true,
       startPosition: 0,
       endPosition: 6,
       position: 6,
       outcome: 'success',
-      ruleStack: ['start', 'branchB'],
+      parentIndex: 0,
       visitCount: 1,
       durationMicros: 18,
       valuePreview: 'hello?',
@@ -925,14 +929,13 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       step: 10,
       traceId: 1,
       phase: 'exit',
-      label: 'start',
-      ruleName: 'start',
+      labelId: 0,
+      ruleNameId: 0,
       isRule: true,
       startPosition: 0,
       endPosition: 6,
       position: 6,
       outcome: 'success',
-      ruleStack: ['start'],
       visitCount: 1,
       durationMicros: 45,
       valuePreview: 'hello?',
@@ -940,11 +943,66 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     },
   ];
 
+  it('reconstructs rule stacks and resolves interned labels safely', () => {
+    assert.equal(getDebugStepLabel(sampleSteps[0], sampleLabels), 'start');
+    assert.equal(getDebugStepRuleName(sampleSteps[0], sampleLabels), 'start');
+    assert.equal(getDebugStepTopRule(sampleSteps, 2, sampleLabels), 'word');
+    assert.deepEqual(
+      reconstructDebugRuleStack(sampleSteps, 0, sampleLabels),
+      ['start'],
+    );
+    assert.deepEqual(
+      reconstructDebugRuleStack(sampleSteps, 3, sampleLabels),
+      ['start', 'branchA', 'word'],
+    );
+    assert.deepEqual(
+      reconstructDebugRuleStack(sampleSteps, 6, sampleLabels),
+      ['start', 'branchB', 'word'],
+    );
+    assert.deepEqual(
+      reconstructDebugRuleStack(sampleSteps, 9, sampleLabels),
+      ['start'],
+    );
+
+    // Non-rule leaf inherits enclosing rule stack without appending leaf label.
+    const leafSteps: RunDebugStepPayload[] = [
+      ...sampleSteps,
+      {
+        index: 10,
+        step: 11,
+        phase: 'exit',
+        labelId: 4,
+        isRule: false,
+        startPosition: 0,
+        endPosition: 1,
+        position: 1,
+        outcome: 'failure',
+        parentIndex: 6,
+        visitCount: 1,
+      },
+    ];
+    assert.equal(getDebugStepRuleName(leafSteps[10], sampleLabels), undefined);
+    assert.equal(getDebugStepTopRule(leafSteps, 10, sampleLabels), 'word');
+    assert.deepEqual(
+      reconstructDebugRuleStack(leafSteps, 10, sampleLabels),
+      ['start', 'branchB', 'word'],
+    );
+
+    // Cycle guard handles malformed parentIndex >= cur without hanging.
+    const cyclic: RunDebugStepPayload[] = [
+      { ...sampleSteps[0], parentIndex: 0 },
+    ];
+    assert.deepEqual(reconstructDebugRuleStack(cyclic, 0, sampleLabels), [
+      'start',
+      'start',
+    ]);
+  });
+
   it('locates farthest failure, worst backtrack cliff, trace IDs, and progress scrub positions', () => {
     assert.equal(findFarthestFailureStepIndex(sampleSteps, null), 4);
     assert.equal(findFarthestFailureStepIndex([], null), null);
 
-    const cliff = findWorstBacktrackCliff(sampleSteps);
+    const cliff = findWorstBacktrackCliff(sampleSteps, sampleLabels);
     assert.ok(cliff);
     assert.equal(cliff.index, 5);
     assert.equal(cliff.fromPosition, 5);
@@ -1059,15 +1117,15 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
 
     // Diagnose lookup: exact failing exit matching label/stack, fallback nearest
     assert.equal(
-      findStepIndexForDiagnose(sampleSteps, {
+      findStepIndexForDiagnose(sampleSteps, sampleLabels, {
         position: 5,
-        parserLabel: sampleSteps[4].label,
-        ruleStack: sampleSteps[4].ruleStack,
+        parserLabel: getDebugStepLabel(sampleSteps[4], sampleLabels),
+        ruleStack: reconstructDebugRuleStack(sampleSteps, 4, sampleLabels),
       }),
       4,
     );
     assert.equal(
-      findStepIndexForDiagnose(sampleSteps, {
+      findStepIndexForDiagnose(sampleSteps, sampleLabels, {
         position: 99,
         parserLabel: 'missing',
         ruleStack: [],
@@ -1077,17 +1135,17 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
 
     // Profile lookup: prefers failing exit when failures > 0
     assert.equal(
-      findStepIndexForProduction(sampleSteps, {
-        label: sampleSteps[4].label,
-        ruleName: sampleSteps[4].ruleName,
+      findStepIndexForProduction(sampleSteps, sampleLabels, {
+        label: getDebugStepLabel(sampleSteps[4], sampleLabels),
+        ruleName: getDebugStepRuleName(sampleSteps[4], sampleLabels),
         failures: 1,
       }),
       4,
     );
     assert.equal(
-      findStepIndexForProduction(sampleSteps, {
-        label: sampleSteps[3].label,
-        ruleName: sampleSteps[3].ruleName,
+      findStepIndexForProduction(sampleSteps, sampleLabels, {
+        label: getDebugStepLabel(sampleSteps[3], sampleLabels),
+        ruleName: getDebugStepRuleName(sampleSteps[3], sampleLabels),
         failures: 0,
       }),
       3,
@@ -1095,9 +1153,9 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
 
     // Backtrack lookup: matches worstOffset with highest visitCount
     assert.equal(
-      findStepIndexForBacktrack(sampleSteps, {
-        label: sampleSteps[7].label,
-        ruleName: sampleSteps[7].ruleName,
+      findStepIndexForBacktrack(sampleSteps, sampleLabels, {
+        label: getDebugStepLabel(sampleSteps[7], sampleLabels),
+        ruleName: getDebugStepRuleName(sampleSteps[7], sampleLabels),
         worstOffset: sampleSteps[7].startPosition,
       }),
       7,
@@ -1989,20 +2047,20 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
         progressSvg:
           '<svg viewBox="0 0 560 160" data-vb-w="560" data-vb-h="160" data-pad-left="44" data-pad-right="16" data-pad-top="14" data-pad-bottom="14" data-max-step="2" data-max-pos="3"></svg>',
+        debugLabels: ['start', 'number'],
         debugSteps: [
           {
             index: 0,
             step: 1,
             traceId: 1,
             phase: 'enter',
-            label: 'start',
-            ruleName: 'start',
+            labelId: 0,
+            ruleNameId: 0,
             isRule: true,
             startPosition: 0,
             endPosition: 0,
             position: 0,
             outcome: 'pending',
-            ruleStack: ['start'],
             visitCount: 1,
             spanId: 0,
           },
@@ -2011,14 +2069,14 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
             step: 2,
             traceId: 2,
             phase: 'exit',
-            label: 'number',
-            ruleName: 'number',
+            labelId: 1,
+            ruleNameId: 1,
             isRule: true,
             startPosition: 0,
             endPosition: 1,
             position: 1,
             outcome: 'success',
-            ruleStack: ['start', 'number'],
+            parentIndex: 0,
             visitCount: 1,
             durationMicros: 12,
             valuePreview: '1',

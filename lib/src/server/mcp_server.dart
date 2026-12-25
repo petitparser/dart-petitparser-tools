@@ -287,7 +287,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
               description:
                   'Maximum chronological time-travel debugger step events to '
                   'include (default 0 to keep agent payloads compact; set > 0 '
-                  'to return debugSteps and debugSpans).',
+                  'to return debugSteps, debugLabels, and debugSpans).',
             ),
           },
           required: ['filePath', 'input'],
