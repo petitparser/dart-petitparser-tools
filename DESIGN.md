@@ -147,7 +147,7 @@ Therefore, the VS Code extension spawns a **lazy companion Dart server (`bin/pet
      │ • PetitParserTypeChecker │      │ (.dart_tool/petitparser_ide/)     │
      │ • SymbolicParserEvaluator│      │  • Imports user GrammarDefinition │
      │ • OpaqueParser & Origins │      │  • Runs real .map/.where/custom   │
-     │ • Fast Duplicate & Lint  │      │  • Live Analyzer(liveParser)      │
+     │ • Graph Linter           │      │  • Live Analyzer(liveParser)      │
      │ • RuleAnalysis & SVG/Gen │      │  • Launchable via Dart-Code debug │
      └──────────────────────────┘      └───────────────────────────────────┘
 ```
@@ -176,8 +176,8 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
    - `ruleDefinitions`: `RuleKey -> AstSpan` for declarations
    - `refCallSites`: `RuleKey -> List<AstSpan>` for every `refN(...)` call site
    - `childOrigins`: `(Parser, int) -> AstSpan` for exact branch/element attribution
-5. **Identity-Keyed Parser Boundaries & Bucketed `O(N)` Duplicate Detection:**
-   Parser wrapper nodes (`LabeledParser`) are tracked by object identity (`Set<LabeledParser>.identity()`) rather than label strings so user `.labeled(...)` calls cannot hijack ownership attribution. `DuplicateParser` and duplicate discovery use an `Expando`-cached shallow structural bucket index (`fast_duplicate.dart`), delivering a **~15–20× speedup** on 200+ parser grammars such as `DartGrammarDefinition` with identical results.
+5. **Identity-Keyed Parser Boundaries & Upstream Duplicate Detection:**
+   Parser wrapper nodes (`LabeledParser`) are tracked by object identity (`Set<LabeledParser>.identity()`) rather than label strings so user `.labeled(...)` calls cannot hijack ownership attribution. `DuplicateParser` delegates structural comparison directly to `petitparser`'s `DuplicateParserLinterRule` and `Analyzer.equalParsers`.
 6. **Parametrized Parser Handling:**
    Parametrized methods (`ref1`..`ref9`) are expanded per `(methodElement, argSignature)` with a recursion cap (`maxParametrizedDepth = 32`). Requesting Run or `RuleAnalysis` directly on a parametrized parser returns an explicit structured `parametrized_parser` error with arity and call-site information rather than silently falling back to `start()`.
 
@@ -195,20 +195,20 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 
 | Host | Same-File & `part` Mixins | Cross-Library Imported Mixins |
 | :--- | :--- | :--- |
-| **Analyzer Plugin (`lib/main.dart`)** | Full synchronous resolution via `RuleContext.allUnits`. | Resolves method existence & arity from `InterfaceElement`; imported mixin bodies degrade cleanly to `OpaqueParser` (`1–5 ms` cold, `0–2 µs` warm cache hit, 0 false positives). |
+| **Analyzer Plugin (`lib/main.dart`)** | Full synchronous resolution via `RuleContext.allUnits`. | Resolves method existence & arity from `InterfaceElement`; imported mixin bodies degrade cleanly to `OpaqueParser` (a few milliseconds for imported-mixin entry files, `0–5 µs` warm cache hit, 0 false positives). |
 | **IDE / MCP Server (`lib/src/server/`)** | Full resolution via resolved library units. | Full async cross-library resolution via `await session.getResolvedLibrary(...)` (0/245 opaque parsers on `DartGrammarDefinition`). |
 
 ### 3.4 Visualization and Run Engines
 
 - **Direct-from-`Parser` Railroad SVG (`railroad_svg.dart`):** Compositional `_Box(width, height, entryY, draw)` layout stopping at identity-tracked `LabeledParser` parser boundaries. All colors use CSS custom properties (`var(--pp-*, fallback)`) with namespaced `<marker>` IDs—zero hardcoded inline hex attributes—so standalone exported SVGs stay clean and VS Code Webviews automatically adapt to Light, Dark, and High Contrast themes.
-- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`_FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ parser grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All parsers` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
+- **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ parser grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All parsers` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
 - **Fused Single-Pass Static Run (`static_run.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result with structured `valueTree`, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
 
 ---
 
 ## 4. Analyzer Plugin Catalog (`lib/src/plugin/`)
 
-All 31 rules are registered under plugin name `petitparser_tools`. Warning rules are enabled by default; lint rules are opt-in under `plugins: petitparser_tools: diagnostics:`.
+All 32 rules are registered under plugin name `petitparser_tools`. Warning rules are enabled by default; lint rules are opt-in under `plugins: petitparser_tools: diagnostics:`.
 
 ### 4.1 Default-On Warning Rules (16 Rules)
 
@@ -256,7 +256,7 @@ All 31 rules are registered under plugin name `petitparser_tools`. Warning rules
 | `merge_string_sequence` | 2 | Yes | Flattened sequence of `char`/`string` literals collapsible into a single `string(...)`. |
 | `unused_result` | 2 | Yes | Inner `.map`/`.pick`/`.permute`/`.token`/`.cast`/`.constant`/`.flatten` result discarded by outer parser (stopping at rule boundaries, `.where`, side-effectful `.map`, and `.callCC`). |
 | `redundant_skip_or_trim` | 2 | Yes | No-op `.skip()` or redundant nested `.trim()`. |
-| `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical non-trivial parser subtree (`>= 4` local nodes, maximal subtrees only) built multiple times (bucketed `O(N)` index, with `contextMessages`). |
+| `duplicate_parser` | 2 | — *(opt-in)* | Structurally identical non-trivial parser subtree (`>= 4` local nodes, maximal subtrees only) built multiple times (with `contextMessages`). |
 | `overlapping_choice` | 2 | — *(opt-in)* | Inline `SequentialParser` choice branches sharing an identical leading prefix. |
 
 ### 4.3 Quick Fixes (19) & Refactoring Assists (25)
@@ -347,9 +347,9 @@ Both the VS Code onboarding manager (`onboardingCore.ts` / `onboarding.ts`) and 
 
 ## 7. Corpus Validation & Verification
 
-The full analysis pipeline is audited against all **24 real-world grammar configurations across 17 language families** from `dart-petitparser-examples` (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `workbench` PEG/ABNF/ANTLR, `markdown`, `dart`, `python`):
+The full analysis pipeline is audited against all **21 real-world grammar configurations across 14 language families** from `dart-petitparser-examples` (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `markdown`, `dart`, `python`):
 
 - **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, and Static Mode Run.
-- **0 false-positive warnings** and **0 false-positive fatal errors** across all 24 configurations.
-- Full cross-library async evaluation resolves **0/245 opaque parsers** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
+- **0 false-positive warnings** and **0 false-positive fatal errors** across all 21 configurations.
+- Full cross-library async evaluation resolves **0/245 opaque parsers** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in a few milliseconds for imported-mixin entry files and tens to ~100 ms cold for large standalone grammars (`0–5 µs` warm cache hit).
 - Strict Dart ↔ TypeScript contract tests (`vscode/test/server_integration.test.ts`) verify every JSON-RPC and MCP payload schema, cached `.dill` snapshot compilation/pruning, Live Mode eligibility and execution, Level 1 & Level 2 debugger harnesses, and read-only VSIX execution with spaces in paths.

@@ -4,7 +4,7 @@ import '../../../static_analysis/static_analysis.dart';
 import 'graph_rule_base.dart';
 
 /// Detects structurally identical parser instances built multiple times in the
-/// same grammar (accelerated via bucketed `O(N)` grouping; opt-in).
+/// same grammar (opt-in).
 class DuplicateParserRule extends PetitParserGraphRule {
   static const LintCode code = LintCode(
     'duplicate_parser',

@@ -14,6 +14,7 @@ All Dart components live in one `petitparser_tools` package at the repository ro
                     │  • lib/main.dart (analysis_server_plugin)│
                     │  • lib/src/static_analysis/ (core engine)│
                     │  • lib/src/plugin/ (rules/fixes/assists) │
+                    │  • lib/src/grammar/ (importers/exporter) │
                     │  • lib/src/server/ (IDE RPC & MCP server)│
                     │  • lib/src/cli/ (init/configure/doctor)  │
                     └─────────────┬──────────────┬─────────────┘
@@ -35,11 +36,11 @@ All Dart components live in one `petitparser_tools` package at the repository ro
 
 ## Corpus Validation
 
-Audited against all **24 real-world grammar configurations across 17 language families** from [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `workbench` PEG/ABNF/ANTLR, `markdown`, `dart`, `python`):
+Audited against all **21 real-world grammar configurations across 14 language families** from [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) (`bibtex`, `json`, `lisp`, `math`, `pascal`, `prolog`, `regexp`, `smalltalk`, `tabular`, `uri`, `gedcom`, `markdown`, `dart`, `python`):
 
 - **0 crashes** across symbolic evaluation, `RuleAnalysis`, Railroad SVG, Dependency Graph, and Static Mode Run.
-- **0 false-positive warnings** and **0 false-positive fatal errors** across all 24 configurations.
-- Full cross-library evaluation resolves **0/245 opaque productions** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in `1–5 ms` (`0–2 µs` warm cache hit).
+- **0 false-positive warnings** and **0 false-positive fatal errors** across all 21 configurations.
+- Full cross-library evaluation resolves **0/245 opaque productions** on `DartGrammarDefinition`, while single-library analyzer plugin evaluation runs in a few milliseconds for imported-mixin entry files and tens to ~100 ms cold for large standalone grammars (`0–5 µs` warm cache hit).
 
 ## Testing the Latest Code Locally
 
@@ -136,7 +137,7 @@ npm --prefix vscode run vscode:prepublish
 npm --prefix vscode test
 ```
 
-> If [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) is checked out as a sibling directory (`../PetitParserExamples`), `dart test` automatically runs the 24-configuration corpus audit (`test/static_analysis/corpus_validation_test.dart`).
+> If [`dart-petitparser-examples`](https://github.com/petitparser/dart-petitparser-examples) is checked out as a sibling directory (`../PetitParserExamples`), `dart test` automatically runs the 21-configuration corpus audit (`test/static_analysis/corpus_validation_test.dart`).
 
 ## Publishing
 

@@ -13,7 +13,7 @@ This repository contains **one root Dart package (`petitparser_tools`)** alongsi
 
 - `lib/main.dart`: Top-level analyzer plugin entrypoint (`final plugin = PetitParserPlugin();`) discovered by the Dart Analysis Server.
 - `lib/petitparser_tools.dart`: Public Dart API exports.
-- `lib/src/static_analysis/`: Pure-Dart static analysis core (resolved AST type checking, symbolic evaluator, `OpaqueParser`, `ParserOriginMap`, graph linter, bucketed duplicate index, `RuleAnalysis`, Railroad SVG, Dependency Graph layout, Static Mode Run, and parser discovery).
+- `lib/src/static_analysis/`: Pure-Dart static analysis core (resolved AST type checking, symbolic evaluator, `OpaqueParser`, `ParserOriginMap`, graph linter, `RuleAnalysis`, Railroad SVG, Dependency Graph layout, Static Mode Run, and parser discovery).
 - `lib/src/plugin/`: First-party `analysis_server_plugin` rules, quick fixes, and refactoring assists.
 - `lib/src/grammar/`: ANTLR4, ABNF, Yacc/Bison, and Tree-sitter importers, left-recursion elimination, and Dart 3 `GrammarDefinition` exporter.
 - `lib/src/server/`: Companion IDE JSON-RPC and MCP stdio server (`bin/petitparser_ide_server.dart`, `bin/petitparser_mcp_server.dart`), cross-library mixin resolver, cancelable worker `Isolate`, opt-in warm Live runner, and debug harness.

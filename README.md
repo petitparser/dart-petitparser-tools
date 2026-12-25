@@ -14,7 +14,7 @@ IDE tooling, static analysis, visualizers, interactive debugger, CLI, and MCP se
 ## Requirements
 
 - **Dart SDK 3.14 or newer** (required by `analysis_server_plugin` and `analyzer` 14).
-- Projects using the analyzer plugin should depend on `petitparser` `^7.3.0`.
+- Projects using the analyzer plugin should depend on `petitparser` `^7.4.0`.
 
 ## Quick Install
 

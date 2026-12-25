@@ -300,7 +300,7 @@ abstract final class GraphCorrectnessLinter {
     return _deduplicateIssues(issues);
   }
 
-  /// Runs the bucketed `O(N)` `duplicate_parser` opt-in lint over [evaluation].
+  /// Runs the `duplicate_parser` opt-in lint over [evaluation].
   static List<GraphIssue> lintDuplicates(
     SymbolicEvaluationResult evaluation, {
     Map<EvaluatedGrammar, GrammarGraphAnalysis>? grammarAnalyses,
