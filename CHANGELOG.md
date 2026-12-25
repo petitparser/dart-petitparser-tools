@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (Unpublished)
+
+- Require `petitparser` `^7.4.0` and adopt its built-in linter, analyzer equality, and labeled-resolution APIs.
+- Add `prefer_typed_map` lint, quick fix, and assist, expand sequence/choice quick fixes, and sort diagnostics consistently.
+- Remove the `missing_end_on_start` lint rule and refine the recommended lint preset.
+- Improve static evaluation accuracy (super calls, generic settables, tear-offs, and list sequences) and tighten the public API surface.
+
 ## 0.1.0
 
 - Initial release of the unified `petitparser_tools` package combining:
