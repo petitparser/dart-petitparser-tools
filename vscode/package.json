@@ -786,7 +786,7 @@
     "yaml": "^2.7.0"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "@types/vscode": "^1.102.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.8.2"
