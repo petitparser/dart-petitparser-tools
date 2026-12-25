@@ -44,21 +44,6 @@ abstract final class ToolConstants {
   /// Built-in warning rules enabled by default when the plugin is active.
   static const List<AnalyzerRuleDescriptor> warningRules = [
     AnalyzerRuleDescriptor(
-      code: 'invalid_pattern',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Invalid or reversed character pattern() range',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'invalid_repeat_bounds',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Invalid repeat()/times() min/max bounds',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'invalid_pick_or_permute_index',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Out-of-bounds pick()/permute() index',
-    ),
-    AnalyzerRuleDescriptor(
       code: 'direct_call_in_grammar',
       kind: AnalyzerRuleKind.warning,
       summary: 'Direct parser call instead of ref0..ref9',
@@ -69,39 +54,24 @@ abstract final class ToolConstants {
       summary: 'Incomplete or unbuilt ExpressionBuilder',
     ),
     AnalyzerRuleDescriptor(
+      code: 'invalid_pattern',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Invalid or reversed character pattern() range',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'invalid_pick_or_permute_index',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Out-of-bounds pick()/permute() index',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'invalid_repeat_bounds',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Invalid repeat()/times() min/max bounds',
+    ),
+    AnalyzerRuleDescriptor(
       code: 'left_recursion',
       kind: AnalyzerRuleKind.warning,
       summary: 'Direct or indirect left-recursion cycle',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'nullable_repeater',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Repeater/trim over nullable parser (infinite loop)',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'unresolved_settable',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'undefined() parser whose set() is never called',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'unnecessary_resolvable',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Unresolved ResolvableParser outside build()',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'unreachable_choice',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Dead branch following a nullable choice alternative',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'shadowed_choice',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Earlier choice branch subsumes a later branch',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'repeated_choice',
-      kind: AnalyzerRuleKind.warning,
-      summary: 'Duplicate identical branches in a choice',
     ),
     AnalyzerRuleDescriptor(
       code: 'nullable_limit',
@@ -114,9 +84,39 @@ abstract final class ToolConstants {
       summary: 'and()/not() over a nullable parser',
     ),
     AnalyzerRuleDescriptor(
+      code: 'nullable_repeater',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Repeater/trim over nullable parser (infinite loop)',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'repeated_choice',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Duplicate identical branches in a choice',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'shadowed_choice',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Earlier choice branch subsumes a later branch',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'unnecessary_resolvable',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Unresolved ResolvableParser outside build()',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'unreachable_choice',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'Dead branch following a nullable choice alternative',
+    ),
+    AnalyzerRuleDescriptor(
       code: 'unreachable_optional',
       kind: AnalyzerRuleKind.warning,
       summary: 'optional() wrapping an already-nullable parser',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'unresolved_settable',
+      kind: AnalyzerRuleKind.warning,
+      summary: 'undefined() parser whose set() is never called',
     ),
     AnalyzerRuleDescriptor(
       code: 'unused_parser',
@@ -128,15 +128,59 @@ abstract final class ToolConstants {
   /// Opt-in lint rules configurable under `diagnostics:`.
   static const List<AnalyzerRuleDescriptor> lintRules = [
     AnalyzerRuleDescriptor(
+      code: 'avoid_dynamic_parser_type',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Avoid raw Parser / Parser<dynamic> parser return types',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'avoid_single_char_string',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Use char() instead of single-character string()',
+    ),
+    AnalyzerRuleDescriptor(
       code: 'character_repeater',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
       summary: 'Use starString()/plusString() instead of .star().flatten()',
     ),
     AnalyzerRuleDescriptor(
-      code: 'unoptimized_flatten',
+      code: 'duplicate_parser',
       kind: AnalyzerRuleKind.lint,
-      summary: 'Pass message: to .flatten() for fast parsing mode',
+      expensive: true,
+      summary: 'Structurally identical parser built multiple times (opt-in)',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'merge_string_sequence',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Collapse flattened string/char sequence into string()',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'nested_choice',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Flatten nested ChoiceParser with compatible failureJoiner',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'overlapping_choice',
+      kind: AnalyzerRuleKind.lint,
+      expensive: true,
+      summary:
+          'Inline sequence choice branches sharing leading prefix (opt-in)',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'prefer_to_choice_parser',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Use [...].toChoiceParser() instead of chained | operators',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'prefer_typed_map',
+      kind: AnalyzerRuleKind.lint,
+      recommended: true,
+      summary: 'Use .map2()..map9() instead of .map() on record parsers',
     ),
     AnalyzerRuleDescriptor(
       code: 'prefer_typed_ref',
@@ -151,40 +195,10 @@ abstract final class ToolConstants {
       summary: 'Use seq2..seq9 instead of [...].toSequenceParser() or & chains',
     ),
     AnalyzerRuleDescriptor(
-      code: 'prefer_typed_map',
+      code: 'redundant_skip_or_trim',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
-      summary: 'Use .map2()..map9() instead of .map() on record parsers',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'prefer_to_choice_parser',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'Use [...].toChoiceParser() instead of chained | operators',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'avoid_single_char_string',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'Use char() instead of single-character string()',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'avoid_dynamic_parser_type',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'Avoid raw Parser / Parser<dynamic> parser return types',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'unnecessary_flatten',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'Remove redundant .flatten() on String-producing parser',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'nested_choice',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'Flatten nested ChoiceParser with compatible failureJoiner',
+      summary: 'No-op skip() or duplicate nested trim()',
     ),
     AnalyzerRuleDescriptor(
       code: 'unmerged_character_choice',
@@ -193,35 +207,21 @@ abstract final class ToolConstants {
       summary: 'Merge adjacent char() alternatives into anyOf()/pattern()',
     ),
     AnalyzerRuleDescriptor(
-      code: 'merge_string_sequence',
+      code: 'unnecessary_flatten',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
-      summary: 'Collapse flattened string/char sequence into string()',
+      summary: 'Remove redundant .flatten() on String-producing parser',
+    ),
+    AnalyzerRuleDescriptor(
+      code: 'unoptimized_flatten',
+      kind: AnalyzerRuleKind.lint,
+      summary: 'Pass message: to .flatten() for fast parsing mode',
     ),
     AnalyzerRuleDescriptor(
       code: 'unused_result',
       kind: AnalyzerRuleKind.lint,
       recommended: true,
       summary: 'Inner map/pick/token result discarded by outer parser',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'redundant_skip_or_trim',
-      kind: AnalyzerRuleKind.lint,
-      recommended: true,
-      summary: 'No-op skip() or duplicate nested trim()',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'duplicate_parser',
-      kind: AnalyzerRuleKind.lint,
-      expensive: true,
-      summary: 'Structurally identical parser built multiple times (opt-in)',
-    ),
-    AnalyzerRuleDescriptor(
-      code: 'overlapping_choice',
-      kind: AnalyzerRuleKind.lint,
-      expensive: true,
-      summary:
-          'Inline sequence choice branches sharing leading prefix (opt-in)',
     ),
   ];
 
@@ -234,30 +234,30 @@ abstract final class ToolConstants {
   /// Curated opt-in performance and idiomatic lint rules enabled by
   /// `petitparser_tools init --recommended` and `configure --preset recommended`.
   static const List<String> recommendedLintRules = [
+    'avoid_dynamic_parser_type',
+    'avoid_single_char_string',
     'character_repeater',
+    'merge_string_sequence',
+    'nested_choice',
+    'prefer_to_choice_parser',
+    'prefer_typed_map',
     'prefer_typed_ref',
     'prefer_typed_sequence',
-    'prefer_typed_map',
-    'prefer_to_choice_parser',
-    'avoid_single_char_string',
-    'avoid_dynamic_parser_type',
-    'unnecessary_flatten',
-    'nested_choice',
-    'unmerged_character_choice',
-    'merge_string_sequence',
-    'unused_result',
     'redundant_skip_or_trim',
+    'unmerged_character_choice',
+    'unnecessary_flatten',
+    'unused_result',
   ];
 
   /// Critical crash/infinite-loop warnings promoted to `error` by
   /// `petitparser_tools configure --preset strict`.
   static const List<String> criticalWarningRules = [
+    'direct_call_in_grammar',
+    'invalid_pattern',
+    'invalid_pick_or_permute_index',
+    'invalid_repeat_bounds',
     'left_recursion',
     'nullable_repeater',
-    'invalid_pattern',
-    'invalid_repeat_bounds',
-    'invalid_pick_or_permute_index',
-    'direct_call_in_grammar',
   ];
 
   /// Supported diagnostic severity strings in `analysis_options.yaml`.

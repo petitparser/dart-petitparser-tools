@@ -11,6 +11,8 @@ import 'package:petitparser_tools/petitparser_tools.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
+import '../static_analysis/test_helpers.dart';
+
 File _locateWorkspacePackageConfig() {
   final isolateConfig = Isolate.packageConfigSync;
   if (isolateConfig != null && isolateConfig.isScheme('file')) {
@@ -47,9 +49,10 @@ String _locateIdeServerBin(String scriptName) {
 Directory _createSamplePackage() {
   final dir = Directory.systemTemp.createTempSync('pp_ide_server_test_');
   final workspaceConfig = _locateWorkspacePackageConfig();
-  File(p.join(dir.path, '.dart_tool', 'package_config.json'))
-    ..createSync(recursive: true)
-    ..writeAsStringSync(workspaceConfig.readAsStringSync());
+  writeResolvedPackageConfig(
+    File(p.join(dir.path, '.dart_tool', 'package_config.json')),
+    sourceConfig: workspaceConfig,
+  );
   File(p.join(dir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: sample_grammar_pkg
 environment:

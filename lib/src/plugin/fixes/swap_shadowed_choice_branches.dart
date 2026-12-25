@@ -13,10 +13,14 @@ class SwapShadowedChoiceBranches extends ResolvedCorrectionProducer {
 
   @override
   CorrectionApplicability get applicability =>
-      CorrectionApplicability.singleLocation;
+      CorrectionApplicability.acrossSingleFile;
 
   @override
   FixKind get fixKind => PetitParserFixKinds.swapShadowedChoiceBranches;
+
+  @override
+  FixKind get multiFixKind =>
+      PetitParserFixKinds.swapShadowedChoiceBranchesMulti;
 
   @override
   Future<void> compute(ChangeBuilder builder) async {

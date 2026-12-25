@@ -144,11 +144,10 @@ void main() {
 
     setUp(() {
       tempDir = Directory.systemTemp.createTempSync('pp_symbolic_core_test_');
-      final workspaceConfig = locateWorkspacePackageConfig();
       final targetConfig = File(
         '${tempDir.path}/.dart_tool/package_config.json',
-      )..createSync(recursive: true);
-      targetConfig.writeAsStringSync(workspaceConfig.readAsStringSync());
+      );
+      writeResolvedPackageConfig(targetConfig);
       File('${tempDir.path}/pubspec.yaml').writeAsStringSync('''
 name: temp_symbolic_pkg
 environment:

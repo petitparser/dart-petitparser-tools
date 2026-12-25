@@ -15,10 +15,13 @@ class DeleteUnusedParser extends ResolvedCorrectionProducer {
 
   @override
   CorrectionApplicability get applicability =>
-      CorrectionApplicability.singleLocation;
+      CorrectionApplicability.acrossSingleFile;
 
   @override
   FixKind get fixKind => PetitParserFixKinds.deleteUnusedParser;
+
+  @override
+  FixKind get multiFixKind => PetitParserFixKinds.deleteUnusedParserMulti;
 
   @override
   List<String> get fixArguments => [_methodName];

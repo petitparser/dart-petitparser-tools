@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -26,4 +27,43 @@ File locateWorkspacePackageConfig() {
     }
     dir = parent;
   }
+}
+
+/// Copies [sourceConfig] (defaults to [locateWorkspacePackageConfig]) to
+/// [targetConfig], resolving every relative `rootUri` into an absolute
+/// `file://` URI so temporary test packages under [Directory.systemTemp]
+/// resolve local `path:` / `pubspec_overrides.yaml` dependencies correctly.
+///
+/// When [extraPackage] is provided, it is appended (replacing any existing
+/// entry with the same `name`).
+void writeResolvedPackageConfig(
+  File targetConfig, {
+  File? sourceConfig,
+  Map<String, Object?>? extraPackage,
+}) {
+  final source = sourceConfig ?? locateWorkspacePackageConfig();
+  final baseUri = source.parent.uri;
+  final config = jsonDecode(source.readAsStringSync()) as Map<String, Object?>;
+  final rawPackages = (config['packages'] as List<Object?>)
+      .cast<Map<String, Object?>>();
+  final extraName = extraPackage?['name'] as String?;
+
+  final resolved = <Map<String, Object?>>[
+    for (final pkg in rawPackages)
+      if (extraName == null || pkg['name'] != extraName)
+        {...pkg, 'rootUri': _resolveRootUri(pkg['rootUri'] as String, baseUri)},
+    ?extraPackage,
+  ];
+
+  targetConfig.parent.createSync(recursive: true);
+  targetConfig.writeAsStringSync(
+    const JsonEncoder.withIndent('  ')
+        .convert({...config, 'packages': resolved}),
+  );
+}
+
+String _resolveRootUri(String rawRootUri, Uri baseUri) {
+  final parsed = Uri.parse(rawRootUri);
+  if (parsed.hasScheme) return rawRootUri;
+  return baseUri.resolveUri(parsed).toString();
 }

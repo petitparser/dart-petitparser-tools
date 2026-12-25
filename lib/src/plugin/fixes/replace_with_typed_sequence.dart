@@ -18,10 +18,13 @@ class ReplaceWithTypedSequence extends ResolvedCorrectionProducer {
 
   @override
   CorrectionApplicability get applicability =>
-      CorrectionApplicability.singleLocation;
+      CorrectionApplicability.acrossSingleFile;
 
   @override
   FixKind get fixKind => PetitParserFixKinds.replaceWithTypedSequence;
+
+  @override
+  FixKind get multiFixKind => PetitParserFixKinds.replaceWithTypedSequenceMulti;
 
   @override
   List<String> get fixArguments => [_seqName];

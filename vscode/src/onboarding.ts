@@ -223,7 +223,9 @@ export class OnboardingManager {
       interface RulePickItem extends vscode.QuickPickItem {
         ruleCode: string;
       }
-      const items: RulePickItem[] = ANALYZER_LINT_RULES.map((rule) => {
+      const items: RulePickItem[] = [...ANALYZER_LINT_RULES]
+        .sort((a, b) => a.code.localeCompare(b.code))
+        .map((rule) => {
         const current = inspection.diagnostics[rule.code];
         const enabled =
           current === true ||

@@ -77,19 +77,19 @@ plugins:
     version: ^0.1.0
     diagnostics:
       # Enable recommended opt-in lint rules
+      avoid_dynamic_parser_type: true
+      avoid_single_char_string: true
       character_repeater: true
+      merge_string_sequence: true
+      nested_choice: true
+      prefer_to_choice_parser: true
+      prefer_typed_map: true
       prefer_typed_ref: true
       prefer_typed_sequence: true
-      prefer_typed_map: true
-      prefer_to_choice_parser: true
-      avoid_single_char_string: true
-      avoid_dynamic_parser_type: true
-      unnecessary_flatten: true
-      nested_choice: true
-      unmerged_character_choice: true
-      merge_string_sequence: true
-      unused_result: true
       redundant_skip_or_trim: true
+      unmerged_character_choice: true
+      unnecessary_flatten: true
+      unused_result: true
 
       # Promote a critical warning to error, or disable a warning
       left_recursion: error
@@ -113,13 +113,13 @@ Enabled automatically whenever the plugin is active (`DiagnosticSeverity.WARNING
 | `nullable_repeater` | Repeater or `.trim()` over a nullable parser (infinite loop). | — |
 | `unresolved_settable` | `undefined()` parser whose `.set()` is never called. | — |
 | `unnecessary_resolvable` | Unresolved `ResolvableParser` outside `build()`. | — |
-| `unreachable_choice` | Dead branch following a nullable choice alternative. | Remove unreachable branches |
-| `shadowed_choice` | Earlier choice branch subsumes a later branch. | Swap shadowed branches |
+| `unreachable_choice` | Dead branch following a nullable choice alternative. | Remove unreachable branches *(fix all in file)* |
+| `shadowed_choice` | Earlier choice branch subsumes a later branch. | Swap shadowed branches *(fix all in file)* |
 | `repeated_choice` | Duplicate identical branches in a choice. | Remove duplicate branch *(fix all in file)* |
 | `nullable_limit` | `lazy()`/`greedy()` limit parser can match empty input. | — |
-| `nullable_lookahead` | `and()`/`not()` over a nullable parser. | Remove redundant `.and()` |
+| `nullable_lookahead` | `and()`/`not()` over a nullable parser. | Remove redundant `.and()` *(fix all in file)* |
 | `unreachable_optional` | `optional()` wrapping an already-nullable parser. | Remove redundant `.optional()` *(fix all in file)* |
-| `unused_parser` | Parser unreachable from `start()`. | Delete unused parser |
+| `unused_parser` | Parser unreachable from `start()`. | Delete unused parser *(fix all in file)* |
 
 ### Opt-In Lint Rules (16)
 
@@ -130,15 +130,15 @@ Disabled by default (`DiagnosticSeverity.INFO`). Enable under `diagnostics:` in 
 | `character_repeater` | `recommended` | Use `.starString()`/`.plusString()`/`.timesString()`/`.repeatString()` instead of `.flatten()`. | Replace with string repeater *(fix all in file)* |
 | `unoptimized_flatten` | — | Pass `message:` to `.flatten()` for fast parsing mode. | Add `message:` argument |
 | `prefer_typed_ref` | `recommended` | Use typed `ref0`..`ref9` instead of untyped `ref()`. | Replace with `refN` *(fix all in file)* |
-| `prefer_typed_sequence` | `recommended` | Use `seq2`..`seq9` instead of `[...].toSequenceParser()` or `p1 & p2 & ...` chains. | Replace with `seqN(...)` (and upgrade `.map()` to `.mapN()`) |
+| `prefer_typed_sequence` | `recommended` | Use `seq2`..`seq9` instead of `[...].toSequenceParser()` or `p1 & p2 & ...` chains. | Replace with `seqN(...)` (and upgrade `.map()` to `.mapN()`) *(fix all in file)* |
 | `avoid_single_char_string` | `recommended` | Use `char()` instead of single-character `string()`. | Replace with `char(...)` *(fix all in file)* |
-| `prefer_typed_map` | `recommended` | Use `.map2()`..`.map9()` instead of `.map()` on positional record parsers. | Replace with `.mapN(...)` |
-| `prefer_to_choice_parser` | `recommended` | Use `[...].toChoiceParser()` instead of chained `\|` operators. | Replace with `[...].toChoiceParser()` |
+| `prefer_typed_map` | `recommended` | Use `.map2()`..`.map9()` instead of `.map()` on positional record parsers. | Replace with `.mapN(...)` *(fix all in file)* |
+| `prefer_to_choice_parser` | `recommended` | Use `[...].toChoiceParser()` instead of chained `\|` operators. | Replace with `[...].toChoiceParser()` *(fix all in file)* |
 | `avoid_dynamic_parser_type` | `recommended` | Avoid raw `Parser` / `Parser<dynamic>` parser return types. | — |
 | `unnecessary_flatten` | `recommended` | Remove redundant `.flatten()` on a `String`-producing parser. | Remove `.flatten()` *(fix all in file)* |
 | `nested_choice` | `recommended` | Flatten nested `ChoiceParser` with compatible `failureJoiner`. | Flatten nested choice *(fix all in file)* |
-| `unmerged_character_choice` | `recommended` | Merge adjacent `char()` alternatives into `anyOf()`/`pattern()`. | Merge into `anyOf(...)` |
-| `merge_string_sequence` | `recommended` | Collapse flattened string/char sequence into `string()`. | Collapse into `string(...)` |
+| `unmerged_character_choice` | `recommended` | Merge adjacent `char()` alternatives into `anyOf()`/`pattern()`. | Merge into `anyOf(...)` / `pattern(...)` *(fix all in file)* |
+| `merge_string_sequence` | `recommended` | Collapse flattened string/char sequence into `string()`. | Collapse into `string(...)` *(fix all in file)* |
 | `unused_result` | `recommended` | Inner `map`/`pick`/`token` result discarded by outer parser. | — |
 | `redundant_skip_or_trim` | `recommended` | No-op `.skip()` or duplicate nested `.trim()`. | Remove redundant `.skip()` / `.trim()` *(fix all in file)* |
 | `duplicate_parser` | — | Structurally identical non-trivial parser built multiple times *(expensive)*. | — |

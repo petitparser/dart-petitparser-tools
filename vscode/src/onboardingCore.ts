@@ -26,41 +26,41 @@ export interface AnalyzerRuleDescriptor {
 }
 
 export const ANALYZER_WARNING_RULES: readonly AnalyzerRuleDescriptor[] = [
-  { code: 'invalid_pattern', kind: 'warning', summary: 'Invalid or reversed character pattern() range' },
-  { code: 'invalid_repeat_bounds', kind: 'warning', summary: 'Invalid repeat()/times() min/max bounds' },
-  { code: 'invalid_pick_or_permute_index', kind: 'warning', summary: 'Out-of-bounds pick()/permute() index' },
   { code: 'direct_call_in_grammar', kind: 'warning', summary: 'Direct parser call instead of ref0..ref9' },
   { code: 'expression_builder_misuse', kind: 'warning', summary: 'Incomplete or unbuilt ExpressionBuilder' },
+  { code: 'invalid_pattern', kind: 'warning', summary: 'Invalid or reversed character pattern() range' },
+  { code: 'invalid_pick_or_permute_index', kind: 'warning', summary: 'Out-of-bounds pick()/permute() index' },
+  { code: 'invalid_repeat_bounds', kind: 'warning', summary: 'Invalid repeat()/times() min/max bounds' },
   { code: 'left_recursion', kind: 'warning', summary: 'Direct or indirect left-recursion cycle' },
-  { code: 'nullable_repeater', kind: 'warning', summary: 'Repeater/trim over nullable parser (infinite loop)' },
-  { code: 'unresolved_settable', kind: 'warning', summary: 'undefined() parser whose set() is never called' },
-  { code: 'unnecessary_resolvable', kind: 'warning', summary: 'Unresolved ResolvableParser outside build()' },
-  { code: 'unreachable_choice', kind: 'warning', summary: 'Dead branch following a nullable choice alternative' },
-  { code: 'shadowed_choice', kind: 'warning', summary: 'Earlier choice branch subsumes a later branch' },
-  { code: 'repeated_choice', kind: 'warning', summary: 'Duplicate identical branches in a choice' },
   { code: 'nullable_limit', kind: 'warning', summary: 'lazy()/greedy() limit parser can match empty input' },
   { code: 'nullable_lookahead', kind: 'warning', summary: 'and()/not() over a nullable parser' },
+  { code: 'nullable_repeater', kind: 'warning', summary: 'Repeater/trim over nullable parser (infinite loop)' },
+  { code: 'repeated_choice', kind: 'warning', summary: 'Duplicate identical branches in a choice' },
+  { code: 'shadowed_choice', kind: 'warning', summary: 'Earlier choice branch subsumes a later branch' },
+  { code: 'unnecessary_resolvable', kind: 'warning', summary: 'Unresolved ResolvableParser outside build()' },
+  { code: 'unreachable_choice', kind: 'warning', summary: 'Dead branch following a nullable choice alternative' },
   { code: 'unreachable_optional', kind: 'warning', summary: 'optional() wrapping an already-nullable parser' },
+  { code: 'unresolved_settable', kind: 'warning', summary: 'undefined() parser whose set() is never called' },
   { code: 'unused_parser', kind: 'warning', summary: 'Parser unreachable from start()' },
 ];
 
 export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
+  { code: 'avoid_dynamic_parser_type', kind: 'lint', recommended: true, summary: 'Avoid raw Parser / Parser<dynamic> return types' },
+  { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },
   { code: 'character_repeater', kind: 'lint', recommended: true, summary: 'Use starString()/plusString() instead of .star().flatten()' },
-  { code: 'unoptimized_flatten', kind: 'lint', summary: 'Pass message: to .flatten() for fast parsing mode' },
+  { code: 'duplicate_parser', kind: 'lint', expensive: true, summary: 'Structurally identical parser built multiple times (opt-in)' },
+  { code: 'merge_string_sequence', kind: 'lint', recommended: true, summary: 'Collapse flattened string/char sequence into string()' },
+  { code: 'nested_choice', kind: 'lint', recommended: true, summary: 'Flatten nested ChoiceParser with compatible failureJoiner' },
+  { code: 'overlapping_choice', kind: 'lint', expensive: true, summary: 'Inline sequence choice branches sharing leading prefix (opt-in)' },
+  { code: 'prefer_to_choice_parser', kind: 'lint', recommended: true, summary: 'Use [...].toChoiceParser() instead of chained | operators' },
+  { code: 'prefer_typed_map', kind: 'lint', recommended: true, summary: 'Use .map2()..map9() instead of .map() on record parsers' },
   { code: 'prefer_typed_ref', kind: 'lint', recommended: true, summary: 'Use typed ref0..ref9 instead of untyped ref()' },
   { code: 'prefer_typed_sequence', kind: 'lint', recommended: true, summary: 'Use seq2..seq9 instead of [...].toSequenceParser() or & chains' },
-  { code: 'prefer_typed_map', kind: 'lint', recommended: true, summary: 'Use .map2()..map9() instead of .map() on record parsers' },
-  { code: 'prefer_to_choice_parser', kind: 'lint', recommended: true, summary: 'Use [...].toChoiceParser() instead of chained | operators' },
-  { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },
-  { code: 'avoid_dynamic_parser_type', kind: 'lint', recommended: true, summary: 'Avoid raw Parser / Parser<dynamic> return types' },
-  { code: 'unnecessary_flatten', kind: 'lint', recommended: true, summary: 'Remove redundant .flatten() on String-producing parser' },
-  { code: 'nested_choice', kind: 'lint', recommended: true, summary: 'Flatten nested ChoiceParser with compatible failureJoiner' },
-  { code: 'unmerged_character_choice', kind: 'lint', recommended: true, summary: 'Merge adjacent char() alternatives into anyOf()/pattern()' },
-  { code: 'merge_string_sequence', kind: 'lint', recommended: true, summary: 'Collapse flattened string/char sequence into string()' },
-  { code: 'unused_result', kind: 'lint', recommended: true, summary: 'Inner map/pick/token result discarded by outer parser' },
   { code: 'redundant_skip_or_trim', kind: 'lint', recommended: true, summary: 'No-op skip() or duplicate nested trim()' },
-  { code: 'duplicate_parser', kind: 'lint', expensive: true, summary: 'Structurally identical parser built multiple times (opt-in)' },
-  { code: 'overlapping_choice', kind: 'lint', expensive: true, summary: 'Inline sequence choice branches sharing leading prefix (opt-in)' },
+  { code: 'unmerged_character_choice', kind: 'lint', recommended: true, summary: 'Merge adjacent char() alternatives into anyOf()/pattern()' },
+  { code: 'unnecessary_flatten', kind: 'lint', recommended: true, summary: 'Remove redundant .flatten() on String-producing parser' },
+  { code: 'unoptimized_flatten', kind: 'lint', summary: 'Pass message: to .flatten() for fast parsing mode' },
+  { code: 'unused_result', kind: 'lint', recommended: true, summary: 'Inner map/pick/token result discarded by outer parser' },
 ];
 
 export const RECOMMENDED_LINT_RULES: readonly string[] = ANALYZER_LINT_RULES
@@ -68,12 +68,12 @@ export const RECOMMENDED_LINT_RULES: readonly string[] = ANALYZER_LINT_RULES
   .map((r) => r.code);
 
 export const CRITICAL_WARNING_RULES: readonly string[] = [
+  'direct_call_in_grammar',
+  'invalid_pattern',
+  'invalid_pick_or_permute_index',
+  'invalid_repeat_bounds',
   'left_recursion',
   'nullable_repeater',
-  'invalid_pattern',
-  'invalid_repeat_bounds',
-  'invalid_pick_or_permute_index',
-  'direct_call_in_grammar',
 ];
 
 export const IGNORED_DIRECTORIES = new Set<string>([
@@ -828,6 +828,12 @@ function applyDiagnosticsUpdate(
       }
     }
     modified = true;
+  } else if (modified && typedDiag.items.length > 1) {
+    typedDiag.items.sort((a, b) => {
+      const keyA = String(isScalar(a.key) ? a.key.value : a.key);
+      const keyB = String(isScalar(b.key) ? b.key.value : b.key);
+      return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+    });
   }
 
   if (!modified) return original;

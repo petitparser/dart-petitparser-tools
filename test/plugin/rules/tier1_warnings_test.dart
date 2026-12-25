@@ -1,36 +1,15 @@
-// ignore_for_file: non_constant_identifier_names
-
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/direct_call_in_grammar.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/expression_builder_misuse.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/invalid_pattern.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/invalid_pick_or_permute_index.dart';
 import 'package:petitparser_tools/src/plugin/rules/ast/invalid_repeat_bounds.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
 
-import '../support/petitparser_mock.dart';
+import '../support/rule_test_base.dart';
 
 void main() {
-  defineReflectiveSuite(() {
-    defineReflectiveTests(InvalidPatternRuleTest);
-    defineReflectiveTests(InvalidRepeatBoundsRuleTest);
-    defineReflectiveTests(InvalidPickOrPermuteIndexRuleTest);
-    defineReflectiveTests(DirectCallInGrammarRuleTest);
-    defineReflectiveTests(ExpressionBuilderMisuseRuleTest);
-  });
-}
-
-@reflectiveTest
-class InvalidPatternRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = InvalidPatternRule();
-    super.setUp();
-  }
-
-  Future<void> test_validPatterns() async {
-    await assertNoDiagnostics(r'''
+  ruleGroup('InvalidPatternRuleTest', InvalidPatternRule.new, (ruleTest) {
+    ruleTest('validPatterns', (t) async {
+      await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = pattern('a-zA-Z0-9_-');
@@ -41,22 +20,22 @@ final p5 = range('a', 'z');
 final p6 = char('a');
 final p7 = char('😀', unicode: true);
 ''');
-  }
+    });
 
-  Future<void> test_invalidPattern_reversedRange() async {
-    await assertDiagnostics(
-      r'''
+    ruleTest('invalidPattern reversedRange', (t) async {
+      await t.assertDiagnostics(
+        r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = pattern('z-a');
 ''',
-      [lint(66, 5)],
-    );
-  }
+        [t.lint(66, 5)],
+      );
+    });
 
-  Future<void> test_invalidPattern_emptyAndAmbiguousDash() async {
-    await assertDiagnostics(
-      r'''
+    ruleTest('invalidPattern emptyAndAmbiguousDash', (t) async {
+      await t.assertDiagnostics(
+        r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = pattern('');
@@ -64,42 +43,36 @@ final p2 = pattern('^');
 final p3 = pattern('a-z-9');
 final p4 = pattern('aab');
 ''',
-      [lint(67, 2), lint(91, 3), lint(116, 7), lint(145, 5)],
-    );
-  }
+        [t.lint(67, 2), t.lint(91, 3), t.lint(116, 7), t.lint(145, 5)],
+      );
+    });
 
-  Future<void> test_invalidRangeAndChar() async {
-    await assertDiagnostics(
-      r'''
+    ruleTest('invalidRangeAndChar', (t) async {
+      await t.assertDiagnostics(
+        r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = range('z', 'a');
 final p2 = char('ab');
 final p3 = char('😀');
 ''',
-      [lint(64, 10), lint(92, 4), lint(115, 4)],
-    );
-  }
+        [t.lint(64, 10), t.lint(92, 4), t.lint(115, 4)],
+      );
+    });
 
-  Future<void> test_unrelatedPatternFunction_noFalsePositive() async {
-    await assertNoDiagnostics(r'''
+    ruleTest('unrelatedPatternFunction noFalsePositive', (t) async {
+      await t.assertNoDiagnostics(r'''
 String pattern(String s) => s;
 final x = pattern('z-a');
 ''');
-  }
-}
+    });
+  });
 
-@reflectiveTest
-class InvalidRepeatBoundsRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = InvalidRepeatBoundsRule();
-    super.setUp();
-  }
-
-  Future<void> test_validBounds() async {
-    await assertNoDiagnostics(r'''
+  ruleGroup('InvalidRepeatBoundsRuleTest', InvalidRepeatBoundsRule.new, (
+    ruleTest,
+  ) {
+    ruleTest('validBounds', (t) async {
+      await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = digit().repeat(0, 5);
@@ -108,11 +81,11 @@ final p3 = digit().times(3);
 final p4 = digit().repeatString(1, 4);
 final p5 = digit().timesSeparated(char(','), 2);
 ''');
-  }
+    });
 
-  Future<void> test_invalidBounds() async {
-    await assertDiagnostics(
-      r'''
+    ruleTest('invalidBounds', (t) async {
+      await t.assertDiagnostics(
+        r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = digit().repeat(-1, 3);
@@ -124,21 +97,21 @@ final p6 = digit().timesSeparated(char(','), 0);
 final p7 = digit().repeatLazy(char('x'), 4, 2);
 final p8 = digit().repeat(0, null);
 ''',
-      [
-        lint(74, 2),
-        lint(107, 6),
-        lint(140, 1),
-        lint(169, 2),
-        lint(199, 6),
-        lint(252, 1),
-        lint(285, 17),
-        lint(330, 1),
-      ],
-    );
-  }
+        [
+          t.lint(74, 2),
+          t.lint(107, 6),
+          t.lint(140, 1),
+          t.lint(169, 2),
+          t.lint(199, 6),
+          t.lint(252, 1),
+          t.lint(285, 17),
+          t.lint(330, 1),
+        ],
+      );
+    });
 
-  Future<void> test_unrelatedRepeatMethod_noFalsePositive() async {
-    await assertNoDiagnostics(r'''
+    ruleTest('unrelatedRepeatMethod noFalsePositive', (t) async {
+      await t.assertNoDiagnostics(r'''
 class Custom {
   void repeat(int a, int b) {}
   void times(int n) {}
@@ -148,20 +121,15 @@ void f(Custom c) {
   c.times(0);
 }
 ''');
-  }
-}
+    });
+  });
 
-@reflectiveTest
-class InvalidPickOrPermuteIndexRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = InvalidPickOrPermuteIndexRule();
-    super.setUp();
-  }
-
-  Future<void> test_validIndices() async {
-    await assertNoDiagnostics(r'''
+  ruleGroup(
+    'InvalidPickOrPermuteIndexRuleTest',
+    InvalidPickOrPermuteIndexRule.new,
+    (ruleTest) {
+      ruleTest('validIndices', (t) async {
+        await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = [char('a'), char('b')].toSequenceParser().pick(0);
@@ -175,11 +143,11 @@ final seqVar = char('a') & char('b');
 final p8 = (seqVar & char('c')).pick(2);
 final p9 = seqVar.seq(char('c')).pick(2);
 ''');
-  }
+      });
 
-  Future<void> test_outOfBoundsIndices() async {
-    await assertDiagnostics(
-      r'''
+      ruleTest('outOfBoundsIndices', (t) async {
+        await t.assertDiagnostics(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = [char('a'), char('b')].toSequenceParser().pick(2);
@@ -189,38 +157,33 @@ final p4 = digit().times(2).pick(2);
 final p5 = digit().repeat(1, 3).pick(3);
 final p6 = ([char('a'), char('b')].toSequenceParser() & char('c')).pick(3);
 ''',
-      [
-        lint(106, 1),
-        lint(168, 2),
-        lint(220, 1),
-        lint(258, 1),
-        lint(299, 1),
-        lint(375, 1),
-      ],
-    );
-  }
+          [
+            t.lint(106, 1),
+            t.lint(168, 2),
+            t.lint(220, 1),
+            t.lint(258, 1),
+            t.lint(299, 1),
+            t.lint(375, 1),
+          ],
+        );
+      });
 
-  Future<void> test_unrelatedPickMethod_noFalsePositive() async {
-    await assertNoDiagnostics(r'''
+      ruleTest('unrelatedPickMethod noFalsePositive', (t) async {
+        await t.assertNoDiagnostics(r'''
 class Box {
   int pick(int i) => i;
 }
 final x = Box().pick(99);
 ''');
-  }
-}
+      });
+    },
+  );
 
-@reflectiveTest
-class DirectCallInGrammarRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = DirectCallInGrammarRule();
-    super.setUp();
-  }
-
-  Future<void> test_validRefAndSuperCalls() async {
-    await assertNoDiagnostics(r'''
+  ruleGroup('DirectCallInGrammarRuleTest', DirectCallInGrammarRule.new, (
+    ruleTest,
+  ) {
+    ruleTest('validRefAndSuperCalls', (t) async {
+      await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 class BaseGrammar extends GrammarDefinition<String> {
@@ -237,11 +200,11 @@ class SubGrammar extends BaseGrammar {
   Parser<String> start() => super.start();
 }
 ''');
-  }
+    });
 
-  Future<void> test_directCallInsideClassAndMixin() async {
-    await assertDiagnostics(
-      r'''
+    ruleTest('directCallInsideClassAndMixin', (t) async {
+      await t.assertDiagnostics(
+        r'''
 import 'package:petitparser/petitparser.dart';
 
 mixin Part on GrammarDefinition<String> {
@@ -256,22 +219,17 @@ class MyGrammar extends GrammarDefinition<String> with Part {
   Parser<String> token(Parser<String> p) => p.trim();
 }
 ''',
-      [lint(114, 3), lint(258, 3), lint(293, 21)],
-    );
-  }
-}
+        [t.lint(114, 3), t.lint(258, 3), t.lint(293, 21)],
+      );
+    });
+  });
 
-@reflectiveTest
-class ExpressionBuilderMisuseRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    addPetitParserPackage(newPackage);
-    rule = ExpressionBuilderMisuseRule();
-    super.setUp();
-  }
-
-  Future<void> test_validExpressionBuilder() async {
-    await assertNoDiagnostics(r'''
+  ruleGroup(
+    'ExpressionBuilderMisuseRuleTest',
+    ExpressionBuilderMisuseRule.new,
+    (ruleTest) {
+      ruleTest('validExpressionBuilder', (t) async {
+        await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 Parser<num> expr() {
@@ -283,11 +241,11 @@ Parser<num> expr() {
   return builder.build();
 }
 ''');
-  }
+      });
 
-  Future<void> test_missingOnlyPrimitive() async {
-    await assertDiagnostics(
-      r'''
+      ruleTest('missingOnlyPrimitive', (t) async {
+        await t.assertDiagnostics(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 Parser<num> bad() {
@@ -295,13 +253,13 @@ Parser<num> bad() {
   return builder.build();
 }
 ''',
-      [lint(76, 7)],
-    );
-  }
+          [t.lint(76, 7)],
+        );
+      });
 
-  Future<void> test_missingOnlyBuild() async {
-    await assertDiagnostics(
-      r'''
+      ruleTest('missingOnlyBuild', (t) async {
+        await t.assertDiagnostics(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 void bad() {
@@ -309,13 +267,13 @@ void bad() {
   builder.primitive(digit().plusString().map((s) => 0));
 }
 ''',
-      [lint(69, 7)],
-    );
-  }
+          [t.lint(69, 7)],
+        );
+      });
 
-  Future<void> test_missingBuildMissingPrimitiveAndEmptyGroup() async {
-    await assertDiagnostics(
-      r'''
+      ruleTest('missingBuildMissingPrimitiveAndEmptyGroup', (t) async {
+        await t.assertDiagnostics(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 void bad() {
@@ -323,12 +281,12 @@ void bad() {
   builder.group();
 }
 ''',
-      [lint(69, 7), lint(69, 7), lint(107, 15)],
-    );
-  }
+          [t.lint(69, 7), t.lint(69, 7), t.lint(107, 15)],
+        );
+      });
 
-  Future<void> test_escapedBuilder_noFalsePositive() async {
-    await assertNoDiagnostics(r'''
+      ruleTest('escapedBuilder noFalsePositive', (t) async {
+        await t.assertNoDiagnostics(r'''
 import 'package:petitparser/petitparser.dart';
 
 ExpressionBuilder<num> makeBuilder() {
@@ -353,11 +311,11 @@ Parser<num> capturedInClosure() {
   return builder.build();
 }
 ''');
-  }
+      });
 
-  Future<void> test_nestedLocalFunction_noDuplicateDiagnostics() async {
-    await assertDiagnostics(
-      r'''
+      ruleTest('nestedLocalFunction noDuplicateDiagnostics', (t) async {
+        await t.assertDiagnostics(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 void outer() {
@@ -368,7 +326,9 @@ void outer() {
   inner();
 }
 ''',
-      [lint(97, 1)],
-    );
-  }
+          [t.lint(97, 1)],
+        );
+      });
+    },
+  );
 }

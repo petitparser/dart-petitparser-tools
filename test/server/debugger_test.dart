@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:checks/checks.dart';
@@ -8,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
+
+import '../static_analysis/test_helpers.dart';
 
 Directory _createDebugPackage({String packageName = 'debug_sample_pkg'}) {
   final dir = Directory.systemTemp.createTempSync('pp_debug_test_');
@@ -20,28 +21,16 @@ dependencies:
 ''');
 
   final workspaceConfigPath = _locateWorkspacePackageConfig();
-  final workspaceConfig = jsonDecode(
-    File(workspaceConfigPath).readAsStringSync(),
-  ) as Map<String, Object?>;
-  final packages = List<Map<String, Object?>>.from(
-    (workspaceConfig['packages'] as List).cast<Map<String, Object?>>(),
-  );
-  final filtered = <Map<String, Object?>>[
-    for (final pkg in packages)
-      if ((pkg['rootUri'] as String).startsWith('file://')) pkg,
-    {
+  writeResolvedPackageConfig(
+    File(p.join(dir.path, '.dart_tool', 'package_config.json')),
+    sourceConfig: File(workspaceConfigPath),
+    extraPackage: {
       'name': packageName,
       'rootUri': '..',
       'packageUri': 'lib/',
       'languageVersion': '3.10',
     },
-  ];
-  File(p.join(dir.path, '.dart_tool', 'package_config.json'))
-    ..createSync(recursive: true)
-    ..writeAsStringSync(
-      const JsonEncoder.withIndent('  ')
-          .convert({'configVersion': 2, 'packages': filtered}),
-    );
+  );
 
   File(p.join(dir.path, 'lib', 'sample_grammar.dart'))
     ..createSync(recursive: true)

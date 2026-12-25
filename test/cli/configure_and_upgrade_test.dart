@@ -361,7 +361,7 @@ plugins:
       var insp = OptionsPatcher.inspectPlugin(optionsFile.readAsStringSync());
       check(insp.diagnostics['character_repeater']).equals(true);
 
-      // 2. Choose option 3 (toggle #1 character_repeater off, and duplicate_parser on).
+      // 2. Choose option 3 (toggle #1 avoid_dynamic_parser_type off, and duplicate_parser on).
       final answers2 = ['3', '1, duplicate_parser'].iterator;
       check(
         await runPetitParserTools(
@@ -371,7 +371,7 @@ plugins:
         ),
       ).equals(0);
       insp = OptionsPatcher.inspectPlugin(optionsFile.readAsStringSync());
-      check(insp.diagnostics.containsKey('character_repeater')).isFalse;
+      check(insp.diagnostics.containsKey('avoid_dynamic_parser_type')).isFalse;
       check(insp.diagnostics['duplicate_parser']).equals(true);
 
       // 3. Choose option 4 (custom severity).

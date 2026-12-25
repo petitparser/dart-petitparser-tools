@@ -1,8 +1,4 @@
-// ignore_for_file: non_constant_identifier_names
-
-import 'package:analysis_server_plugin/src/correction/fix_generators.dart'; // ignore: implementation_imports
-import 'package:analyzer/error/error.dart';
-import 'package:analyzer_plugin/utilities/fixes/fixes.dart';
+// ignore: implementation_imports
 import 'package:petitparser_tools/src/plugin/fixes/collapse_string_sequence.dart';
 import 'package:petitparser_tools/src/plugin/fixes/delete_unused_parser.dart';
 import 'package:petitparser_tools/src/plugin/fixes/fix_kinds.dart';
@@ -26,447 +22,682 @@ import 'package:petitparser_tools/src/plugin/rules/graph/unnecessary_flatten.dar
 import 'package:petitparser_tools/src/plugin/rules/graph/unreachable_choice.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unreachable_optional.dart';
 import 'package:petitparser_tools/src/plugin/rules/graph/unused_parser.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
 
 import '../support/fix_test_base.dart';
 
 void main() {
-  defineReflectiveSuite(() {
-    defineReflectiveTests(RemoveUnnecessaryFlattenFixTest);
-    defineReflectiveTests(SwapShadowedChoiceBranchesFixTest);
-    defineReflectiveTests(RemoveRepeatedChoiceBranchFixTest);
-    defineReflectiveTests(RemoveUnreachableChoiceBranchesFixTest);
-    defineReflectiveTests(RemoveUnreachableOptionalFixTest);
-    defineReflectiveTests(FlattenNestedChoiceFixTest);
-    defineReflectiveTests(MergeCharacterChoiceBranchesFixTest);
-    defineReflectiveTests(DeleteUnusedParserFixTest);
-    defineReflectiveTests(RemoveNullableLookaheadFixTest);
-    defineReflectiveTests(CollapseStringSequenceFixTest);
-    defineReflectiveTests(RemoveRedundantSkipOrTrimFixTest);
-  });
-}
-
-@reflectiveTest
-class RemoveUnnecessaryFlattenFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => UnnecessaryFlattenRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveUnnecessaryFlatten.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeUnnecessaryFlatten;
-  @override
-  FixKind get multiFixKind => PetitParserFixKinds.removeUnnecessaryFlattenMulti;
-
-  @override
-  void setUp() {
-    rule = UnnecessaryFlattenRule();
-    super.setUp();
-  }
-
-  Future<void> test_singleAndFixAllInFile() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'RemoveUnnecessaryFlattenFixTest',
+    createRule: UnnecessaryFlattenRule.new,
+    lintCode: UnnecessaryFlattenRule.code,
+    fixGenerator: RemoveUnnecessaryFlatten.new,
+    fixKind: PetitParserFixKinds.removeUnnecessaryFlatten,
+    multiFixKind: PetitParserFixKinds.removeUnnecessaryFlattenMulti,
+    defineTests: (fixTest) {
+      fixTest('singleAndFixAllInFile', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').flatten();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a');
 ''',
-    );
+        );
 
-    await assertHasFixAllInFile(
-      r'''
+        await t.assertHasFixAllInFile(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a').flatten();
 final b = string('bc').flatten();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a');
 final b = string('bc');
 ''',
-    );
-  }
-}
+        );
+      });
+    },
+  );
 
-@reflectiveTest
-class SwapShadowedChoiceBranchesFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => ShadowedChoiceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => SwapShadowedChoiceBranches.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.swapShadowedChoiceBranches;
-
-  @override
-  void setUp() {
-    rule = ShadowedChoiceRule();
-    super.setUp();
-  }
-
-  Future<void> test_swapsPipeAndListChoices() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'SwapShadowedChoiceBranchesFixTest',
+    createRule: ShadowedChoiceRule.new,
+    lintCode: ShadowedChoiceRule.code,
+    fixGenerator: SwapShadowedChoiceBranches.new,
+    fixKind: PetitParserFixKinds.swapShadowedChoiceBranches,
+    multiFixKind: PetitParserFixKinds.swapShadowedChoiceBranchesMulti,
+    defineTests: (fixTest) {
+      fixTest('swapsPipeAndListChoices', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('=') | string('==');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('==') | string('=');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [letter(), char('a'), digit()].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), letter(), digit()].toChoiceParser();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').or(char('a') & char('b'));
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('a') & char('b')).or(char('a'));
 ''',
-    );
-  }
-}
+        );
+      });
 
-@reflectiveTest
-class RemoveRepeatedChoiceBranchFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => RepeatedChoiceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveRepeatedChoiceBranch.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeRepeatedChoiceBranch;
-  @override
-  FixKind get multiFixKind =>
-      PetitParserFixKinds.removeRepeatedChoiceBranchMulti;
+      fixTest('fixAllInFile', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  @override
-  void setUp() {
-    rule = RepeatedChoiceRule();
-    super.setUp();
-  }
+final p1 = string('=') | string('==');
+final p2 = [letter(), char('a'), digit()].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  Future<void> test_removesDuplicateInListAndPipe() async {
-    await assertHasFix(
-      r'''
+final p1 = string('==') | string('=');
+final p2 = [char('a'), letter(), digit()].toChoiceParser();
+''',
+        );
+      });
+    },
+  );
+
+  fixGroup(
+    'RemoveRepeatedChoiceBranchFixTest',
+    createRule: RepeatedChoiceRule.new,
+    lintCode: RepeatedChoiceRule.code,
+    fixGenerator: RemoveRepeatedChoiceBranch.new,
+    fixKind: PetitParserFixKinds.removeRepeatedChoiceBranch,
+    multiFixKind: PetitParserFixKinds.removeRepeatedChoiceBranchMulti,
+    defineTests: (fixTest) {
+      fixTest('removesDuplicateInListAndPipe', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b'), char('a')].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b')].toChoiceParser();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a') | char('a');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a') & char('b'), char('a') & char('b')].toChoiceParser().flatten();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('a') & char('b')).flatten();
 ''',
-    );
+        );
 
-    await assertHasFixAllInFile(
-      r'''
+        await t.assertHasFixAllInFile(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a') | char('a') | char('a');
 final b = char('x').or(char('x')).or(char('x'));
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a');
 final b = char('x');
 ''',
-    );
-  }
+        );
+      });
 
-  Future<void> test_skipsSelectFarthestJoined() async {
-    await assertNoFix(r'''
+      fixTest('skipsSelectFarthestJoined', (t) async {
+        await t.assertNoFix(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('a')].toChoiceParser(
   failureJoiner: selectFarthestJoined,
 );
 ''');
-  }
-}
+      });
+    },
+  );
 
-@reflectiveTest
-class RemoveUnreachableChoiceBranchesFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => UnreachableChoiceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveUnreachableChoiceBranches.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeUnreachableChoiceBranches;
-
-  @override
-  void setUp() {
-    rule = UnreachableChoiceRule();
-    super.setUp();
-  }
-
-  Future<void> test_removesDeadBranchesAfterNullableInListAndPipe() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'RemoveUnreachableChoiceBranchesFixTest',
+    createRule: UnreachableChoiceRule.new,
+    lintCode: UnreachableChoiceRule.code,
+    fixGenerator: RemoveUnreachableChoiceBranches.new,
+    fixKind: PetitParserFixKinds.removeUnreachableChoiceBranches,
+    multiFixKind: PetitParserFixKinds.removeUnreachableChoiceBranchesMulti,
+    defineTests: (fixTest) {
+      fixTest('removesDeadBranchesAfterNullableInListAndPipe', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b').optional(), char('c'), char('d')].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b').optional()].toChoiceParser();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').optional() | char('b') | char('c');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').optional();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a').optional() & char('b').optional(), char('c')].toChoiceParser().flatten();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('a').optional() & char('b').optional()).flatten();
 ''',
-    );
-  }
-}
+        );
+      });
 
-@reflectiveTest
-class RemoveUnreachableOptionalFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => UnreachableOptionalRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveUnreachableOptional.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeUnreachableOptional;
-  @override
-  FixKind get multiFixKind =>
-      PetitParserFixKinds.removeUnreachableOptionalMulti;
+      fixTest('fixAllInFile', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  @override
-  void setUp() {
-    rule = UnreachableOptionalRule();
-    super.setUp();
-  }
+final p1 = char('a').optional() | char('b') | char('c');
+final p2 = [char('x'), char('y').optional(), char('z')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  Future<void> test_unwrapsOptionalAndSkipsOptionalWith() async {
-    await assertHasFix(
-      r'''
+final p1 = char('a').optional();
+final p2 = [char('x'), char('y').optional()].toChoiceParser();
+''',
+        );
+      });
+    },
+  );
+
+  fixGroup(
+    'RemoveUnreachableOptionalFixTest',
+    createRule: UnreachableOptionalRule.new,
+    lintCode: UnreachableOptionalRule.code,
+    fixGenerator: RemoveUnreachableOptional.new,
+    fixKind: PetitParserFixKinds.removeUnreachableOptional,
+    multiFixKind: PetitParserFixKinds.removeUnreachableOptionalMulti,
+    defineTests: (fixTest) {
+      fixTest('unwrapsOptionalAndSkipsOptionalWith', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').star().optional();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').star();
 ''',
-    );
+        );
 
-    await assertNoFix(r'''
+        await t.assertNoFix(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').star().optionalWith(const []);
 ''');
-  }
-}
+      });
+    },
+  );
 
-@reflectiveTest
-class FlattenNestedChoiceFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => NestedChoiceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => FlattenNestedChoice.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.flattenNestedChoice;
-  @override
-  FixKind get multiFixKind => PetitParserFixKinds.flattenNestedChoiceMulti;
-
-  @override
-  void setUp() {
-    rule = NestedChoiceRule();
-    super.setUp();
-  }
-
-  Future<void> test_flattensListAndPipeNestedChoice() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'FlattenNestedChoiceFixTest',
+    createRule: NestedChoiceRule.new,
+    lintCode: NestedChoiceRule.code,
+    fixGenerator: FlattenNestedChoice.new,
+    fixKind: PetitParserFixKinds.flattenNestedChoice,
+    multiFixKind: PetitParserFixKinds.flattenNestedChoiceMulti,
+    defineTests: (fixTest) {
+      fixTest('flattensListAndPipeNestedChoice', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [string('aa'), [string('bb'), string('cc')].toChoiceParser()].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [string('aa'), string('bb'), string('cc')].toChoiceParser();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('aa') | (string('bb') | string('cc'));
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('aa') | string('bb') | string('cc');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [string('aa'), (string('bb') | string('cc'))].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [string('aa'), string('bb'), string('cc')].toChoiceParser();
 ''',
-    );
+        );
 
-    await assertHasFixAllInFile(
-      r'''
+        await t.assertHasFixAllInFile(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('aa').or(string('bb') | string('cc')).or(string('dd') | string('ee'));
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('aa').or(string('bb')).or(string('cc')).or(string('dd')).or(string('ee'));
 ''',
-    );
-  }
-}
+        );
+      });
+    },
+  );
 
-@reflectiveTest
-class MergeCharacterChoiceBranchesFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => UnmergedCharacterChoiceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => MergeCharacterChoiceBranches.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.mergeCharacterChoiceBranches;
-
-  @override
-  void setUp() {
-    rule = UnmergedCharacterChoiceRule();
-    super.setUp();
-  }
-
-  Future<void> test_mergesFullAndPartialRunsAndSkipsCustomMessage() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'MergeCharacterChoiceBranchesFixTest',
+    createRule: UnmergedCharacterChoiceRule.new,
+    lintCode: UnmergedCharacterChoiceRule.code,
+    fixGenerator: MergeCharacterChoiceBranches.new,
+    fixKind: PetitParserFixKinds.mergeCharacterChoiceBranches,
+    multiFixKind: PetitParserFixKinds.mergeCharacterChoiceBranchesMulti,
+    defineTests: (fixTest) {
+      fixTest('mergesFullAndPartialRunsAndSkipsCustomMessage', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('+') | char('-');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = anyOf('+-');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('b'), string('cd')].toChoiceParser();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [anyOf('ab'), string('cd')].toChoiceParser();
 ''',
-    );
-  }
+        );
+      });
+
+      fixTest('fixAllInFile', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p1 = char('+') | char('-');
+final p2 = [char('a'), char('b'), string('cd'), char('x'), char('y')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p1 = anyOf('+-');
+final p2 = [anyOf('ab'), string('cd'), anyOf('xy')].toChoiceParser();
+''',
+        );
+      });
+
+      fixTest('mergesBuiltinsAndPatternsIntoIdiomaticCalls', (t) async {
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [digit(), char('_')].toChoiceParser().plus();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9_').plus();
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [pattern('0-9a-fA-F'), char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9A-Fa-f_');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [pattern('0-7'), char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-7_');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [pattern('01'), char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = anyOf('01_');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [letter(), char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('A-Za-z_');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [letter(), digit(), char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = word();
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = [uppercase(), lowercase()].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = letter();
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = range('a', 'f') | range('0', '9');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9a-f');
+''',
+        );
+      });
+
+      fixTest('handlesHyphenAndCaretSafely', (t) async {
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = digit() | char('-');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9-');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('^') | digit();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9^');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('^') | range('_', 'z');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('_-z^');
+''',
+        );
+      });
+
+      fixTest('handlesIgnoreCaseAndNegatedSets', (t) async {
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = char('a', ignoreCase: true) | char('b', ignoreCase: true);
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = anyOf('ab', ignoreCase: true);
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = range('a', 'f', ignoreCase: true) | digit();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = pattern('0-9A-Fa-f');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = noneOf('ab') | char('a');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = noneOf('b');
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = noneOf('a') | noneOf('b');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = any();
+''',
+        );
+      });
+
+      fixTest('unwrapsParenthesizedPipeAndRespectsImportPrefix', (t) async {
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = (char('a') | char('b')).plus();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = anyOf('ab').plus();
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = [pp.letter(), pp.digit(), pp.char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = pp.word();
+''',
+        );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = [pp.digit(), pp.char('_')].toChoiceParser();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart' as pp;
+
+final p = pp.pattern('0-9_');
+''',
+        );
+      });
+
+      fixTest('skipsWhitespaceAndIdentifierBranches', (t) async {
+        await t.assertNoFix(r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = whitespace() | char('_');
+''');
+
+        await t.assertNoFix(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<String> build() {
+  final a = char('a');
+  return a | char('b');
 }
+''');
+      });
+    },
+  );
 
-@reflectiveTest
-class DeleteUnusedParserFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => UnusedParserRule.code;
-  @override
-  ProducerGenerator get fixGenerator => DeleteUnusedParser.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.deleteUnusedParser;
-
-  @override
-  void setUp() {
-    rule = UnusedParserRule();
-    super.setUp();
-  }
-
-  Future<void> test_deletesUnusedMethodCleanly() async {
-    await assertHasFix(
-      r'''
+  fixGroup(
+    'DeleteUnusedParserFixTest',
+    createRule: UnusedParserRule.new,
+    lintCode: UnusedParserRule.code,
+    fixGenerator: DeleteUnusedParser.new,
+    fixKind: PetitParserFixKinds.deleteUnusedParser,
+    multiFixKind: PetitParserFixKinds.deleteUnusedParserMulti,
+    defineTests: (fixTest) {
+      fixTest('deletesUnusedMethodCleanly', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<String> {
@@ -476,7 +707,7 @@ class G extends GrammarDefinition<String> {
   Parser<String> deadRule() => char('b');
 }
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<String> {
@@ -484,149 +715,214 @@ class G extends GrammarDefinition<String> {
   Parser<String> start() => char('a').end();
 }
 ''',
-    );
-  }
+        );
+      });
+
+      fixTest('fixAllInFileWithBlankLines', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+class G extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => char('a').end();
+
+  Parser<String> dead1() => char('b');
+
+  Parser<String> dead2() => char('c');
 }
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-@reflectiveTest
-class RemoveNullableLookaheadFixTest extends PetitParserFixTest {
+class G extends GrammarDefinition<String> {
   @override
-  LintCode get lintCode => NullableLookaheadRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveNullableLookahead.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeNullableLookahead;
+  Parser<String> start() => char('a').end();
+}
+''',
+        );
+      });
 
-  @override
-  void setUp() {
-    rule = NullableLookaheadRule();
-    super.setUp();
-  }
+      fixTest('fixAllInFileWithConsecutiveMethods', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  Future<void> test_removesAlwaysSucceedingAndAndSkipsNot() async {
-    await assertHasFix(
-      r'''
+class G extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => char('a').end();
+  Parser<String> dead1() => char('b');
+  Parser<String> dead2() => char('c');
+}
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+class G extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => char('a').end();
+}
+''',
+        );
+      });
+    },
+  );
+
+  fixGroup(
+    'RemoveNullableLookaheadFixTest',
+    createRule: NullableLookaheadRule.new,
+    lintCode: NullableLookaheadRule.code,
+    fixGenerator: RemoveNullableLookahead.new,
+    fixKind: PetitParserFixKinds.removeNullableLookahead,
+    multiFixKind: PetitParserFixKinds.removeNullableLookaheadMulti,
+    defineTests: (fixTest) {
+      fixTest('removesAlwaysSucceedingAndAndSkipsNot', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').optional().and() & char('b');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('b');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').optional().and();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = epsilon();
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('a') & char('b').optional().and()).pick(0);
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('a') & epsilon()).pick(0);
 ''',
-    );
+        );
 
-    await assertNoFix(r'''
+        await t.assertNoFix(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').optional().not();
 ''');
-  }
-}
+      });
 
-@reflectiveTest
-class CollapseStringSequenceFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => MergeStringSequenceRule.code;
-  @override
-  ProducerGenerator get fixGenerator => CollapseStringSequence.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.collapseStringSequence;
+      fixTest('fixAllInFile', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  @override
-  void setUp() {
-    rule = MergeStringSequenceRule();
-    super.setUp();
-  }
+final p1 = char('a').optional().and() & char('b');
+final p2 = [char('x'), char('y').optional().and()].toSequenceParser();
+final p3 = char('z').optional().and();
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  Future<void> test_collapsesSeq2IntoString() async {
-    await assertHasFix(
-      r'''
+final p1 = char('b');
+final p2 = [char('x')].toSequenceParser();
+final p3 = epsilon();
+''',
+        );
+      });
+    },
+  );
+
+  fixGroup(
+    'CollapseStringSequenceFixTest',
+    createRule: MergeStringSequenceRule.new,
+    lintCode: MergeStringSequenceRule.code,
+    fixGenerator: CollapseStringSequence.new,
+    fixKind: PetitParserFixKinds.collapseStringSequence,
+    multiFixKind: PetitParserFixKinds.collapseStringSequenceMulti,
+    defineTests: (fixTest) {
+      fixTest('collapsesSeq2IntoString', (t) async {
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = seq2(char('a'), string('bc')).flatten(message: 'abc');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('abc', message: 'abc');
 ''',
-    );
+        );
 
-    await assertHasFix(
-      r'''
+        await t.assertHasFix(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').seq(char('b')).flatten(message: 'ab');
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = string('ab', message: 'ab');
 ''',
-    );
-  }
-}
+        );
+      });
 
-@reflectiveTest
-class RemoveRedundantSkipOrTrimFixTest extends PetitParserFixTest {
-  @override
-  LintCode get lintCode => RedundantSkipOrTrimRule.code;
-  @override
-  ProducerGenerator get fixGenerator => RemoveRedundantSkipOrTrim.new;
-  @override
-  FixKind get fixKind => PetitParserFixKinds.removeRedundantSkipOrTrim;
-  @override
-  FixKind get multiFixKind =>
-      PetitParserFixKinds.removeRedundantSkipOrTrimMulti;
+      fixTest('fixAllInFile', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  @override
-  void setUp() {
-    rule = RedundantSkipOrTrimRule();
-    super.setUp();
-  }
+final p1 = seq2(char('a'), string('bc')).flatten(message: 'abc');
+final p2 = char('x').seq(char('y')).flatten(message: 'xy');
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
 
-  Future<void> test_removesNoOpSkipAndOuterDuplicateTrim() async {
-    await assertHasFixAllInFile(
-      r'''
+final p1 = string('abc', message: 'abc');
+final p2 = string('xy', message: 'xy');
+''',
+        );
+      });
+    },
+  );
+
+  fixGroup(
+    'RemoveRedundantSkipOrTrimFixTest',
+    createRule: RedundantSkipOrTrimRule.new,
+    lintCode: RedundantSkipOrTrimRule.code,
+    fixGenerator: RemoveRedundantSkipOrTrim.new,
+    fixKind: PetitParserFixKinds.removeRedundantSkipOrTrim,
+    multiFixKind: PetitParserFixKinds.removeRedundantSkipOrTrimMulti,
+    defineTests: (fixTest) {
+      fixTest('removesNoOpSkipAndOuterDuplicateTrim', (t) async {
+        await t.assertHasFixAllInFile(
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a').skip();
 final b = char('b').trim().trim();
 ''',
-      r'''
+          r'''
 import 'package:petitparser/petitparser.dart';
 
 final a = char('a');
 final b = char('b').trim();
 ''',
-    );
-  }
+        );
+      });
+    },
+  );
 }

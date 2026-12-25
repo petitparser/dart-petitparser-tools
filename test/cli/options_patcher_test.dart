@@ -142,15 +142,54 @@ plugins:
           (doc['plugins'] as YamlMap)['petitparser_tools'] as YamlMap;
       check(pluginMap['version']).equals('^0.1.0');
       final diagnostics = pluginMap['diagnostics'] as YamlMap;
+      final expectedSorted = [...ToolConstants.recommendedLintRules]..sort();
+      check(ToolConstants.recommendedLintRules).deepEquals(expectedSorted);
       check(ToolConstants.recommendedLintRules).deepEquals(
         ToolConstants.lintRules
             .where((r) => r.recommended)
             .map((r) => r.code)
             .toList(),
       );
+      check(diagnostics.keys.cast<String>().toList())
+          .deepEquals(expectedSorted);
       for (final rule in ToolConstants.recommendedLintRules) {
         check(diagnostics[rule]).equals(true);
       }
+      final warningCodes = ToolConstants.warningRules
+          .map((r) => r.code)
+          .toList();
+      check(warningCodes).deepEquals([...warningCodes]..sort());
+      final lintCodes = ToolConstants.lintRules.map((r) => r.code).toList();
+      check(lintCodes).deepEquals([...lintCodes]..sort());
+      check(ToolConstants.criticalWarningRules)
+          .deepEquals([...ToolConstants.criticalWarningRules]..sort());
+
+      final merged = OptionsPatcher.configureDiagnostics(
+        'plugins:\n  petitparser_tools:\n    version: ^0.1.0\n    diagnostics:\n      unused_result: true\n      character_repeater: true\n',
+        {'prefer_typed_map': true, 'avoid_dynamic_parser_type': true},
+      );
+      final mergedDoc = loadYaml(merged.updatedContent) as YamlMap;
+      final mergedDiag =
+          ((mergedDoc['plugins'] as YamlMap)['petitparser_tools']
+                  as YamlMap)['diagnostics']
+              as YamlMap;
+      check(mergedDiag.keys.cast<String>().toList()).deepEquals([
+        'avoid_dynamic_parser_type',
+        'character_repeater',
+        'prefer_typed_map',
+        'unused_result',
+      ]);
+
+      final freshRecommended = OptionsPatcher.enablePlugin(
+        null,
+        recommended: true,
+      );
+      final freshDoc = loadYaml(freshRecommended.updatedContent) as YamlMap;
+      final freshDiag =
+          ((freshDoc['plugins'] as YamlMap)['petitparser_tools']
+                  as YamlMap)['diagnostics']
+              as YamlMap;
+      check(freshDiag.keys.cast<String>().toList()).deepEquals(expectedSorted);
       for (final added in const [
         'prefer_typed_map',
         'prefer_to_choice_parser',

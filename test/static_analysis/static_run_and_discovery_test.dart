@@ -43,10 +43,9 @@ void main() {
 
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('pp_play_disc_test_');
-    final workspaceConfig = locateWorkspacePackageConfig();
-    File('${tempDir.path}/.dart_tool/package_config.json')
-      ..createSync(recursive: true)
-      ..writeAsStringSync(workspaceConfig.readAsStringSync());
+    writeResolvedPackageConfig(
+      File('${tempDir.path}/.dart_tool/package_config.json'),
+    );
     File('${tempDir.path}/pubspec.yaml').writeAsStringSync('''
 name: temp_play_pkg
 environment:

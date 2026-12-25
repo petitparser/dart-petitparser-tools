@@ -10,6 +10,8 @@ import 'package:petitparser_tools/petitparser_tools.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
+import '../static_analysis/test_helpers.dart';
+
 /// Creates a realistic Dart package on disk with a valid `package_config.json`
 /// (including the package itself + `petitparser` from the workspace pub cache).
 Directory _createLivePackage({
@@ -27,29 +29,16 @@ dependencies:
 
   if (includePackageConfig) {
     final workspaceConfigPath = _locateWorkspacePackageConfig();
-    final workspaceConfig = jsonDecode(
-      File(workspaceConfigPath).readAsStringSync(),
-    ) as Map<String, Object?>;
-    final packages = List<Map<String, Object?>>.from(
-      (workspaceConfig['packages'] as List).cast<Map<String, Object?>>(),
-    );
-    // Keep only absolute/file URIs (e.g. pub cache) and add our temp package.
-    final filtered = <Map<String, Object?>>[
-      for (final pkg in packages)
-        if ((pkg['rootUri'] as String).startsWith('file://')) pkg,
-      {
+    writeResolvedPackageConfig(
+      File(p.join(dir.path, '.dart_tool', 'package_config.json')),
+      sourceConfig: File(workspaceConfigPath),
+      extraPackage: {
         'name': packageName,
         'rootUri': '..',
         'packageUri': 'lib/',
         'languageVersion': '3.10',
       },
-    ];
-    final configJson = {'configVersion': 2, 'packages': filtered};
-    File(p.join(dir.path, '.dart_tool', 'package_config.json'))
-      ..createSync(recursive: true)
-      ..writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert(configJson),
-      );
+    );
   }
 
   // Main rich grammar with real AST nodes, .where(), .map(), print(),

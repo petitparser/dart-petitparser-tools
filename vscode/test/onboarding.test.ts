@@ -7,8 +7,11 @@ import { describe, it } from 'node:test';
 import {
   addIncludeToNested,
   addVsCodeRecommendation,
+  ANALYZER_LINT_RULES,
+  ANALYZER_WARNING_RULES,
   compareSemver,
   configureDiagnostics,
+  CRITICAL_WARNING_RULES,
   enablePlugin,
   findShadowingNestedOptions,
   inspectPluginConfig,
@@ -219,9 +222,33 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     const res = enablePlugin(null, { recommended: true });
     const inspected = inspectPluginConfig(res.updatedContent);
     assert.equal(inspected.isConfigured, true);
+    const expectedSorted = [...RECOMMENDED_LINT_RULES].sort();
+    assert.deepEqual(RECOMMENDED_LINT_RULES, expectedSorted);
+    assert.deepEqual(Object.keys(inspected.diagnostics), expectedSorted);
     for (const rule of RECOMMENDED_LINT_RULES) {
       assert.equal(inspected.diagnostics[rule], true);
     }
+
+    const warningCodes = ANALYZER_WARNING_RULES.map((r) => r.code);
+    assert.deepEqual(warningCodes, [...warningCodes].sort());
+    const lintCodes = ANALYZER_LINT_RULES.map((r) => r.code);
+    assert.deepEqual(lintCodes, [...lintCodes].sort());
+    assert.deepEqual(CRITICAL_WARNING_RULES, [...CRITICAL_WARNING_RULES].sort());
+
+    const merged = configureDiagnostics(
+      'plugins:\n  petitparser_tools:\n    version: ^0.1.0\n    diagnostics:\n      unused_result: true\n      character_repeater: true\n',
+      {
+        prefer_typed_map: true,
+        avoid_dynamic_parser_type: true,
+      },
+    );
+    const mergedInspected = inspectPluginConfig(merged.updatedContent);
+    assert.deepEqual(Object.keys(mergedInspected.diagnostics), [
+      'avoid_dynamic_parser_type',
+      'character_repeater',
+      'prefer_typed_map',
+      'unused_result',
+    ]);
     for (const added of [
       'prefer_typed_map',
       'prefer_to_choice_parser',

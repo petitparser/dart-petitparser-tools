@@ -38,10 +38,8 @@ void main() {
     tempDir = Directory.systemTemp.createTempSync('pp_static_analysis_test_');
     // Point the temporary package at the workspace's resolved package_config.json
     // so `package:petitparser` resolves cleanly with zero network/pub calls.
-    final workspaceConfig = locateWorkspacePackageConfig();
-    final targetConfig = File('${tempDir.path}/.dart_tool/package_config.json')
-      ..createSync(recursive: true);
-    targetConfig.writeAsStringSync(workspaceConfig.readAsStringSync());
+    final targetConfig = File('${tempDir.path}/.dart_tool/package_config.json');
+    writeResolvedPackageConfig(targetConfig);
     File('${tempDir.path}/pubspec.yaml').writeAsStringSync('''
 name: temp_test_pkg
 environment:

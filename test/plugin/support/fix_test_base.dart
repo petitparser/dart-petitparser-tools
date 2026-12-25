@@ -5,6 +5,7 @@ import 'package:analysis_server_plugin/edit/fix/fix.dart';
 import 'package:analysis_server_plugin/src/correction/dart_change_workspace.dart';
 import 'package:analysis_server_plugin/src/correction/fix_generators.dart';
 import 'package:analysis_server_plugin/src/correction/fix_processor.dart';
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:analyzer/error/error.dart';
@@ -15,16 +16,33 @@ import 'package:test/test.dart';
 
 import 'petitparser_mock.dart';
 
-/// Base class for testing quick fixes (both single-location and "Fix all in
-/// file") against a registered `AnalysisRule` and `ProducerGenerator`.
-abstract class PetitParserFixTest extends AnalysisRuleTest {
-  LintCode get lintCode;
-  ProducerGenerator get fixGenerator;
-  FixKind get fixKind;
-  FixKind? get multiFixKind => null;
+/// Callback registering an individual quick-fix test inside [fixGroup].
+typedef FixTestCallback = void Function(
+  String description,
+  Future<void> Function(PetitParserFixTest t) body,
+);
+
+/// Concrete harness for testing quick fixes (both single-location and
+/// "Fix all in file") against a registered `AnalysisRule` and
+/// `ProducerGenerator` using standard `package:test` `group()` / `test()`.
+final class PetitParserFixTest extends AnalysisRuleTest {
+  PetitParserFixTest({
+    required this._rule,
+    required this.lintCode,
+    required this.fixGenerator,
+    required this.fixKind,
+    this.multiFixKind,
+  });
+
+  final AbstractAnalysisRule _rule;
+  final LintCode lintCode;
+  final ProducerGenerator fixGenerator;
+  final FixKind fixKind;
+  final FixKind? multiFixKind;
 
   @override
   void setUp() {
+    rule = _rule;
     addPetitParserPackage(newPackage);
     registeredFixGenerators.registerFixForLint(lintCode, fixGenerator);
     super.setUp();
@@ -169,4 +187,35 @@ abstract class PetitParserFixTest extends AnalysisRuleTest {
     );
     return computeFixes(fixContext, diagnostics: allMatching);
   }
+}
+
+/// Registers a `package:test` group whose tests each receive a fresh,
+/// initialized [PetitParserFixTest] harness that is torn down automatically.
+void fixGroup(
+  String name, {
+  required AbstractAnalysisRule Function() createRule,
+  required LintCode lintCode,
+  required ProducerGenerator fixGenerator,
+  required FixKind fixKind,
+  FixKind? multiFixKind,
+  required void Function(FixTestCallback fixTest) defineTests,
+}) {
+  group(name, () {
+    defineTests((description, body) {
+      test(description, () async {
+        final harness = PetitParserFixTest(
+          rule: createRule(),
+          lintCode: lintCode,
+          fixGenerator: fixGenerator,
+          fixKind: fixKind,
+          multiFixKind: multiFixKind,
+        )..setUp();
+        try {
+          await body(harness);
+        } finally {
+          await harness.tearDown();
+        }
+      });
+    });
+  });
 }

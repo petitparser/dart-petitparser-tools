@@ -41,8 +41,8 @@ int? recordMapArity(MethodInvocation mapInvocation) {
 
 /// Inspects whether [mapInvocation] is a PetitParser `.map((x) => ...)` call on
 /// a positional record parser (`Parser<(T1, ..., TN)>`, `2 <= N <= 9`) whose
-/// callback only accesses positional fields `x.$1..x.$N` (or ignores its
-/// parameter), returning the positional arity when upgradeable to `.mapN(...)`.
+/// callback only accesses positional fields `x.$1..x.$N` (and uses at least one
+/// field), returning the positional arity when upgradeable to `.mapN(...)`.
 ///
 /// Unlike [tryBuildRecordMapUpgrade], this performs no source-text rewriting.
 int? matchRecordMapArity(MethodInvocation mapInvocation) =>
@@ -50,8 +50,8 @@ int? matchRecordMapArity(MethodInvocation mapInvocation) =>
 
 /// Inspects whether [mapInvocation] is a PetitParser `.map((x) => ...)` call on
 /// a positional record parser (`Parser<(T1, ..., TN)>`, `2 <= N <= 9`) whose
-/// callback only accesses positional fields `x.$1..x.$N` (or ignores its
-/// parameter), returning a [RecordMapUpgrade] for `.map<N>(...)` when safe.
+/// callback only accesses positional fields `x.$1..x.$N` (and uses at least one
+/// field), returning a [RecordMapUpgrade] for `.map<N>(...)` when safe.
 RecordMapUpgrade? tryBuildRecordMapUpgrade({
   required MethodInvocation mapInvocation,
   required String Function(AstNode) getNodeText,
@@ -171,7 +171,7 @@ _RecordMapAnalysis? _analyzeRecordMap(MethodInvocation mapInvocation) {
     arity: arity,
   );
   body.accept(collector);
-  if (collector.hasUnsupportedUse) return null;
+  if (collector.hasUnsupportedUse || collector.usedSlots.isEmpty) return null;
 
   return _RecordMapAnalysis(
     arity: arity,
@@ -199,8 +199,8 @@ final class SequenceMapUpgrade {
 
 /// Inspects whether [sequenceExpression] is immediately followed by a
 /// PetitParser `.map((v) => ...)` call whose callback only accesses constant
-/// element indices `v[0]..v[arity - 1]` (or ignores its parameter), returning
-/// a [SequenceMapUpgrade] for `.map<arity>(...)` when safe.
+/// element indices `v[0]..v[arity - 1]` (and uses at least one index),
+/// returning a [SequenceMapUpgrade] for `.map<arity>(...)` when safe.
 SequenceMapUpgrade? tryBuildSequenceMapUpgrade({
   required Expression sequenceExpression,
   required int arity,
@@ -253,7 +253,7 @@ SequenceMapUpgrade? tryBuildSequenceMapUpgrade({
     arity: arity,
   );
   body.accept(collector);
-  if (collector.hasUnsupportedUse) return null;
+  if (collector.hasUnsupportedUse || collector.usedIndices.isEmpty) return null;
 
   // Allocate collision-free parameter names for each used index, using `_`
   // wildcards (Dart 3.7+) for unused slots.

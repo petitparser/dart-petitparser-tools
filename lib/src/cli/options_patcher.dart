@@ -263,10 +263,10 @@ abstract final class OptionsPatcher {
     final editor = YamlEditor(working);
 
     if (clearAll) {
-      final nonNullEntries = <String, Object>{
+      final nonNullEntries = _sortedDiagnostics({
         for (final e in updates.entries)
           if (e.value != null) e.key: e.value!,
-      };
+      });
       if (currentEntry is String) {
         if (nonNullEntries.isNotEmpty) {
           editor.update(
@@ -322,10 +322,10 @@ abstract final class OptionsPatcher {
     }
 
     if (currentEntry is String) {
-      final nonNullEntries = <String, Object>{
+      final nonNullEntries = _sortedDiagnostics({
         for (final e in updates.entries)
           if (e.value != null) e.key: e.value!,
-      };
+      });
       if (nonNullEntries.isNotEmpty) {
         editor.update(
           ['plugins', ToolConstants.pluginPackageName],
@@ -335,46 +335,38 @@ abstract final class OptionsPatcher {
     } else if (currentEntry is YamlMap) {
       final existingDiag = currentEntry['diagnostics'];
       if (existingDiag is YamlMap) {
-        final remainingKeys = existingDiag.keys.whereType<String>().toSet();
+        final merged = <String, Object>{
+          for (final entry in existingDiag.entries)
+            if (entry.key is String && entry.value != null)
+              entry.key as String: entry.value as Object,
+        };
+        var modified = false;
         for (final entry in updates.entries) {
           if (entry.value == null) {
-            if (remainingKeys.remove(entry.key)) {
-              editor.remove([
-                'plugins',
-                ToolConstants.pluginPackageName,
-                'diagnostics',
-                entry.key,
-              ]);
+            if (merged.remove(entry.key) != null) {
+              modified = true;
             }
-          } else {
-            remainingKeys.add(entry.key);
-            editor.update([
-              'plugins',
-              ToolConstants.pluginPackageName,
-              'diagnostics',
-              entry.key,
-            ], entry.value);
+          } else if (merged[entry.key] != entry.value) {
+            merged[entry.key] = entry.value!;
+            modified = true;
           }
         }
-        if (remainingKeys.isEmpty) {
-          // Reload editor cleanly so removing diagnostics after removing all
-          // child keys never leaves an empty `{}` map.
-          final cleanedEditor = YamlEditor(editor.toString());
+        if (merged.isEmpty) {
           if (currentEntry.length == 2 &&
               currentEntry['version'] is String &&
               (currentEntry['version'] as String).trim().isNotEmpty) {
-            cleanedEditor.update([
+            editor.update([
               'plugins',
               ToolConstants.pluginPackageName,
             ], currentEntry['version']);
           } else {
-            cleanedEditor.remove([
+            editor.remove([
               'plugins',
               ToolConstants.pluginPackageName,
               'diagnostics',
             ]);
           }
-          final updated = _ensureTrailingNewline(cleanedEditor.toString());
+          final updated = _ensureTrailingNewline(editor.toString());
           return OptionsPatchResult(
             changed: updated != original,
             alreadyConfigured: alreadyConfigured,
@@ -383,11 +375,46 @@ abstract final class OptionsPatcher {
             warnings: warnings,
           );
         }
+        if (modified) {
+          if (_hasInnerDiagnosticsComment(
+            working,
+            currentEntry,
+            existingDiag,
+          )) {
+            final sortedKeys = updates.keys.toList()..sort();
+            for (final key in sortedKeys) {
+              final value = updates[key];
+              if (value == null) {
+                if (existingDiag.containsKey(key)) {
+                  editor.remove([
+                    'plugins',
+                    ToolConstants.pluginPackageName,
+                    'diagnostics',
+                    key,
+                  ]);
+                }
+              } else {
+                editor.update([
+                  'plugins',
+                  ToolConstants.pluginPackageName,
+                  'diagnostics',
+                  key,
+                ], value);
+              }
+            }
+          } else {
+            editor.update([
+              'plugins',
+              ToolConstants.pluginPackageName,
+              'diagnostics',
+            ], _sortedDiagnostics(merged));
+          }
+        }
       } else {
-        final nonNullEntries = <String, Object>{
+        final nonNullEntries = _sortedDiagnostics({
           for (final e in updates.entries)
             if (e.value != null) e.key: e.value!,
-        };
+        });
         if (nonNullEntries.isNotEmpty) {
           editor.update([
             'plugins',
@@ -397,10 +424,10 @@ abstract final class OptionsPatcher {
         }
       }
     } else {
-      final nonNullEntries = <String, Object>{
+      final nonNullEntries = _sortedDiagnostics({
         for (final e in updates.entries)
           if (e.value != null) e.key: e.value!,
-      };
+      });
       editor.update(
         ['plugins', ToolConstants.pluginPackageName],
         nonNullEntries.isEmpty
@@ -777,25 +804,44 @@ abstract final class OptionsPatcher {
     if (currentEntry is YamlMap) {
       final existingDiag = currentEntry['diagnostics'];
       if (existingDiag is YamlMap) {
+        final merged = <String, Object>{
+          for (final entry in existingDiag.entries)
+            if (entry.key is String && entry.value != null)
+              entry.key as String: entry.value as Object,
+        };
         var modified = false;
         for (final rule in ToolConstants.recommendedLintRules) {
-          if (!existingDiag.containsKey(rule)) {
-            editor.update([
-              'plugins',
-              ToolConstants.pluginPackageName,
-              'diagnostics',
-              rule,
-            ], true);
+          if (!merged.containsKey(rule)) {
+            merged[rule] = true;
             modified = true;
           }
         }
-        return modified ? _ensureTrailingNewline(editor.toString()) : original;
+        if (!modified) return original;
+        if (_hasInnerDiagnosticsComment(original, currentEntry, existingDiag)) {
+          for (final rule in ToolConstants.recommendedLintRules) {
+            if (!existingDiag.containsKey(rule)) {
+              editor.update([
+                'plugins',
+                ToolConstants.pluginPackageName,
+                'diagnostics',
+                rule,
+              ], true);
+            }
+          }
+        } else {
+          editor.update([
+            'plugins',
+            ToolConstants.pluginPackageName,
+            'diagnostics',
+          ], _sortedDiagnostics(merged));
+        }
+        return _ensureTrailingNewline(editor.toString());
       }
       editor.update([
         'plugins',
         ToolConstants.pluginPackageName,
         'diagnostics',
-      ], diagnostics);
+      ], _sortedDiagnostics(diagnostics));
       return _ensureTrailingNewline(editor.toString());
     }
 
@@ -804,6 +850,27 @@ abstract final class OptionsPatcher {
       {'version': pluginVersion, 'diagnostics': diagnostics},
     );
     return _ensureTrailingNewline(editor.toString());
+  }
+
+  static bool _hasInnerDiagnosticsComment(
+    String source,
+    YamlMap parentEntry,
+    YamlMap diagMap,
+  ) {
+    if (diagMap.style == CollectionStyle.FLOW) return false;
+    var start = diagMap.span.start.offset;
+    for (final keyNode in parentEntry.nodes.keys) {
+      if (keyNode is YamlScalar && keyNode.value == 'diagnostics') {
+        start = keyNode.span.end.offset;
+        break;
+      }
+    }
+    return source.substring(start, diagMap.span.end.offset).contains('#');
+  }
+
+  static Map<String, Object> _sortedDiagnostics(Map<String, Object> map) {
+    final keys = map.keys.toList()..sort();
+    return {for (final key in keys) key: map[key]!};
   }
 
   static Object _pluginEntryValue({

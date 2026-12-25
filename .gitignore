@@ -2,6 +2,7 @@
 .packages
 build/
 pubspec.lock
+pubspec_overrides.yaml
 *.iml
 .DS_Store
 coverage/

@@ -24,20 +24,20 @@ plugins:
     path: .
     diagnostics:
       # Recommended
+      avoid_dynamic_parser_type: true
+      avoid_single_char_string: true
       character_repeater: true
+      merge_string_sequence: true
+      nested_choice: true
+      prefer_to_choice_parser: true
+      prefer_typed_map: true
       prefer_typed_ref: true
       prefer_typed_sequence: true
-      prefer_typed_map: true
-      prefer_to_choice_parser: true
-      avoid_single_char_string: true
-      avoid_dynamic_parser_type: true
-      unnecessary_flatten: true
-      nested_choice: true
-      unmerged_character_choice: true
-      merge_string_sequence: true
-      unused_result: true
       redundant_skip_or_trim: true
+      unmerged_character_choice: true
+      unnecessary_flatten: true
+      unused_result: true
       # Other
-      unoptimized_flatten: true
       duplicate_parser: true
       overlapping_choice: true
+      unoptimized_flatten: true

@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { JsonRpcProcessClient } from '../src/rpcTransport';
 import {
@@ -1184,13 +1185,24 @@ function createTempLivePackage(): string {
     'name: vscode_live_pkg\nenvironment:\n  sdk: ^3.10.0\ndependencies:\n  petitparser: ^7.3.0\n',
     'utf8',
   );
+  const rootDartToolDir = path.join(REPO_ROOT, '.dart_tool');
+  const rootBaseUrl = pathToFileURL(rootDartToolDir + path.sep);
   const rootPkgConfig = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, '.dart_tool', 'package_config.json'), 'utf8'),
+    fs.readFileSync(path.join(rootDartToolDir, 'package_config.json'), 'utf8'),
   ) as { packages: Array<Record<string, unknown>> };
   const packages = [
-    ...rootPkgConfig.packages.filter(
-      (pkg) => typeof pkg.rootUri === 'string' && pkg.rootUri.startsWith('file://'),
-    ),
+    ...rootPkgConfig.packages
+      .filter(
+        (pkg) =>
+          typeof pkg.rootUri === 'string' && pkg.name !== 'vscode_live_pkg',
+      )
+      .map((pkg) => {
+        const raw = pkg.rootUri as string;
+        const resolved = raw.includes('://')
+          ? raw
+          : new URL(raw, rootBaseUrl).toString();
+        return { ...pkg, rootUri: resolved };
+      }),
     {
       name: 'vscode_live_pkg',
       rootUri: '..',

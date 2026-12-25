@@ -16,10 +16,13 @@ class ReplaceMapWithTypedMap extends ResolvedCorrectionProducer {
 
   @override
   CorrectionApplicability get applicability =>
-      CorrectionApplicability.singleLocation;
+      CorrectionApplicability.acrossSingleFile;
 
   @override
   FixKind get fixKind => PetitParserFixKinds.replaceMapWithTypedMap;
+
+  @override
+  FixKind get multiFixKind => PetitParserFixKinds.replaceMapWithTypedMapMulti;
 
   @override
   List<String> get fixArguments => [_mapName];

@@ -1,35 +1,20 @@
-// ignore_for_file: non_constant_identifier_names
-
-import 'package:analysis_server_plugin/src/correction/fix_generators.dart'; // ignore: implementation_imports
-import 'package:analyzer_plugin/utilities/assist/assist.dart';
+// ignore: implementation_imports
 import 'package:petitparser_tools/src/plugin/assists/assist_kinds.dart';
 import 'package:petitparser_tools/src/plugin/assists/extract_parser.dart';
 import 'package:petitparser_tools/src/plugin/assists/inline_parser.dart';
 import 'package:petitparser_tools/src/plugin/assists/move_choice_branch.dart';
 import 'package:petitparser_tools/src/plugin/assists/wrap_in_grammar_definition.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
 
 import '../support/assist_test_base.dart';
 
 void main() {
-  defineReflectiveSuite(() {
-    defineReflectiveTests(ExtractParserAssistTest);
-    defineReflectiveTests(InlineParserAssistTest);
-    defineReflectiveTests(MoveChoiceBranchUpAssistTest);
-    defineReflectiveTests(MoveChoiceBranchDownAssistTest);
-    defineReflectiveTests(WrapInGrammarDefinitionAssistTest);
-  });
-}
-
-@reflectiveTest
-class ExtractParserAssistTest extends PetitParserAssistTest {
-  @override
-  AssistKind get kind => PetitParserAssistKinds.extractParser;
-  @override
-  ProducerGenerator get assistGenerator => ExtractParserAssist.new;
-
-  Future<void> test_extractsZeroArgExpressionIntoSiblingMethod() async {
-    await resolveTestCode(r'''
+  assistGroup(
+    'ExtractParserAssistTest',
+    kind: PetitParserAssistKinds.extractParser,
+    assistGenerator: ExtractParserAssist.new,
+    defineTests: (assistTest) {
+      assistTest('extractsZeroArgExpressionIntoSiblingMethod', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -37,7 +22,7 @@ class G extends GrammarDefinition<Object?> {
   Parser<Object?> start() => seq2(char('a'), [!digit().plusString()!]).end();
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -47,10 +32,10 @@ class G extends GrammarDefinition<Object?> {
   Parser<String> newRule() => digit().plusString();
 }
 ''');
-  }
+      });
 
-  Future<void> test_extractsWithCapturedParametersAndAutoRef2() async {
-    await resolveTestCode(r'''
+      assistTest('extractsWithCapturedParametersAndAutoRef2', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -63,7 +48,7 @@ class G extends GrammarDefinition<Object?> {
   Parser<String> newRule() => char('x');
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -78,17 +63,17 @@ class G extends GrammarDefinition<Object?> {
   Parser<String> newRule() => char('x');
 }
 ''');
-  }
+      });
 
-  Future<void> test_worksInsideGrammarMixin() async {
-    await resolveTestCode(r'''
+      assistTest('worksInsideGrammarMixin', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 mixin M on GrammarDefinition<String> {
   Parser<String> item() => [!letter().plusString()!];
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 mixin M on GrammarDefinition<String> {
@@ -97,22 +82,23 @@ mixin M on GrammarDefinition<String> {
   Parser<String> newRule() => letter().plusString();
 }
 ''');
-  }
+      });
 
-  Future<void> test_notOfferedInPlainClass() async {
-    await resolveTestCode(r'''
+      assistTest('notOfferedInPlainClass', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class Plain {
   Parser<String> item() => [!letter().plusString()!];
 }
 ''');
-    await assertNoAssist();
-  }
+        await t.assertNoAssist();
+      });
 
-  Future<void>
-  test_extractsWithAliasedImportAndIgnoresLocalPatternVariables() async {
-    await resolveTestCode(r'''
+      assistTest('extractsWithAliasedImportAndIgnoresLocalPatternVariables', (
+        t,
+      ) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 class G extends pp.GrammarDefinition<Object?> {
@@ -123,7 +109,7 @@ class G extends pp.GrammarDefinition<Object?> {
   }
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 class G extends pp.GrammarDefinition<Object?> {
@@ -136,18 +122,17 @@ class G extends pp.GrammarDefinition<Object?> {
   pp.Parser<String> newRule(pp.Parser<String> open) => pp.seq2(open, pp.digit()).map((r) { final (a, b) = r; return '$a$b'; });
 }
 ''');
-  }
-}
+      });
+    },
+  );
 
-@reflectiveTest
-class InlineParserAssistTest extends PetitParserAssistTest {
-  @override
-  AssistKind get kind => PetitParserAssistKinds.inlineParser;
-  @override
-  ProducerGenerator get assistGenerator => InlineParserAssist.new;
-
-  Future<void> test_inlinesNonRecursiveRuleWithPrecedenceParens() async {
-    await resolveTestCode(r'''
+  assistGroup(
+    'InlineParserAssistTest',
+    kind: PetitParserAssistKinds.inlineParser,
+    assistGenerator: InlineParserAssist.new,
+    defineTests: (assistTest) {
+      assistTest('inlinesNonRecursiveRuleWithPrecedenceParens', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -157,7 +142,7 @@ class G extends GrammarDefinition<Object?> {
   Parser<Object?> sign() => char('+') | char('-');
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -167,10 +152,10 @@ class G extends GrammarDefinition<Object?> {
   Parser<Object?> sign() => char('+') | char('-');
 }
 ''');
-  }
+      });
 
-  Future<void> test_rejectsDirectRecursiveProduction() async {
-    await resolveTestCode(r'''
+      assistTest('rejectsDirectRecursiveProduction', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -180,11 +165,11 @@ class G extends GrammarDefinition<Object?> {
   Parser<Object?> expr() => seq2(char('a'), ref0(expr)) | char('b');
 }
 ''');
-    await assertNoAssist();
-  }
+        await t.assertNoAssist();
+      });
 
-  Future<void> test_rejectsIndirectRecursiveProduction() async {
-    await resolveTestCode(r'''
+      assistTest('rejectsIndirectRecursiveProduction', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 class G extends GrammarDefinition<Object?> {
@@ -195,19 +180,18 @@ class G extends GrammarDefinition<Object?> {
   Parser<Object?> b() => seq2(char('b'), ref0(a)) | char('z');
 }
 ''');
-    await assertNoAssist();
-  }
-}
+        await t.assertNoAssist();
+      });
+    },
+  );
 
-@reflectiveTest
-class MoveChoiceBranchUpAssistTest extends PetitParserAssistTest {
-  @override
-  AssistKind get kind => PetitParserAssistKinds.moveChoiceBranchUp;
-  @override
-  ProducerGenerator get assistGenerator => MoveChoiceBranchUpAssist.new;
-
-  Future<void> test_movesBranchUpInListPreservingComments() async {
-    await resolveTestCode(r'''
+  assistGroup(
+    'MoveChoiceBranchUpAssistTest',
+    kind: PetitParserAssistKinds.moveChoiceBranchUp,
+    assistGenerator: MoveChoiceBranchUpAssist.new,
+    defineTests: (assistTest) {
+      assistTest('movesBranchUpInListPreservingComments', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [
@@ -216,7 +200,7 @@ final p = [
   char('c'),
 ].toChoiceParser();
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [
@@ -225,88 +209,88 @@ final p = [
   char('c'),
 ].toChoiceParser();
 ''');
-  }
+      });
 
-  Future<void> test_movesBranchUpInPipeChain() async {
-    await resolveTestCode(r'''
+      assistTest('movesBranchUpInPipeChain', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a') | ^char('b') | char('c');
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('b') | char('a') | char('c');
 ''');
-  }
+      });
 
-  Future<void> test_notOfferedAtIndexZero() async {
-    await resolveTestCode(r'''
+      assistTest('notOfferedAtIndexZero', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = ^char('a') | char('b');
 ''');
-    await assertNoAssist();
-  }
+        await t.assertNoAssist();
+      });
 
-  Future<void> test_parenthesizesLowPrecedenceBranchMovedToOrReceiver() async {
-    await resolveTestCode(r'''
+      assistTest('parenthesizesLowPrecedenceBranchMovedToOrReceiver', (
+        t,
+      ) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a').or(^char('b') & char('c'));
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = (char('b') & char('c')).or(char('a'));
 ''');
-  }
-}
+      });
+    },
+  );
 
-@reflectiveTest
-class MoveChoiceBranchDownAssistTest extends PetitParserAssistTest {
-  @override
-  AssistKind get kind => PetitParserAssistKinds.moveChoiceBranchDown;
-  @override
-  ProducerGenerator get assistGenerator => MoveChoiceBranchDownAssist.new;
-
-  Future<void> test_movesBranchDownInList() async {
-    await resolveTestCode(r'''
+  assistGroup(
+    'MoveChoiceBranchDownAssistTest',
+    kind: PetitParserAssistKinds.moveChoiceBranchDown,
+    assistGenerator: MoveChoiceBranchDownAssist.new,
+    defineTests: (assistTest) {
+      assistTest('movesBranchDownInList', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), ^char('b'), char('c')].toChoiceParser();
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = [char('a'), char('c'), char('b')].toChoiceParser();
 ''');
-  }
+      });
 
-  Future<void> test_notOfferedAtLastIndex() async {
-    await resolveTestCode(r'''
+      assistTest('notOfferedAtLastIndex', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 final p = char('a') | ^char('b');
 ''');
-    await assertNoAssist();
-  }
-}
+        await t.assertNoAssist();
+      });
+    },
+  );
 
-@reflectiveTest
-class WrapInGrammarDefinitionAssistTest extends PetitParserAssistTest {
-  @override
-  AssistKind get kind => PetitParserAssistKinds.wrapInGrammarDefinition;
-  @override
-  ProducerGenerator get assistGenerator => WrapInGrammarDefinitionAssist.new;
-
-  Future<void> test_wrapsExpressionBodyFunction() async {
-    await resolveTestCode(r'''
+  assistGroup(
+    'WrapInGrammarDefinitionAssistTest',
+    kind: PetitParserAssistKinds.wrapInGrammarDefinition,
+    assistGenerator: WrapInGrammarDefinitionAssist.new,
+    defineTests: (assistTest) {
+      assistTest('wrapsExpressionBodyFunction', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 Parser<String> ^identifier() => letter().plusString().end();
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart';
 
 class IdentifierGrammarDefinition extends GrammarDefinition<String> {
@@ -314,10 +298,10 @@ class IdentifierGrammarDefinition extends GrammarDefinition<String> {
   Parser<String> start() => letter().plusString().end();
 }
 ''');
-  }
+      });
 
-  Future<void> test_wrapsBlockBodyFunctionWithAliasedImport() async {
-    await resolveTestCode(r'''
+      assistTest('wrapsBlockBodyFunctionWithAliasedImport', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 pp.Parser<String> ^jsonGrammar() {
@@ -325,7 +309,7 @@ pp.Parser<String> ^jsonGrammar() {
   return item.end();
 }
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 class JsonGrammarDefinition extends pp.GrammarDefinition<String> {
@@ -336,26 +320,27 @@ class JsonGrammarDefinition extends pp.GrammarDefinition<String> {
   }
 }
 ''');
-  }
+      });
 
-  Future<void> test_rejectsParameterizedFunctions() async {
-    await resolveTestCode(r'''
+      assistTest('rejectsParameterizedFunctions', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 Parser<String> ^wrapped(Parser<String> inner) => inner.trim();
 ''');
-    await assertNoAssist();
-  }
+        await t.assertNoAssist();
+      });
 
-  Future<void>
-  test_preservesDocCommentAndQualifiesAliasedReturnTypeArgument() async {
-    await resolveTestCode(r'''
+      assistTest('preservesDocCommentAndQualifiesAliasedReturnTypeArgument', (
+        t,
+      ) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 /// Parses a single letter token.
 pp.Parser<pp.Token<String>> ^letterTok() => pp.letter().token().end();
 ''');
-    await assertHasAssist(r'''
+        await t.assertHasAssist(r'''
 import 'package:petitparser/petitparser.dart' as pp;
 
 /// Parses a single letter token.
@@ -364,14 +349,16 @@ class LetterTokGrammarDefinition extends pp.GrammarDefinition<pp.Token<String>> 
   pp.Parser<pp.Token<String>> start() => pp.letter().token().end();
 }
 ''');
-  }
+      });
 
-  Future<void> test_rejectsGenericTopLevelFunctions() async {
-    await resolveTestCode(r'''
+      assistTest('rejectsGenericTopLevelFunctions', (t) async {
+        await t.resolveTestCode(r'''
 import 'package:petitparser/petitparser.dart';
 
 Parser<T> ^genericParser<T>() => failure<T>();
 ''');
-    await assertNoAssist();
-  }
+        await t.assertNoAssist();
+      });
+    },
+  );
 }

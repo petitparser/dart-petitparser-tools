@@ -47,17 +47,32 @@ abstract final class PetitParserFixKinds {
     DartFixKindPriority.standard,
     "Replace with '{0}(...)'",
   );
+  static const replaceWithTypedSequenceMulti = FixKind(
+    'petitparser.fix.replaceWithTypedSequence.multi',
+    DartFixKindPriority.inFile,
+    'Replace untyped sequences with seqN(...) everywhere in file',
+  );
 
   static const replaceMapWithTypedMap = FixKind(
     'petitparser.fix.replaceMapWithTypedMap',
     DartFixKindPriority.standard,
     "Replace with '.{0}(...)'",
   );
+  static const replaceMapWithTypedMapMulti = FixKind(
+    'petitparser.fix.replaceMapWithTypedMap.multi',
+    DartFixKindPriority.inFile,
+    "Replace '.map(...)' with '.mapN(...)' everywhere in file",
+  );
 
   static const replaceWithChoiceParser = FixKind(
     'petitparser.fix.replaceWithChoiceParser',
     DartFixKindPriority.standard,
     "Replace with '[...].toChoiceParser()'",
+  );
+  static const replaceWithChoiceParserMulti = FixKind(
+    'petitparser.fix.replaceWithChoiceParser.multi',
+    DartFixKindPriority.inFile,
+    "Replace '|' chains with '[...].toChoiceParser()' everywhere in file",
   );
 
   static const replaceStringWithChar = FixKind(
@@ -87,6 +102,11 @@ abstract final class PetitParserFixKinds {
     DartFixKindPriority.standard,
     'Swap shadowed choice branches',
   );
+  static const swapShadowedChoiceBranchesMulti = FixKind(
+    'petitparser.fix.swapShadowedChoiceBranches.multi',
+    DartFixKindPriority.inFile,
+    'Swap shadowed choice branches everywhere in file',
+  );
 
   static const removeRepeatedChoiceBranch = FixKind(
     'petitparser.fix.removeRepeatedChoiceBranch',
@@ -103,6 +123,11 @@ abstract final class PetitParserFixKinds {
     'petitparser.fix.removeUnreachableChoiceBranches',
     DartFixKindPriority.standard,
     'Remove unreachable choice branches',
+  );
+  static const removeUnreachableChoiceBranchesMulti = FixKind(
+    'petitparser.fix.removeUnreachableChoiceBranches.multi',
+    DartFixKindPriority.inFile,
+    'Remove unreachable choice branches everywhere in file',
   );
 
   static const removeUnreachableOptional = FixKind(
@@ -130,7 +155,12 @@ abstract final class PetitParserFixKinds {
   static const mergeCharacterChoiceBranches = FixKind(
     'petitparser.fix.mergeCharacterChoiceBranches',
     DartFixKindPriority.standard,
-    "Merge adjacent character alternatives into 'anyOf(...)'",
+    "Merge adjacent character alternatives into '{0}'",
+  );
+  static const mergeCharacterChoiceBranchesMulti = FixKind(
+    'petitparser.fix.mergeCharacterChoiceBranches.multi',
+    DartFixKindPriority.inFile,
+    'Merge adjacent character alternatives everywhere in file',
   );
 
   static const deleteUnusedParser = FixKind(
@@ -138,17 +168,32 @@ abstract final class PetitParserFixKinds {
     DartFixKindPriority.standard,
     "Delete unused parser '{0}'",
   );
+  static const deleteUnusedParserMulti = FixKind(
+    'petitparser.fix.deleteUnusedParser.multi',
+    DartFixKindPriority.inFile,
+    'Delete unused parsers everywhere in file',
+  );
 
   static const removeNullableLookahead = FixKind(
     'petitparser.fix.removeNullableLookahead',
     DartFixKindPriority.standard,
     "Remove always-succeeding '.and()'",
   );
+  static const removeNullableLookaheadMulti = FixKind(
+    'petitparser.fix.removeNullableLookahead.multi',
+    DartFixKindPriority.inFile,
+    "Remove always-succeeding '.and()' calls everywhere in file",
+  );
 
   static const collapseStringSequence = FixKind(
     'petitparser.fix.collapseStringSequence',
     DartFixKindPriority.standard,
     "Collapse sequence into 'string(...)'",
+  );
+  static const collapseStringSequenceMulti = FixKind(
+    'petitparser.fix.collapseStringSequence.multi',
+    DartFixKindPriority.inFile,
+    "Collapse literal string sequences into 'string(...)' everywhere in file",
   );
 
   static const removeRedundantSkipOrTrim = FixKind(

@@ -19,10 +19,13 @@ class RemoveNullableLookahead extends ResolvedCorrectionProducer {
 
   @override
   CorrectionApplicability get applicability =>
-      CorrectionApplicability.singleLocation;
+      CorrectionApplicability.acrossSingleFile;
 
   @override
   FixKind get fixKind => PetitParserFixKinds.removeNullableLookahead;
+
+  @override
+  FixKind get multiFixKind => PetitParserFixKinds.removeNullableLookaheadMulti;
 
   @override
   Future<void> compute(ChangeBuilder builder) async {

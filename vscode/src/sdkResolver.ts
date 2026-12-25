@@ -201,6 +201,10 @@ export function computePackageFingerprint(packageDir: string): string {
   if (fs.existsSync(pubspecPath)) {
     files.push(pubspecPath);
   }
+  const overridesPath = path.join(packageDir, 'pubspec_overrides.yaml');
+  if (fs.existsSync(overridesPath)) {
+    files.push(overridesPath);
+  }
 
   const collect = (dir: string): void => {
     let entries: fs.Dirent[];
@@ -572,37 +576,49 @@ function readSdkConstraint(packageDir: string): string | null {
 }
 
 function readDependencyOverridesYaml(packageDir: string): string | null {
-  try {
-    const raw = fs.readFileSync(path.join(packageDir, 'pubspec.yaml'), 'utf8');
-    const doc = parseDocument(raw);
-    if (!isMap(doc.contents) || !doc.contents.has('dependency_overrides')) {
-      return null;
-    }
-    const parsed = doc.toJS() as Record<string, unknown>;
-    const rawOverrides = parsed['dependency_overrides'];
-    if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) {
-      return null;
-    }
-    const overrides = rawOverrides as Record<string, unknown>;
-    const keys = Object.keys(overrides);
-    if (keys.length === 0) return null;
-    const normalized: Record<string, unknown> = {};
-    for (const key of keys) {
-      const value = overrides[key];
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const entry = { ...(value as Record<string, unknown>) };
-        if (typeof entry['path'] === 'string' && !path.isAbsolute(entry['path'])) {
-          entry['path'] = path.resolve(packageDir, entry['path']).replace(/\\/g, '/');
-        }
-        normalized[key] = entry;
-      } else {
-        normalized[key] = value;
+  const merged: Record<string, unknown> = {};
+  for (const fileName of ['pubspec.yaml', 'pubspec_overrides.yaml']) {
+    const filePath = path.join(packageDir, fileName);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const doc = parseDocument(raw);
+      if (!isMap(doc.contents) || !doc.contents.has('dependency_overrides')) {
+        continue;
       }
+      const parsed = doc.toJS() as Record<string, unknown>;
+      const rawOverrides = parsed['dependency_overrides'];
+      if (
+        !rawOverrides ||
+        typeof rawOverrides !== 'object' ||
+        Array.isArray(rawOverrides)
+      ) {
+        continue;
+      }
+      const overrides = rawOverrides as Record<string, unknown>;
+      for (const key of Object.keys(overrides)) {
+        const value = overrides[key];
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const entry = { ...(value as Record<string, unknown>) };
+          if (
+            typeof entry['path'] === 'string' &&
+            !path.isAbsolute(entry['path'])
+          ) {
+            entry['path'] = path
+              .resolve(packageDir, entry['path'])
+              .replace(/\\/g, '/');
+          }
+          merged[key] = entry;
+        } else {
+          merged[key] = value;
+        }
+      }
+    } catch {
+      // Ignore unreadable or malformed optional override files.
     }
-    return stringify({ dependency_overrides: normalized }).trimEnd();
-  } catch {
-    return null;
   }
+  if (Object.keys(merged).length === 0) return null;
+  return stringify({ dependency_overrides: merged }).trimEnd();
 }
 
 /**
