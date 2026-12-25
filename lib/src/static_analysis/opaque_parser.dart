@@ -1,3 +1,6 @@
+/// @docImport 'package:petitparser/reflection.dart';
+library;
+
 import 'package:petitparser/petitparser.dart';
 
 /// Sound placeholder [Parser] representing any Dart expression that static

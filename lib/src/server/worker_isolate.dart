@@ -1,3 +1,6 @@
+/// @docImport 'package:petitparser/petitparser.dart';
+library;
+
 import 'dart:async';
 import 'dart:isolate';
 
