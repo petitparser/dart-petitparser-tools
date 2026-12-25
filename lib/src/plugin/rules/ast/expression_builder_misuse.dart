@@ -174,6 +174,38 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    _recordBuilderMemberAccess(
+      node.prefix,
+      node.identifier.element,
+      node.identifier.name,
+    );
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    _recordBuilderMemberAccess(
+      node.realTarget,
+      node.propertyName.element,
+      node.propertyName.name,
+    );
+    super.visitPropertyAccess(node);
+  }
+
+  void _recordBuilderMemberAccess(
+    Expression? target,
+    Element? element,
+    String name,
+  ) {
+    if (!PetitParserTypeChecker.isPetitParserMethod(element)) return;
+    final builderState = _builderForTarget(target);
+    if (builderState == null) return;
+    if (name == 'primitive') builderState.hasPrimitive = true;
+    if (name == 'build') builderState.hasBuild = true;
+  }
+
+  @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final element = node.element;
     if (element is LocalVariableElement) {

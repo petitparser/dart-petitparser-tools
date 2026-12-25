@@ -3,6 +3,7 @@ import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../../../static_analysis/static_analysis.dart';
@@ -63,6 +64,7 @@ class _Visitor extends SimpleAstVisitor<void> {
 
     final length = list.elements.length;
     if (length < 2 || length > 9) return;
+    if (_requiresListParserContext(node)) return;
     rule.reportAtNode(node, arguments: ['seq$length']);
   }
 
@@ -75,7 +77,104 @@ class _Visitor extends SimpleAstVisitor<void> {
     final operands = <Expression>[];
     _collectAmpersandOperands(node, operands);
     if (operands.length < 2 || operands.length > 9) return;
+    if (_requiresListParserContext(node)) return;
     rule.reportAtNode(node, arguments: ['seq${operands.length}']);
+  }
+
+  static const _transparentCombinators = {
+    'trim',
+    'end',
+    'skip',
+    'and',
+    'where',
+    'labeled',
+    'settable',
+  };
+
+  static bool _requiresListParserContext(Expression node) {
+    var current = node;
+    while (true) {
+      final parent = current.parent;
+      if (parent is ParenthesizedExpression) {
+        current = parent;
+        continue;
+      }
+      if (parent is ConditionalExpression &&
+          (parent.thenExpression == current ||
+              parent.elseExpression == current)) {
+        current = parent;
+        continue;
+      }
+      if (parent is SwitchExpressionCase && parent.expression == current) {
+        final switchExpr = parent.parent;
+        if (switchExpr is SwitchExpression) {
+          current = switchExpr;
+          continue;
+        }
+      }
+      if (parent is BinaryExpression &&
+          parent.operator.type == TokenType.QUESTION_QUESTION) {
+        current = parent;
+        continue;
+      }
+      if (parent is MethodInvocation &&
+          parent.realTarget == current &&
+          PetitParserTypeChecker.isPetitParserMethod(
+            parent.methodName.element,
+          ) &&
+          _transparentCombinators.contains(parent.methodName.name)) {
+        current = parent;
+        continue;
+      }
+      break;
+    }
+
+    final parent = current.parent;
+    if (parent is ReturnStatement || parent is ExpressionFunctionBody) {
+      AstNode? fn = parent;
+      while (fn != null) {
+        if (fn is FunctionExpression) {
+          return _isParserOfListType(fn.declaredFragment?.element.returnType);
+        }
+        if (fn is MethodDeclaration) {
+          return _isParserOfListType(fn.returnType?.type);
+        }
+        if (fn is FunctionDeclaration) {
+          return _isParserOfListType(fn.returnType?.type);
+        }
+        fn = fn.parent;
+      }
+      return false;
+    }
+    if (parent is VariableDeclaration && parent.initializer == current) {
+      final list = parent.parent;
+      if (list is VariableDeclarationList) {
+        return _isParserOfListType(list.type?.type);
+      }
+      return false;
+    }
+    if (parent is AssignmentExpression && parent.rightHandSide == current) {
+      return _isParserOfListType(parent.leftHandSide.staticType);
+    }
+    if (parent is NamedArgument && parent.argumentExpression == current) {
+      return _isParserOfListType(parent.correspondingParameter?.type);
+    }
+    if (parent is ArgumentList) {
+      return _isParserOfListType(current.correspondingParameter?.type);
+    }
+    if (parent is ListLiteral && parent.typeArguments != null) {
+      final listType = parent.staticType;
+      if (listType is InterfaceType && listType.typeArguments.isNotEmpty) {
+        return _isParserOfListType(listType.typeArguments.first);
+      }
+    }
+    return false;
+  }
+
+  static bool _isParserOfListType(DartType? type) {
+    final resultType = PetitParserTypeChecker.parserResultType(type);
+    return resultType is InterfaceType &&
+        (resultType.isDartCoreList || resultType.isDartCoreIterable);
   }
 
   static bool _isParserAmpersand(BinaryExpression expr) =>

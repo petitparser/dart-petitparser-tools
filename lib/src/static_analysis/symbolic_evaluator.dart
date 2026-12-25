@@ -563,21 +563,49 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
         if (target != null) {
           _collectIdentifierElement(target, mutatedOrEscapedSettables!);
         }
-      } else if (!PetitParserTypeChecker.isPetitParserLibrary(
-        element?.library,
-      )) {
+      } else {
+        final isPetitParserCallee = PetitParserTypeChecker.isPetitParserLibrary(
+          element?.library,
+        );
         for (final arg in node.argumentList.arguments) {
           final expr = arg is NamedArgument
               ? arg.argumentExpression
               : (arg is Expression ? arg : null);
           if (expr != null &&
-              PetitParserTypeChecker.isResolvableParserType(expr.staticType)) {
+              PetitParserTypeChecker.isResolvableParserType(expr.staticType) &&
+              (!isPetitParserCallee ||
+                  PetitParserTypeChecker.isResolvableParserType(
+                    arg.correspondingParameter?.type,
+                  ))) {
             _collectIdentifierElement(expr, mutatedOrEscapedSettables!);
           }
         }
       }
     }
     super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (mutatedOrEscapedSettables != null) {
+      final isPetitParserCallee = PetitParserTypeChecker.isPetitParserLibrary(
+        node.constructorName.element?.library,
+      );
+      for (final arg in node.argumentList.arguments) {
+        final expr = arg is NamedArgument
+            ? arg.argumentExpression
+            : (arg is Expression ? arg : null);
+        if (expr != null &&
+            PetitParserTypeChecker.isResolvableParserType(expr.staticType) &&
+            (!isPetitParserCallee ||
+                PetitParserTypeChecker.isResolvableParserType(
+                  arg.correspondingParameter?.type,
+                ))) {
+          _collectIdentifierElement(expr, mutatedOrEscapedSettables!);
+        }
+      }
+    }
+    super.visitInstanceCreationExpression(node);
   }
 
   static void _collectMethodReference(Expression expr, Set<MethodElement> out) {
@@ -590,6 +618,7 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
     };
     if (element is MethodElement) {
       out.add(element);
+      out.add(element.baseElement);
     }
   }
 
@@ -606,8 +635,10 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
     };
     if (element != null) {
       out.add(element);
+      out.add(element.baseElement);
       if (element is PropertyAccessorElement) {
         out.add(element.variable);
+        out.add(element.variable.baseElement);
       }
     }
   }
@@ -1832,7 +1863,9 @@ final class _EvaluatorSession {
     final element = variable.declaredFragment?.element;
     // Skip intermediate variables that are explicitly resolved elsewhere via
     // `resolve(v)` or `buildFrom(v)` (they are analyzed via the resolved root).
-    if (element != null && index.resolvedElements.contains(element)) {
+    if (element != null &&
+        (index.resolvedElements.contains(element) ||
+            index.resolvedElements.contains(element.baseElement))) {
       return;
     }
 
@@ -1848,7 +1881,8 @@ final class _EvaluatorSession {
     // escaped elsewhere in the library, avoid emitting a false
     // `unresolved_settable` when analyzing its declaration in isolation.
     if (element != null &&
-        index.mutatedOrEscapedSettables.contains(element) &&
+        (index.mutatedOrEscapedSettables.contains(element) ||
+            index.mutatedOrEscapedSettables.contains(element.baseElement)) &&
         parser is SettableParser &&
         parser.delegate is FailureParser) {
       parser.set(_makeOpaque('external_set:${variable.name.lexeme}', span));
@@ -3621,7 +3655,10 @@ final class _EvaluatorSession {
         return auxPlaceholder;
       }
 
-      if (!index.mutatedOrEscapedSettables.contains(variableElement)) {
+      if (!index.mutatedOrEscapedSettables.contains(variableElement) &&
+          !index.mutatedOrEscapedSettables.contains(
+            variableElement.baseElement,
+          )) {
         final promoted = _promoteAuxiliaryReference(
           element: element,
           variableElement: variableElement,
@@ -3680,37 +3717,65 @@ final class _EvaluatorSession {
     // Resolve same-library or imported top-level or class field initializers
     // (guarded against circular references).
     if (variableElement is TopLevelVariableElement) {
-      final decl = index.topLevelVariables[variableElement];
+      final baseVar = variableElement.baseElement;
+      final decl =
+          index.topLevelVariables[variableElement] ??
+          index.topLevelVariables[baseVar];
       final init = decl?.initializer;
-      if (init != null && _evaluatingVariables.add(variableElement)) {
+      if (init != null && _evaluatingVariables.add(baseVar)) {
         try {
           final evaluated = _evalParser(
             init,
-            filePath: index.topLevelVariablePaths[variableElement] ?? '',
+            filePath:
+                index.topLevelVariablePaths[variableElement] ??
+                index.topLevelVariablePaths[baseVar] ??
+                '',
             scope: {},
             grammarContext: null,
           );
+          if ((index.mutatedOrEscapedSettables.contains(variableElement) ||
+                  index.mutatedOrEscapedSettables.contains(baseVar)) &&
+              evaluated is SettableParser &&
+              evaluated.delegate is FailureParser) {
+            evaluated.set(
+              _makeOpaque('external_set:${decl!.name.lexeme}', span),
+            );
+            _failedResolveResolvables.add(evaluated);
+          }
           _rootVariableCache[variableElement] = evaluated;
           return evaluated;
         } finally {
-          _evaluatingVariables.remove(variableElement);
+          _evaluatingVariables.remove(baseVar);
         }
       }
     } else if (variableElement is FieldElement) {
-      final decl = index.fields[variableElement];
+      final baseField = variableElement.baseElement;
+      final decl = index.fields[variableElement] ?? index.fields[baseField];
       final init = decl?.initializer;
-      if (init != null && _evaluatingVariables.add(variableElement)) {
+      if (init != null && _evaluatingVariables.add(baseField)) {
         try {
           final evaluated = _evalParser(
             init,
-            filePath: index.fieldPaths[variableElement] ?? '',
+            filePath:
+                index.fieldPaths[variableElement] ??
+                index.fieldPaths[baseField] ??
+                '',
             scope: {},
             grammarContext: grammarContext,
           );
+          if ((index.mutatedOrEscapedSettables.contains(variableElement) ||
+                  index.mutatedOrEscapedSettables.contains(baseField)) &&
+              evaluated is SettableParser &&
+              evaluated.delegate is FailureParser) {
+            evaluated.set(
+              _makeOpaque('external_set:${decl!.name.lexeme}', span),
+            );
+            _failedResolveResolvables.add(evaluated);
+          }
           _rootVariableCache[variableElement] = evaluated;
           return evaluated;
         } finally {
-          _evaluatingVariables.remove(variableElement);
+          _evaluatingVariables.remove(baseField);
         }
       }
     }
@@ -4076,10 +4141,19 @@ final class _EvaluatorSession {
     // statically resolved with positional/named/default arguments).
     if (element is MethodElement &&
         PetitParserTypeChecker.isParserType(element.returnType)) {
-      if (grammarContext != null && call.argumentList.arguments.isEmpty) {
-        final resolvedMethod = element.name != null
-            ? (grammarContext.effectiveMethods[element.name!] ?? element)
-            : element;
+      final isSuperCall = call.target is SuperExpression;
+      final hasExternalTarget =
+          call.target != null &&
+          call.target is! ThisExpression &&
+          call.target is! SuperExpression;
+      if (!hasExternalTarget &&
+          grammarContext != null &&
+          call.argumentList.arguments.isEmpty) {
+        final resolvedMethod = isSuperCall
+            ? element
+            : (element.name != null
+                  ? (grammarContext.effectiveMethods[element.name!] ?? element)
+                  : element);
         final placeholder = grammarContext.placeholders[resolvedMethod];
         if (placeholder != null) {
           final key = grammarContext.ruleKeys[resolvedMethod];
@@ -4087,6 +4161,24 @@ final class _EvaluatorSession {
             origins.recordRefCallSite(key, span);
           }
           return placeholder;
+        }
+        if (isSuperCall && index.methods.containsKey(resolvedMethod)) {
+          final superPath = index.methodFilePaths[resolvedMethod] ?? filePath;
+          final superKey = RuleKey(
+            name: resolvedMethod.name ?? '<unnamed>',
+            enclosingName:
+                resolvedMethod.enclosingElement?.name ?? grammarContext.name,
+            filePath: superPath,
+          );
+          final superPlaceholder = undefined<Object?>(
+            message: 'Unresolved super parser ${superKey.displayName}',
+          );
+          grammarContext.ruleKeys[resolvedMethod] = superKey;
+          grammarContext.placeholders[resolvedMethod] = superPlaceholder;
+          grammarContext.internalPlaceholders.add(superPlaceholder);
+          origins.recordRefCallSite(superKey, span);
+          _evaluateGrammarParser(resolvedMethod, superKey, grammarContext);
+          return superPlaceholder;
         }
       }
       final methodDecl = index.methods[element];

@@ -257,6 +257,36 @@ Parser<num> bad() {
         );
       });
 
+      ruleTest('buildTearOffCountsAsBuild noWarning', (t) async {
+        await t.assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<num> Function() ok() {
+  final builder = ExpressionBuilder<num>();
+  builder.primitive(digit().plusString().map((s) => 0));
+  return builder.build;
+}
+
+Parser<num> Function() okParens() {
+  final builder = ExpressionBuilder<num>();
+  builder.primitive(digit().plusString().map((s) => 0));
+  return (builder).build;
+}
+''');
+      });
+
+      ruleTest('buildTearOffStillReportsMissingPrimitive', (t) async {
+        const code = r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<num> Function() missingPrimitive() {
+  final builder = ExpressionBuilder<num>();
+  return builder.build;
+}
+''';
+        await t.assertDiagnostics(code, [t.lint(code.indexOf('builder'), 7)]);
+      });
+
       ruleTest('missingOnlyBuild', (t) async {
         await t.assertDiagnostics(
           r'''

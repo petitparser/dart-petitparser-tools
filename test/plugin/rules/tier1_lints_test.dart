@@ -80,6 +80,40 @@ final pLong = char('a') & char('b') & char('c') & char('d') & char('e') &
     char('f') & char('g') & char('h') & char('i') & char('j');
 ''');
     });
+
+    ruleTest('listParserContext noDiagnostic', (t) async {
+      await t.assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<List<dynamic>> seqHelper(Parser<String> a, Parser<String> b) =>
+    [a, b].toSequenceParser();
+
+Parser<List<dynamic>> seqSwitch(bool flag, Parser<String> a, Parser<String> b) =>
+    switch (flag) {
+      true => [a, b].toSequenceParser(),
+      false => (a & b).trim(),
+    };
+
+final Parser<List<String>> typedList = [char('a'), char('b')].toSequenceParser();
+
+void consume(Parser<List<String>> parser) {}
+void passArg() {
+  consume([char('a'), char('b')].toSequenceParser());
+}
+''');
+    });
+
+    ruleTest('dynamicReturnTypeStillReports', (t) async {
+      const code = r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<dynamic> f() => [char('a'), char('b')].toSequenceParser();
+''';
+      final expr = "[char('a'), char('b')].toSequenceParser()";
+      await t.assertDiagnostics(code, [
+        t.lint(code.indexOf(expr), expr.length),
+      ]);
+    });
   });
 
   ruleGroup('PreferToChoiceParserRuleTest', PreferToChoiceParserRule.new, (

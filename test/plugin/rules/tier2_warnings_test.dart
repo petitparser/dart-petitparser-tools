@@ -27,6 +27,25 @@ class G extends GrammarDefinition<Object?> {
 ''');
     });
 
+    ruleTest('superMethodCallInOverride noWarning', (t) async {
+      await t.assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+class ListGrammarDefinition extends GrammarDefinition<Object?> {
+  @override
+  Parser<Object?> start() => ref0(element).end();
+
+  Parser<Object?> element() => digit().plus().flatten();
+}
+
+class ListParserDefinition extends ListGrammarDefinition {
+  @override
+  Parser<Object?> element() =>
+      super.element().map((value) => int.parse(value as String));
+}
+''');
+    });
+
     ruleTest('indirectLeftRecursion reportsOnceWithCycleContextMessages', (
       t,
     ) async {
@@ -410,6 +429,52 @@ void main() {
         t.lint(third, 'undefined<String>()'.length),
       ]);
     });
+
+    ruleTest('classFieldPassedToSettableConsumer noWarning', (t) async {
+      await t.assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+class WiringHolder<T> {
+  WiringHolder(SettableParser<T> target, Parser<T> fallback) {
+    target.set(fallback);
+  }
+}
+
+Parser<T> wireSlot<T>({required SettableParser<T> loopback}) => loopback;
+
+class BuilderLike<T> {
+  final SettableParser<T> _viaHelper = undefined<T>();
+  final SettableParser<T> _viaCtor = undefined<T>();
+  final List<Parser<T>> _wrappers = [];
+
+  Parser<T> get loopback => _viaHelper;
+
+  void wrapper(Parser<T> left, Parser<T> right) =>
+      _wrappers.add(seq3(left, _viaHelper, right).map3((_, v, _) => v));
+
+  Parser<T> build(Parser<T> fallback) {
+    WiringHolder(_viaCtor, fallback);
+    return wireSlot(loopback: _viaHelper);
+  }
+}
+''');
+    });
+
+    ruleTest('unwiredClassFieldStillReports', (t) async {
+      const code = r'''
+import 'package:petitparser/petitparser.dart';
+
+class UnwiredField {
+  final SettableParser<String> _loopback = undefined<String>();
+
+  Parser<String> build() => seq2(char('a'), _loopback).map2((a, b) => '$a$b');
+}
+''';
+      final undef = code.indexOf('undefined<String>()');
+      await t.assertDiagnostics(code, [
+        t.lint(undef, 'undefined<String>()'.length),
+      ]);
+    });
   });
 
   ruleGroup('UnnecessaryResolvableRuleTest', UnnecessaryResolvableRule.new, (
@@ -444,6 +509,26 @@ Parser<Object?> topTerm() => char('b');
 final resolvedTop = resolve(ref0(topExpr));
 
 SettableParser<String> makeSlot() => undefined<String>()..set(char('a'));
+''');
+    });
+
+    ruleTest('externallyWiredClassFieldGetterAndWrapper noWarning', (t) async {
+      await t.assertNoDiagnostics(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<T> wireSlot<T>({required SettableParser<T> loopback}) => loopback;
+
+class BuilderLike<T> {
+  final SettableParser<T> _loopback = undefined<T>();
+  final List<Parser<T>> _wrappers = [];
+
+  Parser<T> get loopback => _loopback;
+
+  void wrapper(Parser<T> left, Parser<T> right) =>
+      _wrappers.add(seq3(left, _loopback, right).map3((_, v, _) => v));
+
+  Parser<T> build() => wireSlot(loopback: _loopback);
+}
 ''');
     });
 
