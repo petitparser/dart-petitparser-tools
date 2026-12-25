@@ -304,8 +304,8 @@ String generateDebugHarnessSource({
   final extraImportsBlock = allExtraImports.isEmpty
       ? ''
       : '\n${allExtraImports.join('\n')}\n';
-  final escapedUri = dartStringLiteral(importUri);
-  final escapedInput = dartStringLiteral(input);
+  final escapedUri = _dartStringLiteral(importUri);
+  final escapedInput = _dartStringLiteral(input);
   final hasClassDispatch = isGrammarTarget || isImplicitClassTarget;
   final canDispatchSpecificRule =
       hasClassDispatch &&
@@ -384,7 +384,7 @@ String generateDebugHarnessSource({
   final safeCommentLabel = targetLabel
       .replaceAll('\n', ' ')
       .replaceAll('\r', ' ');
-  final escapedLabel = dartStringLiteral(targetLabel);
+  final escapedLabel = _dartStringLiteral(targetLabel);
 
   return '''
 // GENERATED EPHEMERAL PETITPARSER DEBUG HARNESS — DO NOT COMMIT
@@ -423,7 +423,7 @@ void main() {
 }
 
 /// Encodes [value] as a lossless single-quoted Dart string literal.
-String dartStringLiteral(String value) {
+String _dartStringLiteral(String value) {
   final buf = StringBuffer("'");
   for (var i = 0; i < value.length; i++) {
     final cu = value.codeUnitAt(i);

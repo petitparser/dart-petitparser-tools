@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/grammar/importers/tree_sitter_importer.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';

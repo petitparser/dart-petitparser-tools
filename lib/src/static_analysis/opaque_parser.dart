@@ -17,7 +17,7 @@ import 'package:petitparser/petitparser.dart';
 ///   preserves identity with itself).
 /// - **Non-subsuming** in `shadowed_choice` (does not implement
 ///   [SingleCharacterParser], [StringParser], or [SequentialParser]).
-class OpaqueParser extends Parser<Object?> {
+final class OpaqueParser extends Parser<Object?> {
   /// Creates a fresh [OpaqueParser] with a unique [id] (unless explicitly
   /// copied).
   OpaqueParser({this.description = 'opaque', this.reason, int? id})

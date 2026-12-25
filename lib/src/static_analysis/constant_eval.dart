@@ -2,12 +2,14 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:meta/meta.dart';
 
 /// Pure-Dart constant evaluation helpers over resolved analyzer AST nodes.
 ///
 /// Uses only public `package:analyzer/dart/...` APIs (AST literal/operator
 /// folding plus [VariableElement.computeConstantValue]), avoiding internal
 /// analyzer implementation imports.
+@internal
 abstract final class ConstantEval {
   /// Evaluates [expression] to a constant [String], or `null` if unknown.
   static String? evalString(Expression? expression) {

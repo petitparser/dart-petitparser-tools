@@ -5,6 +5,7 @@ import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:checks/checks.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/static_analysis/constant_eval.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';

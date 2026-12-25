@@ -193,15 +193,6 @@ abstract final class PubDevClient {
     return a.$3.compareTo(b.$3);
   }
 
-  /// Compares two full SemVer 2.0.0 version strings (including pre-release
-  /// precedence while ignoring `+build` metadata).
-  static int compareVersionStrings(String a, String b) {
-    final pa = _parseFullSemVer(a);
-    final pb = _parseFullSemVer(b);
-    if (pa == null || pb == null) return a.compareTo(b);
-    return _compareParsedSemVer(pa, pb);
-  }
-
   static _ParsedSemVer? _parseFullSemVer(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;

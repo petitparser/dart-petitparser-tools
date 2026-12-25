@@ -1149,7 +1149,7 @@ Object buildDynamic(String prefix) => (string(prefix) & digit()).flatten().end()
           await cancelPending;
           fail(r'Expected RpcException(-32800) on $/cancelRequest');
         } on rpc.RpcException catch (e) {
-          check(e.code).equals(kRpcRequestCancelledErrorCode);
+          check(e.code).equals(rpcRequestCancelledErrorCode);
         }
       } finally {
         await client.close();

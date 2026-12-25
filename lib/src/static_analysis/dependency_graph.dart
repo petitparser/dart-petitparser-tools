@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:meta/meta.dart';
 import 'package:more/graph.dart';
 
 import 'parser_origin_map.dart';
@@ -368,6 +369,7 @@ final class DependencyGraphModel {
 /// - **Barycenter sweeps:** `6` above 300 nodes, `12` otherwise
 ///   (`O(sweeps * (N log N + E))`)
 /// - **Overlap removal cutoff:** `overlapRemovalCutoff = 150` vertices
+@internal
 final class FastLayeredLayout<V> extends GraphLayout<V> {
   static const int defaultOverlapRemovalCutoff = 150;
 

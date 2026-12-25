@@ -8,6 +8,8 @@ import 'package:dart_mcp/client.dart';
 import 'package:json_rpc_2/json_rpc_2.dart' as rpc;
 import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/server/idle_monitor.dart';
+import 'package:petitparser_tools/src/server/rpc_framing.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
@@ -760,7 +762,7 @@ class SlowGrammar extends GrammarDefinition {
         );
         final err = resp['error'] as Map<String, Object?>?;
         check(err).isNotNull();
-        check(err!['code']).equals(kRpcRequestCancelledErrorCode);
+        check(err!['code']).equals(rpcRequestCancelledErrorCode);
 
         await cancelPipe.local.sink.close();
         await cancelServerDone;

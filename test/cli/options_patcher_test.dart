@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/cli/options_patcher.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 

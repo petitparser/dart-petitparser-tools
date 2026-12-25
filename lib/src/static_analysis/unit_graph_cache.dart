@@ -1,4 +1,5 @@
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:meta/meta.dart';
 import 'package:petitparser/reflection.dart';
 
 import 'graph_linter.dart';
@@ -13,6 +14,7 @@ import 'symbolic_evaluator.dart';
 /// fixpoint computation execute **once per edit**, while opt-in performance and
 /// expensive lints (`duplicate_parser`, `overlapping_choice`) compute **lazily
 /// on demand** only when explicitly queried.
+@internal
 final class UnitGraphCache {
   UnitGraphCache._({
     required this.evaluation,

@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/grammar/regex_parser.dart';
 import 'package:test/test.dart';
 
 void main() {

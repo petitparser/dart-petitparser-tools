@@ -1,4 +1,3 @@
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:petitparser/petitparser.dart';
 
@@ -320,8 +319,4 @@ final class ParserOriginMap {
       ..clear()
       ..addAll(items);
   }
-
-  /// Returns the [AstSpan] for [node] in [filePath].
-  static AstSpan spanOf(String filePath, AstNode node, {String? label}) =>
-      AstSpan.fromEntity(filePath, node, label: label);
 }

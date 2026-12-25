@@ -1,6 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/grammar/char_class_utils.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';

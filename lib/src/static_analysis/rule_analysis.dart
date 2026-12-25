@@ -19,7 +19,7 @@ final class RuleLookupFound extends RuleLookupResult {
   const RuleLookupFound(this.key, this.wrapper);
 
   final RuleKey key;
-  final LabeledParser<dynamic> wrapper;
+  final LabeledParser<Object?> wrapper;
 }
 
 /// The rule exists but is a parametrized parser (`ref1`..`ref9`) and
@@ -69,7 +69,7 @@ final class AttributedTerminal {
   });
 
   /// Underlying terminal [Parser] (or epsilon sentinel).
-  final Parser<dynamic> parser;
+  final Parser<Object?> parser;
 
   /// Concise human-readable description (e.g., `'a'`, `digit`, `ε`, `$`).
   final String label;
@@ -365,7 +365,7 @@ final class RuleAnalysis {
   }
 
   /// Concise display label for a terminal parser in FIRST/FOLLOW/Railroad views.
-  static String describeTerminal(Parser<dynamic> parser) {
+  static String describeTerminal(Parser<Object?> parser) {
     if (parser is OpaqueParser) return '<opaque: ${parser.description}>';
     if (parser is EpsilonParser) return 'ε';
     if (parser is EndOfInputParser) return r'$ (EOF)';

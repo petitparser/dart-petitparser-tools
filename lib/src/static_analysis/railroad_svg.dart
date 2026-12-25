@@ -163,7 +163,7 @@ abstract final class RailroadSvgRenderer {
 
   /// Renders any standalone or rule-body [Parser] directly as a Railroad SVG.
   static RailroadSvgResult renderParser(
-    Parser<dynamic> parser, {
+    Parser<Object?> parser, {
     ParserOriginMap? origins,
     RuleKey? rootRuleKey,
     bool includeStyles = true,

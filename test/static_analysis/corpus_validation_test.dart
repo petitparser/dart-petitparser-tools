@@ -6,6 +6,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:checks/checks.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/static_analysis/unit_graph_cache.dart';
 import 'package:test/test.dart';
 
 /// All 21 grammar/parser configurations across all 14 families in

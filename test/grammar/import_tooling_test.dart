@@ -5,6 +5,7 @@ import 'package:checks/checks.dart';
 import 'package:dart_mcp/client.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/server/grammar_file_loader.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 

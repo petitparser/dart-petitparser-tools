@@ -10,17 +10,17 @@ import 'live_runner.dart';
 import 'worker_isolate.dart';
 
 /// Standard LSP/JSON-RPC error code for a cancelled request (`RequestCancelled`).
-const int kRpcRequestCancelledErrorCode = -32800;
+const int rpcRequestCancelledErrorCode = -32800;
 
 /// JSON-RPC server error code for a worker job that exceeded its wall-clock
 /// timeout.
-const int kRpcRequestTimedOutErrorCode = -32001;
+const int rpcRequestTimedOutErrorCode = -32001;
 
 /// JSON-RPC server error code for a Live runner compile or runtime error.
-const int kRpcLiveErrorCode = -32002;
+const int rpcLiveErrorCode = -32002;
 
 /// Standard JSON-RPC invalid params error code.
-const int kRpcInvalidParamsErrorCode = -32602;
+const int rpcInvalidParamsErrorCode = -32602;
 
 /// Companion IDE JSON-RPC server exposing `petitparser/*` analysis, discovery,
 /// visualization and cancelable Static / Live runner
@@ -353,13 +353,13 @@ final class PetitParserRpcServer {
       try {
         return await handler(map, cancelToken);
       } on WorkerCancelledException catch (e) {
-        throw rpc.RpcException(kRpcRequestCancelledErrorCode, e.message);
+        throw rpc.RpcException(rpcRequestCancelledErrorCode, e.message);
       } on WorkerTimeoutException catch (e) {
-        throw rpc.RpcException(kRpcRequestTimedOutErrorCode, '$e');
+        throw rpc.RpcException(rpcRequestTimedOutErrorCode, '$e');
       } on LiveRunnerException catch (e) {
-        throw rpc.RpcException(kRpcLiveErrorCode, e.message);
+        throw rpc.RpcException(rpcLiveErrorCode, e.message);
       } on ArgumentError catch (e) {
-        throw rpc.RpcException(kRpcInvalidParamsErrorCode, '$e');
+        throw rpc.RpcException(rpcInvalidParamsErrorCode, '$e');
       } finally {
         if (reqId != null) {
           _inFlightTokens.remove(reqId);

@@ -6,6 +6,7 @@ import 'package:checks/checks.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/static_analysis/unit_graph_cache.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';

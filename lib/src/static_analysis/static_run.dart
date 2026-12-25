@@ -1,6 +1,7 @@
 import 'dart:convert' as convert;
 import 'dart:math' as math;
 
+import 'package:meta/meta.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 
@@ -958,6 +959,7 @@ abstract final class StaticRunner {
 /// Renders a theme-aware Progress SVG chart (zero inline hex colors — every
 /// color is driven by `--pp-*` CSS custom properties with light-mode
 /// fallbacks).
+@internal
 String renderProgressSvg(
   List<RunProgressPoint> points, {
   required int inputLength,
@@ -1784,6 +1786,7 @@ String _cleanTypeName(String raw) {
 /// Builds a bounded, JSON-serializable structured preview tree for any parsed
 /// Dart value (primitives, [Token], [Iterable], [Map], positional [Record]s
 /// from `seq2`..`seq9`, or arbitrary objects).
+@internal
 Map<String, Object?> buildRunValueTree(Object? value) {
   final seen = Set<Object>.identity();
   var budget = 200;

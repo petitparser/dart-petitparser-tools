@@ -5,7 +5,7 @@ import 'package:analysis_server_plugin/src/correction/fix_generators.dart';
 import 'package:analysis_server_plugin/src/registry.dart';
 import 'package:analyzer/error/error.dart';
 import 'package:checks/checks.dart';
-import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/main.dart';
 import 'package:test/test.dart';
 
 void main() {

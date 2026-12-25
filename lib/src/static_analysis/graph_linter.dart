@@ -52,7 +52,7 @@ enum GraphIssueKind {
   /// `petitparser_tools/<ruleName>`).
   final String ruleName;
 
-  /// Execution tier controlling eager vs. lazy evaluation in [UnitGraphCache].
+  /// Execution tier controlling eager vs. lazy evaluation in `UnitGraphCache`.
   final GraphIssueTier tier;
 }
 
@@ -91,7 +91,7 @@ final class GraphIssue {
   final GraphIssueKind kind;
 
   /// Primary offending [Parser] node in the evaluated graph.
-  final Parser<dynamic> parser;
+  final Parser<Object?> parser;
 
   /// Concise, user-facing problem message.
   final String message;
@@ -108,7 +108,7 @@ final class GraphIssue {
 
   /// Related [Parser] nodes involved in the issue (e.g., shadowing branch,
   /// cycle members, nullable delegate).
-  final List<Parser<dynamic>> relatedParsers;
+  final List<Parser<Object?>> relatedParsers;
 
   /// Clickable secondary source spans (`contextMessages`).
   final List<GraphRelatedLocation> relatedLocations;
@@ -167,11 +167,11 @@ final class GrammarGraphAnalysis {
   /// On-demand scoped [Analyzer]s for rules not covered by [startAnalyzer].
   final Map<RuleKey, Analyzer> scopedAnalyzers;
 
-  final Map<Parser<dynamic>, RuleKey> ownerByParser;
+  final Map<Parser<Object?>, RuleKey> ownerByParser;
 
   /// Returns the true defining [RuleKey] that owns [parser] (walking stops at
   /// evaluator-owned [ParserOriginMap.ruleWrappers] boundaries).
-  RuleKey? owningRuleOf(Parser<dynamic> parser) => ownerByParser[parser];
+  RuleKey? owningRuleOf(Parser<Object?> parser) => ownerByParser[parser];
 
   /// Returns the [Analyzer] covering [ruleKey] (reusing [startAnalyzer] when
   /// reachable from `start()`).

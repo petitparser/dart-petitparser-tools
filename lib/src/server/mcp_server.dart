@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dart_mcp/server.dart';
-import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
 import 'idle_monitor.dart';
@@ -453,18 +452,3 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
     }
   }
 }
-
-/// Convenience helper creating a [PetitParserMcpServer] wired to [channel].
-PetitParserMcpServer createMcpServer(
-  StreamChannel<String> channel, {
-  PetitParserIdeService? service,
-  Duration? idleTimeout,
-  bool ownsService = true,
-  bool allowLive = false,
-}) => PetitParserMcpServer.fromStreamChannel(
-  channel,
-  service: service,
-  idleTimeout: idleTimeout,
-  ownsService: ownsService,
-  allowLive: allowLive,
-);
