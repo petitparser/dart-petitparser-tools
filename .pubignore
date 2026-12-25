@@ -1,9 +1,13 @@
 .github/
+*.dart.js*
+*.iml
 AGENTS.md
 DESIGN.md
 DEVELOPMENT.md
 analysis_options.yaml
+build/
 coverage/
 doc/api/
 docs/
+pubspec_overrides.yaml
 vscode/
