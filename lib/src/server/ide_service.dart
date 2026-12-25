@@ -625,7 +625,7 @@ final class PetitParserIdeService {
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
-    int maxDebugSteps = 20000,
+    int maxDebugSteps = 100000,
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {

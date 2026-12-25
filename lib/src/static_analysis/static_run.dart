@@ -21,7 +21,7 @@ final class StaticRunConfig {
     this.maxFailureCandidates = 32,
     this.maxValuePreviewChars = 240,
     this.maxResultValuePreviewChars = 20000,
-    this.maxDebugSteps = 20000,
+    this.maxDebugSteps = 100000,
     this.progressSvgIdPrefix = 'pp-prog',
   });
 

@@ -296,7 +296,7 @@ final class PetitParserRpcServer {
         maxSteps: _optInt(map, 'maxSteps') ?? 100000,
         maxTraceNodes: _optInt(map, 'maxTraceNodes') ?? 4000,
         maxProgressPoints: _optInt(map, 'maxProgressPoints') ?? 360,
-        maxDebugSteps: _optInt(map, 'maxDebugSteps') ?? 20000,
+        maxDebugSteps: _optInt(map, 'maxDebugSteps') ?? 100000,
         timeout: timeoutMs == null ? null : Duration(milliseconds: timeoutMs),
         cancelToken: cancelToken,
       );

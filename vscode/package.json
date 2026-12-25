@@ -723,9 +723,9 @@
         },
         "petitparser.run.maxDebugSteps": {
           "type": "integer",
-          "default": 20000,
+          "default": 100000,
           "minimum": 0,
-          "maximum": 200000,
+          "maximum": 500000,
           "description": "Maximum number of chronological time-travel debugger step events retained per run (0 disables step recording; larger caps retain a few megabytes of ephemeral trace data for deep grammars)."
         },
         "petitparser.live.factories": {

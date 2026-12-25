@@ -1,7 +1,7 @@
 import { PrepareDebugHarnessResult } from './types';
 
-export const DEFAULT_MAX_DEBUG_STEPS = 20000;
-export const MAX_ALLOWED_DEBUG_STEPS = 200000;
+export const DEFAULT_MAX_DEBUG_STEPS = 100000;
+export const MAX_ALLOWED_DEBUG_STEPS = 500000;
 
 /**
  * Pure VS Code `dart` debug configuration payload targeting an ephemeral

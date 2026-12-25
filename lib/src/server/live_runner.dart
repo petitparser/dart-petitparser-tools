@@ -86,7 +86,7 @@ final class LiveRunnerPool {
     int maxSteps = 100000,
     int maxTraceNodes = 4000,
     int maxProgressPoints = 360,
-    int maxDebugSteps = 20000,
+    int maxDebugSteps = 100000,
     Duration? timeout,
     CancellationToken? cancelToken,
   }) async {
@@ -878,7 +878,7 @@ $buildTargetCode
           final maxSteps = req['maxSteps'] as int? ?? 100000;
           final maxTraceNodes = req['maxTraceNodes'] as int? ?? 4000;
           final maxProgressPoints = req['maxProgressPoints'] as int? ?? 360;
-          final maxDebugSteps = req['maxDebugSteps'] as int? ?? 20000;
+          final maxDebugSteps = req['maxDebugSteps'] as int? ?? 100000;
 
           final effectiveRule =
               (ruleName != null && ruleName.isNotEmpty)
