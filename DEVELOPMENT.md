@@ -56,6 +56,15 @@ npm --prefix vscode run build
 code --extensionDevelopmentPath="$PWD/vscode" ../PetitParserExamples
 ```
 
+To open multiple local projects in separate Extension Development Host windows:
+
+```bash
+code -n --extensionDevelopmentPath="$PWD/vscode" .
+code -n --extensionDevelopmentPath="$PWD/vscode" ../PetitParser
+code -n --extensionDevelopmentPath="$PWD/vscode" ../PetitParserExamples
+code -n --extensionDevelopmentPath="$PWD/vscode" ../PetitXml
+```
+
 *(Or open the `vscode/` folder in VS Code and press **`F5`** using `vscode/.vscode/launch.json`.)*
 
 In dev mode, `sdkResolver.ts` runs `bin/petitparser_ide_server.dart` directly from your repository checkout and rebuilds the cached `.dill` snapshot whenever Dart sources change.
@@ -70,17 +79,16 @@ What to try once VS Code opens:
    - After editing TypeScript in `vscode/`: run `npm --prefix vscode run build` and press **`Cmd+R`** / run **`Developer: Reload Window`** in the Extension Development Host.
    - After editing Dart in `lib/` or `bin/`: run **`PetitParser: Restart IDE Server`** from the Command Palette.
 
-### 2. Test the Exact Packaged `.vsix`
+### 2. Test the Compiled Packaged `.vsix` Locally
 
-To test the standalone universal `.vsix` artifact users receive from the Marketplace (with the bundled `server/petitparser_tools/` copy):
+To build and install the standalone universal `.vsix` artifact users receive from the Marketplace (`npm --prefix vscode run package` runs `vscode:prepublish` automatically via `vsce` to build the production bundle and stage `server/petitparser_tools/`):
 
 ```bash
-npm --prefix vscode run vscode:prepublish
 npm --prefix vscode run package
 code --install-extension vscode/petitparser-tools-*.vsix --force
 ```
 
-Reload VS Code and open any PetitParser project. Remove it later with:
+After reinstalling, run **`Developer: Reload Window`** in open VS Code windows (or open projects in separate windows with `code -n .`, `code -n ../PetitParser`, `code -n ../PetitParserExamples`, `code -n ../PetitXml`). Remove it later with:
 
 ```bash
 code --uninstall-extension lukas-renggli.petitparser-tools
