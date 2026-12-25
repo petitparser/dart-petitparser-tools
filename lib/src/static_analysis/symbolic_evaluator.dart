@@ -3226,6 +3226,9 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           builder.wrapper(left, right, _identityWrapper);
+          if (args.length >= 3) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
         return null;
       case 'group':
@@ -3275,6 +3278,9 @@ final class _EvaluatorSession {
           );
           // ignore: deprecated_member_use
           group.wrapper(left, right, _identityWrapper);
+          if (args.length >= 3) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
       case 'prefix':
         if (args.isNotEmpty) {
@@ -3285,6 +3291,9 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           group.prefix(op, _identityPrefix);
+          if (args.length >= 2) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
       case 'postfix':
         if (args.isNotEmpty) {
@@ -3295,6 +3304,9 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           group.postfix(op, _identityPostfix);
+          if (args.length >= 2) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
       case 'left':
         if (args.isNotEmpty) {
@@ -3305,6 +3317,9 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           group.left(op, _identityBinary);
+          if (args.length >= 2) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
       case 'right':
         if (args.isNotEmpty) {
@@ -3315,6 +3330,9 @@ final class _EvaluatorSession {
             grammarContext: grammarContext,
           );
           group.right(op, _identityBinary);
+          if (args.length >= 2) {
+            _skippedActions.add('ExpressionBuilder');
+          }
         }
       case 'optional':
         try {
@@ -6513,10 +6531,12 @@ final class _AstMethodRefCollector extends RecursiveAstVisitor<void> {
 /// two distinct call sites never compare equal in `RepeatedChoice`.
 final class _OpaqueConstant {}
 
-Object? _identityWrapper(Object? _, Object? value, Object? _) => value;
-Object? _identityPrefix(Object? _, Object? value) => value;
-Object? _identityPostfix(Object? value, Object? _) => value;
-Object? _identityBinary(Object? left, Object? _, Object? _) => left;
+Object? _identityWrapper(Object? left, Object? value, Object? right) =>
+    (left, value, right);
+Object? _identityPrefix(Object? operator, Object? value) => (operator, value);
+Object? _identityPostfix(Object? value, Object? operator) => (value, operator);
+Object? _identityBinary(Object? left, Object? operator, Object? right) =>
+    (left, operator, right);
 
 bool Function(dynamic) _makeWhereCallback(int key) =>
     (_) => key != -1;

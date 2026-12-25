@@ -322,9 +322,10 @@ String generateDebugHarnessSource({
       !publicRuleNames.contains(ruleName) &&
       publicFieldRuleNames.contains(ruleName);
 
+  final createTargetCode = 'Object? _ppCreateTarget() => ($effectiveExpr);';
   final buildBody = StringBuffer();
   if (isGrammarTarget && !hasCustomFactory) {
-    buildBody.writeln('  final _ppDefinition = ($effectiveExpr);');
+    buildBody.writeln('  final dynamic _ppDefinition = _ppCreateTarget();');
     if (canDispatchSpecificRule) {
       final expr = isFieldRule
           ? '_ppDefinition.$ruleName'
@@ -339,7 +340,7 @@ String generateDebugHarnessSource({
       );
     }
   } else {
-    buildBody.writeln('  final Object? _ppTarget = ($effectiveExpr);');
+    buildBody.writeln('  final Object? _ppTarget = _ppCreateTarget();');
     buildBody.writeln('  final _pp.Parser<dynamic> _ppParser;');
     buildBody.writeln('  if (_ppTarget is _pp.Parser<dynamic>) {');
     buildBody.writeln('    _pp.Parser<dynamic> _ppResolved;');
@@ -395,6 +396,8 @@ String generateDebugHarnessSource({
 import 'package:petitparser/petitparser.dart' as _pp;
 $reflectionImport
 import $escapedUri hide main;$extraImportsBlock
+$createTargetCode
+
 _pp.Parser<dynamic> _buildDebugParser() {
 $buildBody}
 

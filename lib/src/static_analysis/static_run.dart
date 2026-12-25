@@ -281,14 +281,12 @@ final class RunDebugStep {
   /// Event outcome (`pending` on `enter`, or `success`/`failure`/`aborted`).
   final RunDebugStepOutcome outcome;
 
-  /// Index of the enclosing active rule's `enter` event in
+  /// Index of the enclosing active tracked step's `enter` event in
   /// [StaticRunResult.debugSteps], or `null` at the root.
   ///
-  /// For rule events ([isRule] is `true`), both `enter` and `exit` point to
-  /// the outer enclosing rule's `enter` index so the active stack is
-  /// `[...walk(parentIndex), label]`. For non-rule events, [parentIndex]
-  /// points to the active rule's `enter` index so the active stack is
-  /// `walk(parentIndex)`. Always strictly less than [index] when non-null.
+  /// Both `enter` and `exit` point to the outer enclosing tracked step's
+  /// `enter` index. Always strictly less than [index] when non-null, so links
+  /// never dangle when step history is truncated.
   final int? parentIndex;
 
   /// Number of times this parser has been invoked at [startPosition] (`> 1`
@@ -382,8 +380,33 @@ final class StaticRunResult {
   final bool debugStepsTruncated;
 
   /// Reconstructs the active parser rule stack at [stepIndex] by walking
-  /// [RunDebugStep.parentIndex] links from root to leaf.
+  /// [RunDebugStep.parentIndex] links from root to leaf and keeping only
+  /// rule frames ([RunDebugStep.isRule] is `true`).
   List<String> debugRuleStackAt(int stepIndex) {
+    RangeError.checkValidIndex(stepIndex, debugSteps, 'stepIndex');
+    final step = debugSteps[stepIndex];
+    final stack = <String>[];
+    var cur = step.parentIndex;
+    while (cur != null && cur >= 0 && cur < debugSteps.length) {
+      final parent = debugSteps[cur];
+      if (parent.isRule) {
+        stack.add(parent.label);
+      }
+      final next = parent.parentIndex;
+      if (next == null || next >= cur) break;
+      cur = next;
+    }
+    final ordered = stack.reversed.toList();
+    if (step.isRule) {
+      ordered.add(step.label);
+    }
+    return ordered;
+  }
+
+  /// Reconstructs the full tracked call stack at [stepIndex] by walking
+  /// [RunDebugStep.parentIndex] links from root to leaf (including non-rule
+  /// combinators when `labeledOnly` is `false`).
+  List<String> debugCallStackAt(int stepIndex) {
     RangeError.checkValidIndex(stepIndex, debugSteps, 'stepIndex');
     final step = debugSteps[stepIndex];
     final stack = <String>[];
@@ -395,10 +418,7 @@ final class StaticRunResult {
       if (next == null || next >= cur) break;
       cur = next;
     }
-    final ordered = stack.reversed.toList();
-    if (step.isRule) {
-      ordered.add(step.label);
-    }
+    final ordered = stack.reversed.toList()..add(step.label);
     return ordered;
   }
 }
@@ -1330,7 +1350,7 @@ final class _RunSession {
   final List<_MutableTraceFrame> _rootFrames = [];
   final List<_MutableTraceFrame> _frameStack = [];
   final List<String> _ruleStack = [];
-  final List<int?> _ruleStepIndexStack = [];
+  final List<int?> _stepIndexStack = [];
   final List<_ProfileAccumulator?> profiles;
   final List<_BacktrackAccumulator?> backtracks;
   final List<int> redundantAtOffset;
@@ -1400,9 +1420,9 @@ final class _RunSession {
     final startUs = stopwatch.elapsedMicroseconds;
     lastPosition = startPos;
 
-    final parentRuleStepIndex = _ruleStepIndexStack.isEmpty
+    final parentStepIndex = _stepIndexStack.isEmpty
         ? null
-        : _ruleStepIndexStack.last;
+        : _stepIndexStack.last;
 
     if (meta.isRule) {
       _ruleStack.add(meta.label);
@@ -1461,12 +1481,10 @@ final class _RunSession {
         endPosition: startPos,
         position: startPos,
         outcome: RunDebugStepOutcome.pending,
-        parentIndex: parentRuleStepIndex,
+        parentIndex: parentStepIndex,
         visitCount: visitCount,
       );
-      if (meta.isRule) {
-        _ruleStepIndexStack.add(enterIndex);
-      }
+      _stepIndexStack.add(enterIndex);
     }
 
     Result<R>? result;
@@ -1525,7 +1543,7 @@ final class _RunSession {
             endPosition: result.position,
             position: result.position,
             outcome: RunDebugStepOutcome.success,
-            parentIndex: parentRuleStepIndex,
+            parentIndex: parentStepIndex,
             visitCount: visitCount,
             durationMicros: durationUs,
             valuePreview: preview,
@@ -1539,7 +1557,7 @@ final class _RunSession {
             endPosition: result.position,
             position: result.position,
             outcome: RunDebugStepOutcome.failure,
-            parentIndex: parentRuleStepIndex,
+            parentIndex: parentStepIndex,
             visitCount: visitCount,
             durationMicros: durationUs,
             failureMessage: failMsg,
@@ -1553,10 +1571,13 @@ final class _RunSession {
             endPosition: lastPosition,
             position: lastPosition,
             outcome: RunDebugStepOutcome.aborted,
-            parentIndex: parentRuleStepIndex,
+            parentIndex: parentStepIndex,
             visitCount: visitCount,
             durationMicros: durationUs,
           );
+        }
+        if (_stepIndexStack.isNotEmpty) {
+          _stepIndexStack.removeLast();
         }
       }
 
@@ -1579,9 +1600,6 @@ final class _RunSession {
 
       if (meta.isRule && _ruleStack.isNotEmpty) {
         _ruleStack.removeLast();
-      }
-      if (meta.isRule && _ruleStepIndexStack.isNotEmpty) {
-        _ruleStepIndexStack.removeLast();
       }
     }
   }

@@ -944,17 +944,20 @@ final class PetitParserIdeService {
           }
         }
         if (resolved == null) {
-          final parentIdx = item['parentIndex'];
-          if (parentIdx is int &&
+          var parentIdx = item['parentIndex'];
+          while (parentIdx is int &&
               parentIdx >= 0 &&
               parentIdx < debugSteps.length) {
             final parent = debugSteps[parentIdx];
-            if (parent is Map) {
-              final parentLabel = labelAt(parent['labelId']);
-              if (parentLabel != null && ruleSpans.containsKey(parentLabel)) {
-                resolved = ruleSpans[parentLabel];
-              }
+            if (parent is! Map) break;
+            final parentLabel = labelAt(parent['labelId']);
+            if (parentLabel != null && ruleSpans.containsKey(parentLabel)) {
+              resolved = ruleSpans[parentLabel];
+              break;
             }
+            final next = parent['parentIndex'];
+            if (next is! int || next >= parentIdx) break;
+            parentIdx = next;
           }
         }
         resolved ??= fallbackSpan;

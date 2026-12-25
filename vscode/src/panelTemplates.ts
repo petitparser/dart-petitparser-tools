@@ -909,34 +909,9 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   margin-inline-start: auto;
 }
 .pp-dbg-stack {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  font-size: 11px;
-}
-.pp-dbg-frame {
-  display: inline-flex;
-  align-items: center;
-  font-family: var(--pp-font-mono);
-  font-size: 11px;
-  padding: 1px 6px;
-  min-height: 20px;
-  border: 1px solid var(--pp-border);
-  border-radius: 3px;
-  background: var(--pp-surface-bg);
-  color: var(--pp-fg);
-}
-.pp-dbg-frame-btn {
-  cursor: pointer;
-}
-.pp-dbg-frame-btn:hover {
-  border-color: var(--pp-accent);
-  color: var(--pp-accent);
-}
-.pp-dbg-frame-top {
-  border-color: var(--pp-accent);
-  font-weight: 600;
+  display: block;
+  border-top: 1px solid var(--pp-border);
+  padding-top: 4px;
 }
 .pp-dbg-fail-text {
   color: var(--pp-danger);

@@ -89,6 +89,7 @@ import {
   getDebugStepTopRule,
   mapProgressXToStep,
   offsetToLineColumn,
+  reconstructDebugCallStack,
   reconstructDebugRuleStack,
 } from '../src/webview/timeTravel';
 import {
@@ -996,6 +997,92 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       'start',
       'start',
     ]);
+
+    // Full call stack preserves non-rule combinators while rule stack/topRule skip them.
+    const combinatorLabels = ['start', 'seq', 'plus', 'digit expected'];
+    const combinatorSteps: RunDebugStepPayload[] = [
+      {
+        index: 0,
+        step: 1,
+        phase: 'enter',
+        labelId: 0,
+        ruleNameId: 0,
+        isRule: true,
+        startPosition: 0,
+        endPosition: 0,
+        position: 0,
+        outcome: 'pending',
+        visitCount: 1,
+      },
+      {
+        index: 1,
+        step: 2,
+        phase: 'enter',
+        labelId: 1,
+        isRule: false,
+        startPosition: 0,
+        endPosition: 0,
+        position: 0,
+        outcome: 'pending',
+        parentIndex: 0,
+        visitCount: 1,
+      },
+      {
+        index: 2,
+        step: 3,
+        phase: 'enter',
+        labelId: 2,
+        isRule: false,
+        startPosition: 0,
+        endPosition: 0,
+        position: 0,
+        outcome: 'pending',
+        parentIndex: 1,
+        visitCount: 1,
+      },
+      {
+        index: 3,
+        step: 4,
+        phase: 'exit',
+        labelId: 3,
+        isRule: false,
+        startPosition: 0,
+        endPosition: 0,
+        position: 0,
+        outcome: 'failure',
+        parentIndex: 2,
+        visitCount: 1,
+        failureMessage: 'digit expected',
+      },
+    ];
+    assert.deepEqual(
+      reconstructDebugCallStack(combinatorSteps, 3, combinatorLabels).map(
+        (f) => f.label,
+      ),
+      ['start', 'seq', 'plus', 'digit expected'],
+    );
+    assert.deepEqual(
+      reconstructDebugRuleStack(combinatorSteps, 3, combinatorLabels),
+      ['start'],
+    );
+    assert.equal(getDebugStepTopRule(combinatorSteps, 3, combinatorLabels), 'start');
+
+    // Standalone parser with zero rule frames still yields full combinator call stack.
+    const standaloneSteps = combinatorSteps.map((s) => ({ ...s, isRule: false }));
+    assert.deepEqual(
+      reconstructDebugCallStack(standaloneSteps, 3, combinatorLabels).map(
+        (f) => f.label,
+      ),
+      ['start', 'seq', 'plus', 'digit expected'],
+    );
+    assert.deepEqual(
+      reconstructDebugRuleStack(standaloneSteps, 3, combinatorLabels),
+      [],
+    );
+    assert.equal(
+      getDebugStepTopRule(standaloneSteps, 3, combinatorLabels),
+      undefined,
+    );
   });
 
   it('locates farthest failure, worst backtrack cliff, trace IDs, and progress scrub positions', () => {
@@ -2160,11 +2247,30 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.byId.get('run-dbg-last-fail')?.disabled, true);
     assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-row-actions') !== null);
     assert.ok(env.byId.get('run-dbg-meta')?.querySelector('.pp-status-icon') !== null);
-    assert.ok(env.byId.get('run-dbg-stack')?.textContent.includes('Stack:'));
+    // At root step 0, call stack has no enclosing callers and stays hidden (no "Stack:" label).
+    assert.equal(env.byId.get('run-dbg-stack')?.hidden, true);
+    assert.equal(env.byId.get('run-dbg-stack')?.textContent.includes('Stack:'), false);
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
     // Debug tab highlights active step cleanly without bleeding Backtrack heatmap
     assert.equal(backdrop.querySelector('.pp-heat-2'), null);
-    // Clicking Last Success advances to step 1 and disables First/Last Success (only 1 success step)
+    // Clicking Last Success advances to step 1, shows caller 'start' in a table matching
+    // Diagnose/Profile/Backtrack (without "Stack:" prefix), with Debug & Code row actions.
+    env.byId.get('run-dbg-last-ok')!.dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
+    const stackEl = env.byId.get('run-dbg-stack')!;
+    assert.equal(stackEl.hidden, false);
+    assert.equal(stackEl.textContent.includes('Stack:'), false);
+    assert.ok(stackEl.querySelector('table.pp-table') !== null);
+    assert.ok(stackEl.textContent.includes('start'));
+    assert.ok(stackEl.textContent.includes('line 1, col 1'));
+    const stackActions = stackEl.querySelector('.pp-row-actions');
+    assert.ok(stackActions !== null);
+    const stackBtns = stackActions!.querySelectorAll('button');
+    assert.equal(stackBtns.length, 2);
+    // Clicking the stack row's Debug button navigates back to step 0 (1 / 2).
+    stackBtns[0].dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('1 / 2'));
+    // Step back to step 1 for remaining assertions.
     env.byId.get('run-dbg-last-ok')!.dispatch('click');
     assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
     assert.equal(env.byId.get('run-dbg-first-ok')?.disabled, true);

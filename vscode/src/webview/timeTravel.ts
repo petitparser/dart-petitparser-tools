@@ -146,9 +146,16 @@ export function getDebugStepRuleName(
   return labels[id];
 }
 
+export interface DebugCallStackFrame {
+  stepIndex: number;
+  label: string;
+  isRule: boolean;
+  spanId?: number;
+}
+
 /**
- * Resolves the active top rule name at `stepIndex` in O(1) time via
- * `parentIndex`.
+ * Resolves the active top rule name at `stepIndex` by walking `parentIndex`
+ * links up to the nearest frame with `isRule === true`.
  */
 export function getDebugStepTopRule(
   steps: readonly RunDebugStepPayload[],
@@ -156,20 +163,22 @@ export function getDebugStepTopRule(
   labels: readonly string[],
 ): string | undefined {
   if (stepIndex < 0 || stepIndex >= steps.length) return undefined;
-  const step = steps[stepIndex];
-  if (step.isRule) {
-    return getDebugStepLabel(step, labels);
+  let cur: number | undefined = stepIndex;
+  while (cur !== undefined && cur >= 0 && cur < steps.length) {
+    const frame: RunDebugStepPayload = steps[cur];
+    if (frame.isRule) {
+      return getDebugStepLabel(frame, labels);
+    }
+    const next: number | undefined = frame.parentIndex;
+    if (next === undefined || next >= cur) break;
+    cur = next;
   }
-  const parentIdx = step.parentIndex;
-  if (parentIdx === undefined || parentIdx < 0 || parentIdx >= steps.length) {
-    return undefined;
-  }
-  return getDebugStepLabel(steps[parentIdx], labels);
+  return undefined;
 }
 
 /**
  * Reconstructs the active parser rule stack at `stepIndex` by walking
- * `parentIndex` links from root to leaf.
+ * `parentIndex` links from root to leaf and keeping only rule frames.
  */
 export function reconstructDebugRuleStack(
   steps: readonly RunDebugStepPayload[],
@@ -182,7 +191,9 @@ export function reconstructDebugRuleStack(
   let cur = step.parentIndex;
   while (cur !== undefined && cur >= 0 && cur < steps.length) {
     const parent = steps[cur];
-    stack.push(getDebugStepLabel(parent, labels));
+    if (parent.isRule) {
+      stack.push(getDebugStepLabel(parent, labels));
+    }
     const next = parent.parentIndex;
     if (next === undefined || next >= cur) break;
     cur = next;
@@ -192,6 +203,42 @@ export function reconstructDebugRuleStack(
     stack.push(getDebugStepLabel(step, labels));
   }
   return stack;
+}
+
+/**
+ * Reconstructs the full tracked call stack at `stepIndex` by walking
+ * `parentIndex` links from root to leaf (including non-rule combinators).
+ */
+export function reconstructDebugCallStack(
+  steps: readonly RunDebugStepPayload[],
+  stepIndex: number,
+  labels: readonly string[],
+): DebugCallStackFrame[] {
+  if (stepIndex < 0 || stepIndex >= steps.length) return [];
+  const step = steps[stepIndex];
+  const frames: DebugCallStackFrame[] = [
+    {
+      stepIndex,
+      label: getDebugStepLabel(step, labels),
+      isRule: step.isRule,
+      spanId: step.spanId,
+    },
+  ];
+  let cur = step.parentIndex;
+  while (cur !== undefined && cur >= 0 && cur < steps.length) {
+    const parent = steps[cur];
+    frames.push({
+      stepIndex: cur,
+      label: getDebugStepLabel(parent, labels),
+      isRule: parent.isRule,
+      spanId: parent.spanId,
+    });
+    const next = parent.parentIndex;
+    if (next === undefined || next >= cur) break;
+    cur = next;
+  }
+  frames.reverse();
+  return frames;
 }
 
 /**

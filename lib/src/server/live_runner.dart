@@ -750,14 +750,17 @@ String _generateHarnessSource({
     }
   }
 
+  final createTargetCode = 'Object? _ppCreateTarget() => ($effectiveExpr);';
   final buildTargetCode = StringBuffer();
   if (canDispatchRules && !hasCustomFactory) {
-    buildTargetCode.writeln('  final _target = ($effectiveExpr);');
+    buildTargetCode.writeln('  final dynamic _ppTarget = _ppCreateTarget();');
     buildTargetCode.writeln(
-      '  _pp.Parser<dynamic> buildParser(String? ruleName) {',
+      '  _pp.Parser<dynamic> _ppBuildParser(String? _ppRuleName) {',
     );
-    buildTargetCode.writeln('    final def = _target;');
-    buildTargetCode.writeln('    if (ruleName == null || ruleName.isEmpty) {');
+    buildTargetCode.writeln('    final def = _ppTarget;');
+    buildTargetCode.writeln(
+      '    if (_ppRuleName == null || _ppRuleName.isEmpty) {',
+    );
     if (isImplicitClassTarget) {
       buildTargetCode.writeln('      return $defaultCallExpr;');
     } else if (!overridesBuild) {
@@ -766,20 +769,20 @@ String _generateHarnessSource({
       buildTargetCode.writeln('      return def.build();');
     }
     buildTargetCode.writeln('    }');
-    buildTargetCode.writeln('    switch (ruleName) {');
+    buildTargetCode.writeln('    switch (_ppRuleName) {');
     buildTargetCode.write(ruleSwitchCases);
     buildTargetCode.writeln('      default:');
     buildTargetCode.writeln(
-      "        throw ArgumentError('Parser \"\$ruleName\" is not a public zero-arg parser on $grammarClassName.');",
+      "        throw ArgumentError('Parser \"\$_ppRuleName\" is not a public zero-arg parser on $grammarClassName.');",
     );
     buildTargetCode.writeln('    }');
     buildTargetCode.writeln('  }');
   } else {
-    buildTargetCode.writeln('  final Object? _target = ($effectiveExpr);');
+    buildTargetCode.writeln('  final Object? _ppTarget = _ppCreateTarget();');
     buildTargetCode.writeln(
-      '  _pp.Parser<dynamic> buildParser(String? ruleName) {',
+      '  _pp.Parser<dynamic> _ppBuildParser(String? _ppRuleName) {',
     );
-    buildTargetCode.writeln('    final t = _target;');
+    buildTargetCode.writeln('    final t = _ppTarget;');
     buildTargetCode.writeln('    if (t is _pp.Parser<dynamic>) {');
     buildTargetCode.writeln('      try {');
     buildTargetCode.writeln('        return _pp.resolve(t, labeled: true);');
@@ -791,7 +794,7 @@ String _generateHarnessSource({
       buildTargetCode.writeln('    if (t is $grammarClassName) {');
       buildTargetCode.writeln('      final def = t;');
       buildTargetCode.writeln(
-        '      if (ruleName == null || ruleName.isEmpty) {',
+        '      if (_ppRuleName == null || _ppRuleName.isEmpty) {',
       );
       if (isImplicitClassTarget) {
         buildTargetCode.writeln('        return $defaultCallExpr;');
@@ -801,11 +804,11 @@ String _generateHarnessSource({
         buildTargetCode.writeln('        return def.build();');
       }
       buildTargetCode.writeln('      }');
-      buildTargetCode.writeln('      switch (ruleName) {');
+      buildTargetCode.writeln('      switch (_ppRuleName) {');
       buildTargetCode.write(ruleSwitchCases);
       buildTargetCode.writeln('        default:');
       buildTargetCode.writeln(
-        "          throw ArgumentError('Parser \"\$ruleName\" is not a public zero-arg parser on $grammarClassName.');",
+        "          throw ArgumentError('Parser \"\$_ppRuleName\" is not a public zero-arg parser on $grammarClassName.');",
       );
       buildTargetCode.writeln('      }');
       buildTargetCode.writeln('    }');
@@ -839,10 +842,12 @@ const String _ppTargetBaseName = $escapedBaseName;
 const String? _ppDefaultRuleName = $escapedDefaultRule;
 const bool _ppIsGrammarTarget = $hasClassDispatch;
 
+$createTargetCode
+
 Future<void> main() async {
 $buildTargetCode
 
-  final compiledCache = <String, _CompiledLiveTarget>{};
+  final _ppCompiledCache = <String, _CompiledLiveTarget>{};
 
   _ppEmit(<String, Object?>{'ready': true});
 
@@ -885,8 +890,8 @@ $buildTargetCode
                   ? ruleName
                   : _ppDefaultRuleName;
           final cacheKey = '\${effectiveRule ?? ''}|\$optimized|\$labeledOnly';
-          final compiled = compiledCache.putIfAbsent(cacheKey, () {
-            final built = buildParser(effectiveRule);
+          final compiled = _ppCompiledCache.putIfAbsent(cacheKey, () {
+            final built = _ppBuildParser(effectiveRule);
             final label = _ppIsGrammarTarget &&
                     effectiveRule != null &&
                     effectiveRule.isNotEmpty
@@ -1425,7 +1430,7 @@ final class _LiveSession {
   final List<_MutableTrace> _rootTraces = [];
   final List<_MutableTrace> _traceStack = [];
   final List<String> _ruleStack = [];
-  final List<int?> _ruleStepIndexStack = [];
+  final List<int?> _stepIndexStack = [];
   final List<Map<String, Object?>> rawProgress = [];
   final List<Map<String, Object?>> debugSteps = [];
   final List<String> debugLabels = [];
@@ -1521,9 +1526,9 @@ final class _LiveSession {
       }
     }
 
-    final parentRuleStepIndex = _ruleStepIndexStack.isEmpty
+    final parentStepIndex = _stepIndexStack.isEmpty
         ? null
-        : _ruleStepIndexStack.last;
+        : _stepIndexStack.last;
 
     if (meta.isRule) {
       _ruleStack.add(meta.label);
@@ -1555,12 +1560,10 @@ final class _LiveSession {
         endPosition: startPos,
         position: startPos,
         outcome: 'pending',
-        parentIndex: parentRuleStepIndex,
+        parentIndex: parentStepIndex,
         visitCount: visitCount,
       );
-      if (meta.isRule) {
-        _ruleStepIndexStack.add(enterIndex);
-      }
+      _stepIndexStack.add(enterIndex);
     }
 
     try {
@@ -1608,7 +1611,7 @@ final class _LiveSession {
           endPosition: endPos,
           position: endPos,
           outcome: result is _pp.Success ? 'success' : 'failure',
-          parentIndex: parentRuleStepIndex,
+          parentIndex: parentStepIndex,
           visitCount: visitCount,
           durationMicros: durationUs,
           valuePreview: preview,
@@ -1620,6 +1623,9 @@ final class _LiveSession {
           'isSuccess': result is _pp.Success,
           'ruleLabel': meta.label,
         });
+        if (_stepIndexStack.isNotEmpty) {
+          _stepIndexStack.removeLast();
+        }
       }
 
       if (result is _pp.Failure && meta.isLeaf) {
@@ -1628,9 +1634,6 @@ final class _LiveSession {
 
       if (meta.isRule) {
         _ruleStack.removeLast();
-        if (_ruleStepIndexStack.isNotEmpty) {
-          _ruleStepIndexStack.removeLast();
-        }
       }
 
       return result;
@@ -1645,13 +1648,16 @@ final class _LiveSession {
           endPosition: lastPosition,
           position: lastPosition,
           outcome: 'aborted',
-          parentIndex: parentRuleStepIndex,
+          parentIndex: parentStepIndex,
           visitCount: visitCount,
           durationMicros: endMicros - startMicros,
           failureMessage: e is _StepBudgetExceeded
               ? null
               : _truncate(_safeToString(e), 120),
         );
+        if (_stepIndexStack.isNotEmpty) {
+          _stepIndexStack.removeLast();
+        }
       }
       if (acc != null && acc.activeDepth > 0) {
         acc.activeDepth--;
@@ -1661,9 +1667,6 @@ final class _LiveSession {
       }
       if (meta.isRule && _ruleStack.isNotEmpty) {
         _ruleStack.removeLast();
-      }
-      if (meta.isRule && _ruleStepIndexStack.isNotEmpty) {
-        _ruleStepIndexStack.removeLast();
       }
       rethrow;
     }

@@ -38,7 +38,7 @@ import {
   getDebugStepLabel,
   mapProgressXToStep,
   offsetToLineColumn,
-  reconstructDebugRuleStack,
+  reconstructDebugCallStack,
 } from './timeTravel';
 
 interface VsCodeApi {
@@ -2475,7 +2475,7 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
     dbgMetaEl.appendChild(btBadge);
   }
 
-  if (step.failureMessage) {
+  if (step.failureMessage && step.failureMessage !== stepLabel) {
     const failEl = document.createElement('span');
     failEl.className = 'pp-dbg-fail-text';
     failEl.textContent = step.failureMessage;
@@ -2499,49 +2499,87 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
   }
 
   dbgStackEl.replaceChildren();
-  const stackLabel = document.createElement('span');
-  stackLabel.className = 'pp-dbg-counter';
-  stackLabel.textContent = 'Stack:';
-  dbgStackEl.appendChild(stackLabel);
-
-  const appendStackFrame = (prodName: string, isTop: boolean): void => {
-    const frameSpan = lookupRuleSpanByName(prodName);
-    if (frameSpan) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `pp-dbg-frame pp-dbg-frame-btn${isTop ? ' pp-dbg-frame-top' : ''}`;
-      btn.textContent = prodName;
-      btn.title = `Open ${prodName} in code editor`;
-      btn.addEventListener('click', () => {
-        vscode.postMessage({ type: 'jumpToSpan', span: frameSpan });
-      });
-      dbgStackEl.appendChild(btn);
-    } else {
-      const frame = document.createElement('span');
-      frame.className = `pp-dbg-frame${isTop ? ' pp-dbg-frame-top' : ''}`;
-      frame.textContent = prodName;
-      dbgStackEl.appendChild(frame);
-    }
-  };
-
-  const ruleStack = reconstructDebugRuleStack(
-    r.debugSteps ?? [],
-    step.index,
-    labels,
-  );
-  if (ruleStack.length === 0) {
-    appendStackFrame(stepLabel, true);
-  } else {
-    ruleStack.forEach((prodName, idx) => {
-      if (idx > 0) {
-        const sep = document.createElement('span');
-        sep.className = 'pp-dbg-counter';
-        sep.textContent = '→';
-        dbgStackEl.appendChild(sep);
-      }
-      appendStackFrame(prodName, idx === ruleStack.length - 1);
-    });
+  const steps = r.debugSteps ?? [];
+  const callStack = reconstructDebugCallStack(steps, step.index, labels);
+  const callers = callStack.slice(0, -1).reverse();
+  if (callers.length === 0) {
+    dbgStackEl.hidden = true;
+    return;
   }
+  dbgStackEl.hidden = false;
+
+  const table = document.createElement('table');
+  table.className = 'pp-table';
+  const caption = document.createElement('caption');
+  caption.className = 'visually-hidden';
+  caption.textContent = 'Active parser call stack';
+  table.appendChild(caption);
+
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const [colLabel, colClass] of [
+    ['Parser', ''],
+    ['Input Position', ''],
+    ['', 'pp-actions-col'],
+  ] as const) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    if (colClass) th.className = colClass;
+    th.textContent = colLabel;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const frame of callers) {
+    const tr = document.createElement('tr');
+    const frameStep = steps[frame.stepIndex];
+    const frameSpan =
+      (frame.spanId !== undefined
+        ? (r.debugSpans ?? [])[frame.spanId]
+        : undefined) ?? lookupRuleSpanByName(frame.label);
+    const codeLoc = frameSpan
+      ? formatSourceLocation(frameSpan, currentFileLabels)
+      : null;
+
+    const tdLabel = document.createElement('td');
+    tdLabel.className = 'pp-mono';
+    tdLabel.textContent = frame.label;
+
+    const tdPos = document.createElement('td');
+    tdPos.className = 'pp-mono';
+    if (frameStep) {
+      const lc = offsetToLineColumn(latestInput, frameStep.startPosition);
+      const pos = formatInputPosition(
+        lc.line,
+        lc.column,
+        frameStep.startPosition,
+      );
+      tdPos.textContent = pos.text;
+      tdPos.title = pos.tooltip;
+    }
+
+    const tdActions = document.createElement('td');
+    tdActions.className = 'pp-actions-col';
+    tdActions.appendChild(
+      createRowActionIcons({
+        onDebug: () => setActiveDebugStep(frame.stepIndex),
+        debugTooltip: 'Open in debugger',
+        onOpenCode: frameSpan
+          ? () => vscode.postMessage({ type: 'jumpToSpan', span: frameSpan })
+          : undefined,
+        codeTooltip: codeLoc
+          ? `Open in code editor (${codeLoc.tooltip})`
+          : 'Open in code editor',
+      }),
+    );
+
+    tr.append(tdLabel, tdPos, tdActions);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  dbgStackEl.appendChild(table);
 }
 
 function syncActiveTraceHighlight(options: { scrollIntoView: boolean }): void {

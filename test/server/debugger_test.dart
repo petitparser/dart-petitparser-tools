@@ -234,6 +234,27 @@ void main() {
           ),
         ).isTrue;
 
+        // Live Mode with labeledOnly: false chains parentIndex through non-rule combinators too.
+        final liveDetailed = await service.runParser(
+          filePath: grammarFile,
+          grammarName: 'DebugGrammar',
+          input: '42?',
+          mode: 'live',
+          allowLive: true,
+          labeledOnly: false,
+          maxDebugSteps: 20000,
+        );
+        final detailedSteps = (liveDetailed['debugSteps'] as List)
+            .cast<Map<String, Object?>>();
+        check(
+          detailedSteps.any((s) {
+            final pIdx = s['parentIndex'] as int?;
+            return s['isRule'] == false &&
+                pIdx != null &&
+                detailedSteps[pIdx]['isRule'] == false;
+          }),
+        ).isTrue;
+
         // Live Mode respects maxDebugSteps cap!
         final liveCapped = await service.runParser(
           filePath: grammarFile,

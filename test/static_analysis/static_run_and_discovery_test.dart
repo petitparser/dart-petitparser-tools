@@ -342,6 +342,8 @@ class BacktrackGrammar extends GrammarDefinition {
       check(ok.debugSteps[wordEnters[0].parentIndex!].label).equals('branchA');
       check(ok.debugRuleStackAt(wordEnters[0].index))
           .deepEquals(['start', 'expr', 'branchA', 'word']);
+      check(ok.debugCallStackAt(wordEnters[0].index))
+          .deepEquals(['start', 'expr', 'branchA', 'word']);
       check(wordEnters[1].visitCount).equals(2);
       check(wordEnters[1].parentIndex)
           .isNotNull()
@@ -385,6 +387,32 @@ class BacktrackGrammar extends GrammarDefinition {
       check(disabled.debugStepsTruncated).isFalse;
     });
 
+    test('records parentIndex call stacks through non-rule combinators for standalone parsers', () {
+      final parser = seq2(letter(), digit().plus()).end();
+      final res = StaticRunner.compileParser(
+        parser,
+        targetLabel: 'standalone',
+        labeledOnly: false,
+      ).run('a12!');
+      check(res.isSuccess).isFalse;
+      final leafFail = res.debugSteps.firstWhere(
+        (s) =>
+            s.phase == RunDebugStepPhase.exit &&
+            s.outcome == RunDebugStepOutcome.failure &&
+            s.parentIndex != null,
+      );
+      check(res.debugRuleStackAt(leafFail.index)).isEmpty;
+      final callStack = res.debugCallStackAt(leafFail.index);
+      check(callStack.length).isGreaterThan(1);
+      check(callStack.last).equals(leafFail.label);
+      for (final step in res.debugSteps) {
+        if (step.parentIndex != null) {
+          check(step.parentIndex!).isGreaterOrEqual(0);
+          check(step.parentIndex!).isLessThan(step.index);
+        }
+      }
+    });
+
     test('evaluated grammars with .where/.map/.callCC/ExpressionBuilder are '
         '100% Isolate-sendable and report skippedActionKinds', () async {
       final units = await _resolveFiles(tempDir, {
@@ -419,6 +447,39 @@ class ActionGrammar extends GrammarDefinition {
       check(result.isFullMatch).isTrue;
       check(result.skippedActionKinds).contains('.where');
       check(result.skippedActionKinds).contains('.map');
+      check(result.skippedActionKinds).contains('ExpressionBuilder');
+      check(result.valuePreview).equals('(12, +, 34)');
+    });
+
+    test('Static Mode preserves ExpressionBuilder operator trees, precedence, '
+        'and wrappers as positional records', () async {
+      final units = await _resolveFiles(tempDir, {
+        'calc.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<num> buildParser() {
+  final builder = ExpressionBuilder<num>();
+  builder.primitive(digit().plus().flatten().trim().map(num.parse));
+  builder.wrapper(char('(').trim(), char(')').trim(), (_, v, _) => v);
+  builder.group().prefix(char('-').trim(), (_, a) => -a);
+  builder.group().left(char('*').trim(), (a, _, b) => a * b);
+  builder.group().left(char('+').trim(), (a, _, b) => a + b);
+  return builder.build().end();
+}
+''',
+      });
+
+      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
+      final standalone = eval.standaloneParsers.single;
+      final res = StaticRunner.runStandalone(
+        standalone,
+        '-(1 + 2 * 3)',
+        origins: eval.origins,
+      );
+      check(res.isSuccess).isTrue;
+      check(res.isFullMatch).isTrue;
+      check(res.skippedActionKinds).contains('ExpressionBuilder');
+      check(res.valuePreview).equals('(-, ((, (1, +, (2, *, 3)), )))');
     });
 
     test('handles empty input, CRLF/CR line/column tracking, EOF heatmap bounds, '

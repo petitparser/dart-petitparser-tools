@@ -957,6 +957,43 @@ class CustomBuildGrammar extends GrammarDefinition<String> {
       check(ebRes['isSuccess']).equals(true);
       check(ebRes['valuePreview']).equals('14');
 
+      // 6b. Top-level function named `buildParser()` (like example/calc.dart)
+      // must NOT be shadowed by generated runner or debug harness locals.
+      final calcFile = p.join(pkgDir.path, 'lib', 'calc_shadow.dart');
+      File(calcFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<num> buildParser() {
+  final builder = ExpressionBuilder<num>();
+  builder.primitive(digit().plus().flatten().trim().map(num.parse));
+  builder.group().left(char('*').trim(), (a, _, b) => a * b);
+  builder.group().left(char('+').trim(), (a, _, b) => a + b);
+  return builder.build().end();
+}
+''');
+      final calcLive = await service.runParser(
+        filePath: calcFile,
+        parserName: 'buildParser',
+        input: '1 + 2 * 3',
+        mode: 'live',
+        allowLive: true,
+      );
+      check(calcLive['isSuccess']).equals(true);
+      check(calcLive['valuePreview']).equals('7');
+      final calcHarness = await service.prepareDebugHarness(
+        filePath: calcFile,
+        parserName: 'buildParser',
+        input: '1 + 2 * 3',
+        allowLive: true,
+      );
+      check(calcHarness['eligible']).equals(true);
+      final calcDebugProc = await Process.run(Platform.resolvedExecutable, [
+        '--packages=${calcHarness['packageConfigPath']}',
+        calcHarness['scriptPath'] as String,
+      ], workingDirectory: calcHarness['workingDirectory'] as String);
+      check(calcDebugProc.exitCode).equals(0);
+      check(calcDebugProc.stdout as String).contains('Value (int): 7');
+
       // 7. GenericBoxGrammar<int>() executes via factoryExpression.
       final richFile = p.join(pkgDir.path, 'lib', 'rich_grammar.dart');
       final genRes = await service.runParser(
