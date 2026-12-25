@@ -12,3 +12,8 @@ updates:
     directory: "/vscode"
     schedule:
       interval: "weekly"
+    ignore:
+      - dependency-name: "@types/node"
+        versions: [">= 23.0.0"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
