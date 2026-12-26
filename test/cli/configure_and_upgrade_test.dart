@@ -737,5 +737,89 @@ plugins:
         ),
       ).throws<PubDevLookupException>();
     });
+
+    test('OptionsPatcher handles recommended preset and clearAll across '
+        'existing map/comment configurations', () {
+      // 1. enablePlugin(recommended: true) on an existing path-sourced plugin
+      // without diagnostics adds all recommended lint rules.
+      const pathOnly = '''
+plugins:
+  petitparser_tools:
+    path: ../petitparser_tools
+''';
+      final recFromPath = OptionsPatcher.enablePlugin(
+        pathOnly,
+        recommended: true,
+      );
+      check(recFromPath.changed).isTrue;
+      check(recFromPath.updatedContent).contains('diagnostics:');
+      check(recFromPath.updatedContent)
+          .contains('avoid_single_char_string: true');
+
+      // 2. enablePlugin(recommended: true) on an existing map with inner
+      // comments preserves comments while appending missing recommended rules.
+      const mapWithComments = '''
+plugins:
+  petitparser_tools:
+    version: ^0.1.0
+    diagnostics:
+      # keep this comment
+      duplicate_parser: true
+''';
+      final recWithComments = OptionsPatcher.enablePlugin(
+        mapWithComments,
+        recommended: true,
+      );
+      check(recWithComments.changed).isTrue;
+      check(recWithComments.updatedContent).contains('# keep this comment');
+      check(recWithComments.updatedContent).contains('duplicate_parser: true');
+      check(recWithComments.updatedContent)
+          .contains('prefer_typed_sequence: true');
+
+      // Re-running recommended when all rules are already present is a no-op.
+      final recIdempotent = OptionsPatcher.enablePlugin(
+        recWithComments.updatedContent,
+        recommended: true,
+      );
+      check(recIdempotent.changed).isFalse;
+
+      // 3. configureDiagnostics(clearAll: true) on unconfigured file enables
+      // plugin; on map with path source removes diagnostics cleanly.
+      final initOnClear = OptionsPatcher.configureDiagnostics(
+        '',
+        const {},
+        clearAll: true,
+      );
+      check(initOnClear.changed).isTrue;
+      check(initOnClear.updatedContent).contains('petitparser_tools: ^0.1.0');
+
+      final clearedPath = OptionsPatcher.configureDiagnostics(
+        recFromPath.updatedContent,
+        const {},
+        clearAll: true,
+      );
+      check(clearedPath.changed).isTrue;
+      check(clearedPath.updatedContent.contains('diagnostics:')).isFalse;
+
+      // 4. configureDiagnostics with inner comments removes a key without
+      // dropping sibling comments.
+      final removedCommented = OptionsPatcher.configureDiagnostics(
+        mapWithComments,
+        {'duplicate_parser': null, 'nested_choice': true},
+      );
+      check(removedCommented.changed).isTrue;
+      check(removedCommented.updatedContent).contains('# keep this comment');
+      check(removedCommented.updatedContent).contains('nested_choice: true');
+      check(removedCommented.updatedContent.contains('duplicate_parser:'))
+          .isFalse;
+
+      // 5. configureDiagnostics with empty updates on an already-configured
+      // file is a no-op.
+      final noOp = OptionsPatcher.configureDiagnostics(
+        'plugins:\n  petitparser_tools: ^0.1.0\n',
+        const {},
+      );
+      check(noOp.changed).isFalse;
+    });
   });
 }

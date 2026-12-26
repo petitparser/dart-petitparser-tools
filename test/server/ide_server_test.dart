@@ -679,6 +679,108 @@ mixin PartMixin on GrammarDefinition {
       }) as Map<String, Object?>;
       check(run['isSuccess']).equals(true);
 
+      // Run a standalone top-level parser via workerPool.runStandalone.
+      final standalonePath = p.normalize(
+        p.absolute(p.join(pkgDir.path, 'lib', 'standalone_only.dart')),
+      );
+      File(standalonePath).writeAsStringSync('''
+import 'package:petitparser/petitparser.dart';
+
+final wordPair = seq2(letter().plusString(), char('-'), ).flatten();
+final greeting = (string('hi') & char(' ') & letter().plusString()).flatten();
+''');
+      final standaloneRun = await client.sendRequest('petitparser/run', {
+        'filePath': standalonePath,
+        'parserName': 'greeting',
+        'input': 'hi world',
+      }) as Map<String, Object?>;
+      check(standaloneRun['isSuccess']).equals(true);
+      check(standaloneRun['isFullMatch']).equals(true);
+      check(standaloneRun['targetLabel']).equals('greeting');
+
+      // Default standalone selection when file has no GrammarDefinition.
+      final standaloneDefault = await client.sendRequest('petitparser/run', {
+        'filePath': standalonePath,
+        'input': 'abc-',
+      }) as Map<String, Object?>;
+      check(standaloneDefault['isSuccess']).equals(true);
+
+      // petitparser/importGrammar via inline sources + modelJson + staticAnalysis.
+      final imported = await client.sendRequest('petitparser/importGrammar', {
+        'format': 'abnf',
+        'sources': [
+          {'name': 'pair.abnf', 'content': 'pair = 1*ALPHA "=" 1*DIGIT\r\n'},
+        ],
+        'className': 'PairGrammar',
+        'includeDartCode': true,
+        'includeModelJson': true,
+        'runStaticAnalysis': true,
+      }) as Map<String, Object?>;
+      check(imported['ok']).equals(true);
+      check(imported['className']).equals('PairGrammar');
+      check(imported['dartCode'] as String).contains('class PairGrammar');
+      check(imported['modelJson']).isA<Map<String, Object?>>();
+      check(imported['staticAnalysis']).isA<List<Object?>>();
+
+      // petitparser/importGrammar via filePaths + searchPaths.
+      final gramDir = Directory(p.join(pkgDir.path, 'grammars'))..createSync();
+      final g4File = File(p.join(gramDir.path, 'Tiny.g4'))
+        ..writeAsStringSync('''
+grammar Tiny;
+start: ID EOF;
+ID: [a-z]+;
+''');
+      final importedFile = await client.sendRequest(
+        'petitparser/importGrammar',
+        {
+          'filePaths': [g4File.path],
+          'searchPaths': [gramDir.path],
+        },
+      ) as Map<String, Object?>;
+      check(importedFile['ok']).equals(true);
+      check(importedFile['format']).equals('antlr');
+
+      // Validate invalid param rejection for _optStringMap / _optStringList / _optSourceList.
+      await check(
+        client.sendRequest('petitparser/checkLiveEligibility', {
+          'filePath': grammarPath,
+          'factories': 'not-a-map',
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/checkLiveEligibility', {
+          'filePath': grammarPath,
+          'factories': {'k': 123},
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/importGrammar', {
+          'filePaths': 'not-a-list',
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/importGrammar', {
+          'filePaths': [42],
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/importGrammar', {
+          'sources': 'not-a-list',
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/importGrammar', {
+          'sources': ['not-an-object'],
+        }),
+      ).throws<rpc.RpcException>();
+      await check(
+        client.sendRequest('petitparser/importGrammar', {
+          'sources': [
+            {'name': 'missing_content.abnf'},
+          ],
+        }),
+      ).throws<rpc.RpcException>();
+
       final discovered = await client.sendRequest(
         'petitparser/discoverParsers',
         {'directoryPath': pkgDir.path},
