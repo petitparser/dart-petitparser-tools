@@ -132,46 +132,6 @@ export function formatInputPosition(
 }
 
 /**
- * Formats a 1-based input range clearly (`line 1, col 1–5`,
- * `line 1, col 3 – line 2, col 4`, or `line 1, col 3` when zero-width), with
- * exact offsets and character count in the hover tooltip.
- */
-export function formatInputRange(
-  startLine: number,
-  startColumn: number,
-  endLine: number,
-  endColumn: number,
-  startOffset?: number,
-  endOffset?: number,
-): FormattedLocation {
-  const sLine = Math.max(1, startLine);
-  const sCol = Math.max(1, startColumn);
-  const eLine = Math.max(1, endLine);
-  const eCol = Math.max(1, endColumn);
-
-  let text: string;
-  if (sLine === eLine && sCol === eCol) {
-    text = `line ${sLine}, col ${sCol}`;
-  } else if (sLine === eLine) {
-    text = `line ${sLine}, col ${sCol}–${eCol}`;
-  } else {
-    text = `line ${sLine}, col ${sCol} – line ${eLine}, col ${eCol}`;
-  }
-
-  let tooltip: string;
-  if (startOffset !== undefined && endOffset !== undefined) {
-    const spanLen = Math.max(0, endOffset - startOffset);
-    tooltip =
-      startOffset === endOffset
-        ? `Input offset ${startOffset} (line ${sLine}, column ${sCol})`
-        : `Input offsets ${startOffset}..${endOffset} (${spanLen} ${spanLen === 1 ? 'char' : 'chars'})`;
-  } else {
-    tooltip = `Input ${text}`;
-  }
-  return { text, tooltip };
-}
-
-/**
  * Formats a compact 1-based input range as `$line:$col` (when zero-width),
  * `$line:$startCol–$endCol` (same line), or `$startLine:$startCol–$endLine:$endCol`
  * (multi-line), with exact offsets and full line/column details in the tooltip.

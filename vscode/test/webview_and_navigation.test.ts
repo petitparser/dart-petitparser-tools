@@ -63,7 +63,6 @@ import {
   extractFileBasename,
   formatCompactInputRange,
   formatInputPosition,
-  formatInputRange,
   formatMicros,
   formatParserStack,
   formatSourceLocation,
@@ -90,7 +89,6 @@ import {
   mapProgressXToStep,
   offsetToLineColumn,
   reconstructDebugCallStack,
-  reconstructDebugRuleStack,
 } from '../src/webview/timeTravel';
 import {
   buildWebviewCsp,
@@ -979,28 +977,28 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     },
   ];
 
-  it('reconstructs rule stacks and resolves interned labels safely', () => {
+  it('reconstructs call stacks and resolves interned labels safely', () => {
     assert.equal(getDebugStepLabel(sampleSteps[0], sampleLabels), 'start');
     assert.equal(getDebugStepRuleName(sampleSteps[0], sampleLabels), 'start');
     assert.equal(getDebugStepTopRule(sampleSteps, 2, sampleLabels), 'word');
     assert.deepEqual(
-      reconstructDebugRuleStack(sampleSteps, 0, sampleLabels),
+      reconstructDebugCallStack(sampleSteps, 0, sampleLabels).map((f) => f.label),
       ['start'],
     );
     assert.deepEqual(
-      reconstructDebugRuleStack(sampleSteps, 3, sampleLabels),
+      reconstructDebugCallStack(sampleSteps, 3, sampleLabels).map((f) => f.label),
       ['start', 'branchA', 'word'],
     );
     assert.deepEqual(
-      reconstructDebugRuleStack(sampleSteps, 6, sampleLabels),
+      reconstructDebugCallStack(sampleSteps, 6, sampleLabels).map((f) => f.label),
       ['start', 'branchB', 'word'],
     );
     assert.deepEqual(
-      reconstructDebugRuleStack(sampleSteps, 9, sampleLabels),
+      reconstructDebugCallStack(sampleSteps, 9, sampleLabels).map((f) => f.label),
       ['start'],
     );
 
-    // Non-rule leaf inherits enclosing rule stack without appending leaf label.
+    // Non-rule leaf inherits enclosing top rule while keeping full call stack.
     const leafSteps: RunDebugStepPayload[] = [
       ...sampleSteps,
       {
@@ -1020,7 +1018,9 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     assert.equal(getDebugStepRuleName(leafSteps[10], sampleLabels), undefined);
     assert.equal(getDebugStepTopRule(leafSteps, 10, sampleLabels), 'word');
     assert.deepEqual(
-      reconstructDebugRuleStack(leafSteps, 10, sampleLabels),
+      reconstructDebugCallStack(leafSteps, 10, sampleLabels)
+        .filter((f) => f.isRule)
+        .map((f) => f.label),
       ['start', 'branchB', 'word'],
     );
 
@@ -1028,12 +1028,12 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
     const cyclic: RunDebugStepPayload[] = [
       { ...sampleSteps[0], parentIndex: 0 },
     ];
-    assert.deepEqual(reconstructDebugRuleStack(cyclic, 0, sampleLabels), [
-      'start',
-      'start',
-    ]);
+    assert.deepEqual(
+      reconstructDebugCallStack(cyclic, 0, sampleLabels).map((f) => f.label),
+      ['start', 'start'],
+    );
 
-    // Full call stack preserves non-rule combinators while rule stack/topRule skip them.
+    // Full call stack preserves non-rule combinators while topRule skips them.
     const combinatorLabels = ['start', 'seq', 'plus', 'digit expected'];
     const combinatorSteps: RunDebugStepPayload[] = [
       {
@@ -1096,10 +1096,6 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       ),
       ['start', 'seq', 'plus', 'digit expected'],
     );
-    assert.deepEqual(
-      reconstructDebugRuleStack(combinatorSteps, 3, combinatorLabels),
-      ['start'],
-    );
     assert.equal(getDebugStepTopRule(combinatorSteps, 3, combinatorLabels), 'start');
 
     // Standalone parser with zero rule frames still yields full combinator call stack.
@@ -1109,10 +1105,6 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
         (f) => f.label,
       ),
       ['start', 'seq', 'plus', 'digit expected'],
-    );
-    assert.deepEqual(
-      reconstructDebugRuleStack(standaloneSteps, 3, combinatorLabels),
-      [],
     );
     assert.equal(
       getDebugStepTopRule(standaloneSteps, 3, combinatorLabels),
@@ -1242,7 +1234,9 @@ describe('Level 1 Time-Travel Debugger navigation & synchronized input rendering
       findStepIndexForDiagnose(sampleSteps, sampleLabels, {
         position: 5,
         parserLabel: getDebugStepLabel(sampleSteps[4], sampleLabels),
-        ruleStack: reconstructDebugRuleStack(sampleSteps, 4, sampleLabels),
+        ruleStack: reconstructDebugCallStack(sampleSteps, 4, sampleLabels)
+          .filter((f) => f.isRule)
+          .map((f) => f.label),
       }),
       4,
     );
@@ -1767,11 +1761,6 @@ describe('Run location formatting, sortable table helpers, and package.json edit
       ).text,
       'sql/grammar.dart:15',
     );
-
-    // Input ranges format clearly for single-line, multi-line, and zero-width spans
-    assert.equal(formatInputRange(1, 1, 1, 6, 0, 5).text, 'line 1, col 1–6');
-    assert.equal(formatInputRange(1, 3, 2, 4, 2, 12).text, 'line 1, col 3 – line 2, col 4');
-    assert.equal(formatInputRange(2, 5, 2, 5, 10, 10).text, 'line 2, col 5');
 
     // Compact input ranges ($a:$b) and middle-ellipsized production stacks
     assert.equal(formatCompactInputRange(2, 5, 2, 5, 10, 10).text, '2:5');
@@ -3327,7 +3316,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(liveNotice.hidden, true);
   });
 
-  it('dist/webview/run.js migrates persisted legacy progress tab to debug tab', () => {
+  it('dist/webview/run.js falls back to result tab for unknown persisted tabs', () => {
     const html = buildRunHtml({
       cspSource: 'https://vscode-webview.local',
       nonce: 'n1b',
@@ -3336,10 +3325,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const env = bootWebviewBundle({
       html,
       bundlePath: path.join(distWebviewDir, 'run.js'),
-      persistedState: { tab: 'progress', history: [] },
+      persistedState: { tab: 'unknown' },
     });
-    assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
-    assert.equal(env.byId.get('run-panel-debug')?.hidden, false);
+    assert.equal(env.byId.get('run-tab-result')?.getAttribute('aria-selected'), 'true');
+    assert.equal(env.byId.get('run-panel-result')?.hidden, false);
   });
 
   it('dist/webview/railroad.js removes header and footer, defaults zoom to 100%, and handles resetZoom', () => {

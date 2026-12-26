@@ -177,35 +177,6 @@ export function getDebugStepTopRule(
 }
 
 /**
- * Reconstructs the active parser rule stack at `stepIndex` by walking
- * `parentIndex` links from root to leaf and keeping only rule frames.
- */
-export function reconstructDebugRuleStack(
-  steps: readonly RunDebugStepPayload[],
-  stepIndex: number,
-  labels: readonly string[],
-): string[] {
-  if (stepIndex < 0 || stepIndex >= steps.length) return [];
-  const step = steps[stepIndex];
-  const stack: string[] = [];
-  let cur = step.parentIndex;
-  while (cur !== undefined && cur >= 0 && cur < steps.length) {
-    const parent = steps[cur];
-    if (parent.isRule) {
-      stack.push(getDebugStepLabel(parent, labels));
-    }
-    const next = parent.parentIndex;
-    if (next === undefined || next >= cur) break;
-    cur = next;
-  }
-  stack.reverse();
-  if (step.isRule) {
-    stack.push(getDebugStepLabel(step, labels));
-  }
-  return stack;
-}
-
-/**
  * Reconstructs the full tracked call stack at `stepIndex` by walking
  * `parentIndex` links from root to leaf (including non-rule combinators).
  */

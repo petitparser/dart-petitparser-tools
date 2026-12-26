@@ -68,10 +68,8 @@ export function deriveDefaultExampleLabel(
  * Normalizes a `petitparser.run.examples` setting object into a clean
  * target-key -> `{ label: input }` map.
  *
- * Accepts both the canonical `{ [label]: input }` object format and legacy
- * `string[]` (or `{ label, input }[]`) arrays. Example input values are NOT
- * trimmed because leading/trailing whitespace and newlines can be significant
- * parser inputs.
+ * Example input values are NOT trimmed because leading/trailing whitespace and
+ * newlines can be significant parser inputs.
  */
 export function sanitizeRunExamples(raw: unknown): RunExamplesMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -80,41 +78,20 @@ export function sanitizeRunExamples(raw: unknown): RunExamplesMap {
   const clean: RunExamplesMap = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const trimmedKey = key.trim();
-    if (!trimmedKey || !value || typeof value !== 'object') continue;
+    if (!trimmedKey || !value || typeof value !== 'object' || Array.isArray(value)) {
+      continue;
+    }
 
     const entries: Record<string, string> = {};
-    if (Array.isArray(value)) {
-      const seenInputs = new Set<string>();
-      const usedLabels: string[] = [];
-      for (const item of value) {
-        if (typeof item === 'string') {
-          if (item.length === 0 || seenInputs.has(item)) continue;
-          seenInputs.add(item);
-          const label = deriveDefaultExampleLabel(item, usedLabels);
-          usedLabels.push(label);
-          entries[label] = item;
-        } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-          const obj = item as Record<string, unknown>;
-          const rawLabel = typeof obj.label === 'string' ? obj.label.trim() : '';
-          const rawInput = typeof obj.input === 'string' ? obj.input : '';
-          if (!rawLabel || rawInput.length === 0) continue;
-          if (!Object.prototype.hasOwnProperty.call(entries, rawLabel)) {
-            usedLabels.push(rawLabel);
-            entries[rawLabel] = rawInput;
-          }
-        }
+    for (const [rawLabel, rawInput] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      const label = rawLabel.trim();
+      if (!label || typeof rawInput !== 'string' || rawInput.length === 0) {
+        continue;
       }
-    } else {
-      for (const [rawLabel, rawInput] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
-        const label = rawLabel.trim();
-        if (!label || typeof rawInput !== 'string' || rawInput.length === 0) {
-          continue;
-        }
-        if (!Object.prototype.hasOwnProperty.call(entries, label)) {
-          entries[label] = rawInput;
-        }
+      if (!Object.prototype.hasOwnProperty.call(entries, label)) {
+        entries[label] = rawInput;
       }
     }
 

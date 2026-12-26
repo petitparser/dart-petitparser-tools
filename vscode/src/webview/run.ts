@@ -77,7 +77,6 @@ const LIVE_MODE_BASE_TOOLTIP =
   "Compile and execute your project's real Dart parser, including .map()/.where() actions and dynamic / custom parsers (requires a trusted workspace)";
 
 function normalizePersistedTab(value: unknown): RunTab {
-  if (value === 'progress') return 'debug';
   if (typeof value === 'string' && VALID_RUN_TABS.has(value as RunTab)) {
     return value as RunTab;
   }

@@ -8,7 +8,6 @@ import {
   addIncludeToNested,
   addVsCodeRecommendation,
   ANALYZER_LINT_RULES,
-  ANALYZER_WARNING_RULES,
   compareSemver,
   configureDiagnostics,
   CRITICAL_WARNING_RULES,
@@ -229,8 +228,6 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
       assert.equal(inspected.diagnostics[rule], true);
     }
 
-    const warningCodes = ANALYZER_WARNING_RULES.map((r) => r.code);
-    assert.deepEqual(warningCodes, [...warningCodes].sort());
     const lintCodes = ANALYZER_LINT_RULES.map((r) => r.code);
     assert.deepEqual(lintCodes, [...lintCodes].sort());
     assert.deepEqual(CRITICAL_WARNING_RULES, [...CRITICAL_WARNING_RULES].sort());

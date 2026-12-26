@@ -24,25 +24,6 @@ export interface AnalyzerRuleDescriptor {
   readonly summary: string;
 }
 
-export const ANALYZER_WARNING_RULES: readonly AnalyzerRuleDescriptor[] = [
-  { code: 'direct_call_in_grammar', kind: 'warning', summary: 'Direct parser call instead of ref0..ref9' },
-  { code: 'expression_builder_misuse', kind: 'warning', summary: 'Incomplete or unbuilt ExpressionBuilder' },
-  { code: 'invalid_pattern', kind: 'warning', summary: 'Invalid or reversed character pattern() range' },
-  { code: 'invalid_pick_or_permute_index', kind: 'warning', summary: 'Out-of-bounds pick()/permute() index' },
-  { code: 'invalid_repeat_bounds', kind: 'warning', summary: 'Invalid repeat()/times() min/max bounds' },
-  { code: 'left_recursion', kind: 'warning', summary: 'Direct or indirect left-recursion cycle' },
-  { code: 'nullable_limit', kind: 'warning', summary: 'lazy()/greedy() limit parser can match empty input' },
-  { code: 'nullable_lookahead', kind: 'warning', summary: 'and()/not() over a nullable parser' },
-  { code: 'nullable_repeater', kind: 'warning', summary: 'Repeater/trim over nullable parser (infinite loop)' },
-  { code: 'repeated_choice', kind: 'warning', summary: 'Duplicate identical branches in a choice' },
-  { code: 'shadowed_choice', kind: 'warning', summary: 'Earlier choice branch subsumes a later branch' },
-  { code: 'unnecessary_resolvable', kind: 'warning', summary: 'Unresolved ResolvableParser outside build()' },
-  { code: 'unreachable_choice', kind: 'warning', summary: 'Dead branch following a nullable choice alternative' },
-  { code: 'unreachable_optional', kind: 'warning', summary: 'optional() wrapping an already-nullable parser' },
-  { code: 'unresolved_settable', kind: 'warning', summary: 'undefined() parser whose set() is never called' },
-  { code: 'unused_parser', kind: 'warning', summary: 'Parser unreachable from start()' },
-];
-
 export const ANALYZER_LINT_RULES: readonly AnalyzerRuleDescriptor[] = [
   { code: 'avoid_dynamic_parser_type', kind: 'lint', recommended: true, summary: 'Avoid raw Parser / Parser<dynamic> return types' },
   { code: 'avoid_single_char_string', kind: 'lint', recommended: true, summary: 'Use char() instead of single-character string()' },

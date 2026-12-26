@@ -2,8 +2,6 @@ import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
 export const RPC_ERROR_CANCELLED = -32800;
-export const RPC_ERROR_TIMEOUT = -32001;
-export const RPC_ERROR_INVALID_PARAMS = -32602;
 
 export class JsonRpcError extends Error {
   constructor(

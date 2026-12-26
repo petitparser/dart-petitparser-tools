@@ -732,20 +732,10 @@
           "type": "object",
           "default": {},
           "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            ]
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           },
           "description": "Saved labelled example inputs per parser target (e.g. \"lib/grammar.dart#MyGrammar\": { \"Simple\": \"1 + 2\" }). The first example for a parser loads automatically when opened in the Run panel."
         },

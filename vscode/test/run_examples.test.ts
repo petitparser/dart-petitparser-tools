@@ -34,7 +34,7 @@ describe('runExamples', () => {
     );
   });
 
-  it('sanitizes object maps and legacy arrays without trimming parser-significant whitespace', () => {
+  it('sanitizes object maps without trimming parser-significant whitespace', () => {
     assert.deepEqual(sanitizeRunExamples(null), {});
     assert.deepEqual(sanitizeRunExamples([]), {});
     assert.deepEqual(sanitizeRunExamples('invalid'), {});
@@ -47,12 +47,7 @@ describe('runExamples', () => {
         Empty: '',
         NonStr: 42,
       },
-      'lib/legacy.dart#L': ['1 + 2', '1 + 2', '', 99, '3 * 4'],
-      'lib/obj_arr.dart#O': [
-        { label: ' First ', input: 'a' },
-        { label: '', input: 'b' },
-        { label: 'Empty', input: '' },
-      ],
+      'lib/array_ignored.dart#L': ['1 + 2', '3 * 4'],
       '   ': { Ignored: 'x' },
       'lib/empty.dart#E': {},
       'lib/not_obj.dart#N': 'oops',
@@ -60,8 +55,6 @@ describe('runExamples', () => {
 
     assert.deepEqual(clean, {
       'lib/a.dart#G': { Indented: '  indented\n  line\n' },
-      'lib/legacy.dart#L': { '1 + 2': '1 + 2', '3 * 4': '3 * 4' },
-      'lib/obj_arr.dart#O': { First: 'a' },
     });
   });
 
