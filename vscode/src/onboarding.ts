@@ -481,7 +481,7 @@ export class OnboardingManager {
       const sdk = await this.serverClient.getDartSdk();
       if (sdk.version && compareSemver(sdk.version, MIN_DART_SDK) < 0) {
         void vscode.window.showErrorMessage(
-          `PetitParser Analyzer Plugin requires Dart >= ${MIN_DART_SDK.join('.')} (Flutter >= 3.38.0), but detected Dart ${sdk.version.join('.')}.`,
+          `PetitParser Analyzer Plugin requires Dart >= ${MIN_DART_SDK.join('.')}, but detected Dart ${sdk.version.join('.')}.`,
         );
         return false;
       }
