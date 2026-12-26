@@ -1039,8 +1039,8 @@ table.pp-table.pp-parser-table td.pp-parser-col {
 <header class="pp-run-header">
   <div class="pp-run-header-group">
     <div class="pp-mode-switch" role="radiogroup" aria-label="Execution mode">
-      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and custom parsers)">Static</button>
-      <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)">Live</button>
+      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic / custom parsers)">Static</button>
+      <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Compile and execute your project's real Dart parser, including .map()/.where() actions and dynamic / custom parsers (requires a trusted workspace)">Live</button>
     </div>
     <span id="run-mode-badge" class="pp-badge" hidden></span>
     <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Filter Debug, Trace, Profile, and Backtrack to named/labeled parsers only; turn off to inspect every combinator">

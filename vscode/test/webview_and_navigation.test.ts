@@ -2925,7 +2925,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const staticNotice = env.byId.get('run-live-notice')!;
     assert.equal(staticNotice.hidden, false);
     assert.ok(staticNotice.textContent.includes('Static mode may be inaccurate'));
-    assert.ok(staticNotice.textContent.includes('custom parser'));
+    assert.ok(staticNotice.textContent.includes('dynamic / custom parser'));
     const switchBtn = staticNotice.querySelectorAll('button')[0];
     assert.ok(switchBtn !== undefined);
     assert.equal(switchBtn.textContent, 'Switch to Live');
@@ -3076,7 +3076,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       },
     });
     assert.equal(staticNotice.hidden, false);
-    assert.ok(staticNotice.textContent.includes('custom parsers ('));
+    assert.ok(staticNotice.textContent.includes('dynamic / custom parsers ('));
     assert.ok(staticNotice.textContent.includes('+2 more'));
     const refBtn = staticNotice.querySelector('.pp-link-btn');
     assert.ok(refBtn !== null);

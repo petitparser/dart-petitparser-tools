@@ -72,9 +72,9 @@ const VALID_RUN_TABS = new Set<RunTab>([
 ]);
 
 const STATIC_MODE_BASE_TOOLTIP =
-  'Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and custom parsers)';
+  'Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic / custom parsers)';
 const LIVE_MODE_BASE_TOOLTIP =
-  "Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)";
+  "Compile and execute your project's real Dart parser, including .map()/.where() actions and dynamic / custom parsers (requires a trusted workspace)";
 
 function normalizePersistedTab(value: unknown): RunTab {
   if (value === 'progress') return 'debug';
@@ -611,7 +611,7 @@ function updateModeUi(
   const staticNotes: string[] = [];
   if (options.hasOpaque) {
     staticNotes.push(
-      'Current target contains custom parser(s) that cannot execute statically.',
+      'Current target contains dynamic / custom parser(s) that cannot execute statically.',
     );
   }
   if (options.skippedActionKinds && options.skippedActionKinds.length > 0) {
@@ -675,7 +675,9 @@ function buildStaticLimitationNotice(
 
 function limitationNoun(lim: RunStaticLimitationPayload): string {
   if (lim.kind === 'custom') {
-    return lim.count === 1 ? 'custom parser' : 'custom parsers';
+    return lim.count === 1
+      ? 'dynamic / custom parser'
+      : 'dynamic / custom parsers';
   }
   if (lim.kind === '.where') {
     return lim.count === 1 ? '.where() predicate' : '.where() predicates';
