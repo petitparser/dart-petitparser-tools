@@ -89,33 +89,16 @@ class FlattenNestedChoice extends ResolvedCorrectionProducer {
             parentCall.realTarget != innerBranch) {
           // Edit only this `.or(innerBranch)` call so multiple nested choices
           // in the same `.or(...)` chain never produce overlapping edits under
-          // `acrossSingleFile`.
+          // `acrossSingleFile`. (A slot-0 receiver with a compatible
+          // `failureJoiner` is already flattened at runtime by `ChoiceParser.or`.)
           final rest = innerBranchTexts
               .skip(1)
               .map((b) => '.or($b$joinerSuffix)')
               .join();
           await builder.addDartFileEdit(file, (builder) {
             builder.addSimpleReplacement(
-              range.startEnd(innerBranch, parentCall),
-              '${innerBranchTexts.first}$joinerSuffix)$rest',
-            );
-          });
-        } else {
-          // `innerBranch` is the receiver at slot 0 of the `.or(...)` chain.
-          final firstFormatted = ChoiceAstHelpers.formatBranchForSlot(
-            innerChoice.branches.first,
-            innerBranchTexts.first,
-            kind: ChoiceSyntaxKind.orChain,
-            targetSlotIndex: 0,
-          );
-          final rest = innerBranchTexts
-              .skip(1)
-              .map((b) => '.or($b$joinerSuffix)')
-              .join();
-          await builder.addDartFileEdit(file, (builder) {
-            builder.addSimpleReplacement(
-              range.node(innerBranch),
-              '$firstFormatted$rest',
+              range.node(parentCall.argumentList),
+              '(${innerBranchTexts.first}$joinerSuffix)$rest',
             );
           });
         }

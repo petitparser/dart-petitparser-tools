@@ -184,29 +184,34 @@ class MergeCharacterChoiceBranches extends ResolvedCorrectionProducer {
               mergedCall,
             );
           case ChoiceSyntaxKind.pipeChain:
-            final parts = <String>[
-              for (var i = 0; i < startIdx; i++)
-                utils.getNodeText(choice.branches[i]),
-              mergedCall,
-              for (var i = endIdx + 1; i < choice.branches.length; i++)
-                utils.getNodeText(choice.branches[i]),
-            ];
+            // Replace only the contiguous branch slice so multiple mergeable
+            // runs in the same `|` chain never produce overlapping edits under
+            // `acrossSingleFile`.
             builder.addSimpleReplacement(
-              range.node(choice.rootExpression),
-              parts.join(' | '),
+              range.startEnd(
+                choice.branches[startIdx],
+                choice.branches[endIdx],
+              ),
+              mergedCall,
             );
           case ChoiceSyntaxKind.orChain:
-            final parts = <String>[
-              for (var i = 0; i < startIdx; i++)
-                utils.getNodeText(choice.branches[i]),
-              mergedCall,
-              for (var i = endIdx + 1; i < choice.branches.length; i++)
-                utils.getNodeText(choice.branches[i]),
-            ];
-            builder.addSimpleReplacement(
-              range.node(choice.rootExpression),
-              parts.reduce((a, b) => '$a.or($b)'),
-            );
+            final endCall = choice.branches[endIdx].parent?.parent;
+            if (endCall is MethodInvocation &&
+                endCall.methodName.name == 'or') {
+              // Replace only the affected `.or(...)` segment so multiple runs
+              // in the same chain never overlap under `acrossSingleFile`.
+              if (startIdx == 0) {
+                builder.addSimpleReplacement(
+                  range.startEnd(choice.branches.first, endCall),
+                  mergedCall,
+                );
+              } else {
+                builder.addSimpleReplacement(
+                  range.startEnd(choice.branches[startIdx], endCall),
+                  '$mergedCall)',
+                );
+              }
+            }
         }
       }
     });

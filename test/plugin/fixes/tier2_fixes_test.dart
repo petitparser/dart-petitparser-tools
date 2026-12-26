@@ -369,6 +369,40 @@ import 'package:petitparser/petitparser.dart';
 final p = string('aa').or(string('bb')).or(string('cc')).or(string('dd')).or(string('ee'));
 ''',
         );
+
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('aa').or(
+  [string('bb'), string('cc')].toChoiceParser(failureJoiner: selectFarthest),
+  failureJoiner: selectFarthest,
+);
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('aa').or(string('bb'), failureJoiner: selectFarthest).or(string('cc'), failureJoiner: selectFarthest);
+''',
+        );
+
+        // Named `failureJoiner:` before the positional argument must not emit
+        // a duplicate named argument.
+        await t.assertHasFix(
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('aa').or(
+  failureJoiner: selectFarthest,
+  [string('bb'), string('cc')].toChoiceParser(failureJoiner: selectFarthest),
+);
+''',
+          r'''
+import 'package:petitparser/petitparser.dart';
+
+final p = string('aa').or(string('bb'), failureJoiner: selectFarthest).or(string('cc'), failureJoiner: selectFarthest);
+''',
+        );
       });
     },
   );
@@ -416,12 +450,20 @@ import 'package:petitparser/petitparser.dart';
 
 final p1 = char('+') | char('-');
 final p2 = [char('a'), char('b'), string('cd'), char('x'), char('y')].toChoiceParser();
+final p3 = char('a') | char('b') | string('cd') | char('x') | char('y');
+final p4 = char('a').or(char('b')).or(string('cd')).or(char('x')).or(char('y'));
+final p5 = (char('a')) | char('b') | string('cd') | char('x') | char('y');
+final p6 = (char('a')).or(char('b')).or(string('cd')).or(char('x')).or(char('y'));
 ''',
           r'''
 import 'package:petitparser/petitparser.dart';
 
 final p1 = anyOf('+-');
 final p2 = [anyOf('ab'), string('cd'), anyOf('xy')].toChoiceParser();
+final p3 = anyOf('ab') | string('cd') | anyOf('xy');
+final p4 = anyOf('ab').or(string('cd')).or(anyOf('xy'));
+final p5 = anyOf('ab') | string('cd') | anyOf('xy');
+final p6 = anyOf('ab').or(string('cd')).or(anyOf('xy'));
 ''',
         );
       });
