@@ -284,13 +284,9 @@ abstract final class ParserDiscovery {
 
       final uniqueNodes = Set<Parser<dynamic>>.identity();
       var hasOpaque = false;
-      for (final wrapper in grammar.rules.values) {
-        final analyzer = analysis.analyzerForRule(
-          grammar.origins.ruleKeyOf(wrapper) ??
-              RuleKey(name: wrapper.label, enclosingName: grammar.name),
-        );
-        final nodes = analyzer?.parsers ?? allParser(wrapper);
-        for (final node in nodes) {
+      for (final analyzer in analysis.allAnalyzers) {
+        for (final node in analyzer.parsers) {
+          if (analysis.isSyntheticRoot(node)) continue;
           if (uniqueNodes.add(node) && node is OpaqueParser) {
             hasOpaque = true;
           }
@@ -665,12 +661,8 @@ abstract final class ParserDiscovery {
         }
       }
       for (final entry in grammarAnalyses.entries) {
-        if (entry.value.startAnalyzer?.parsers.contains(issue.parser) ??
-            false) {
-          return grammarIdByObj[entry.key]!;
-        }
-        for (final scoped in entry.value.scopedAnalyzers.values) {
-          if (scoped.parsers.contains(issue.parser)) {
+        for (final analyzer in entry.value.allAnalyzers) {
+          if (analyzer.parsers.contains(issue.parser)) {
             return grammarIdByObj[entry.key]!;
           }
         }
@@ -833,11 +825,14 @@ abstract final class ParserDiscovery {
       if (discovered.grammar != null) {
         final ga = grammarAnalyses[discovered.grammar!];
         final set = Set<Parser<dynamic>>.identity();
-        if (ga?.startAnalyzer != null) {
-          set.addAll(ga!.startAnalyzer!.parsers);
-        }
-        for (final scoped in ga?.scopedAnalyzers.values ?? const <Analyzer>[]) {
-          set.addAll(scoped.parsers);
+        if (ga != null) {
+          for (final analyzer in ga.allAnalyzers) {
+            for (final node in analyzer.parsers) {
+              if (!ga.isSyntheticRoot(node)) {
+                set.add(node);
+              }
+            }
+          }
         }
         nodes = set;
       } else if (discovered.standalone != null) {

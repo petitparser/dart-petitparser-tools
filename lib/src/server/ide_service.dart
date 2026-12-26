@@ -203,17 +203,7 @@ final class PetitParserIdeService {
       ],
       'standaloneParsers': [
         for (final s in bundle.evaluation.standaloneParsers)
-          {
-            'name': s.name,
-            'kind': s.kind.name,
-            if (s.enclosingName != null) 'enclosingName': s.enclosingName,
-            'filePath': s.filePath,
-            'span': bundle.serializeSpan(s.origin),
-            'nodeCount': Analyzer(s.parser).parsers.length,
-            'hasOpaque': Analyzer(s.parser).parsers
-                .any((n) => n is OpaqueParser),
-            'skippedActionKinds': s.skippedActionKinds.toList()..sort(),
-          },
+          _serializeStandaloneParser(s, bundle),
       ],
     };
   }
@@ -1125,6 +1115,28 @@ final class PetitParserIdeService {
     await livePool.dispose();
     await workerPool.dispose();
     await workspace.dispose();
+  }
+
+  static Map<String, Object?> _serializeStandaloneParser(
+    EvaluatedStandaloneParser s,
+    ResolvedGrammarBundle bundle,
+  ) {
+    var nodeCount = 0;
+    var hasOpaque = false;
+    for (final node in allParser(s.parser)) {
+      nodeCount++;
+      if (node is OpaqueParser) hasOpaque = true;
+    }
+    return {
+      'name': s.name,
+      'kind': s.kind.name,
+      if (s.enclosingName != null) 'enclosingName': s.enclosingName,
+      'filePath': s.filePath,
+      'span': bundle.serializeSpan(s.origin),
+      'nodeCount': nodeCount,
+      'hasOpaque': hasOpaque,
+      'skippedActionKinds': s.skippedActionKinds.toList()..sort(),
+    };
   }
 
   Map<String, Object?> _serializeGrammar(

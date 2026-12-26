@@ -1,3 +1,4 @@
+import 'package:meta/meta.dart';
 import 'package:petitparser/petitparser.dart';
 import 'package:petitparser/reflection.dart';
 
@@ -123,12 +124,14 @@ final class GrammarGraphAnalysis {
     required this.startAnalyzer,
     required this.scopedAnalyzers,
     required this.ownerByParser,
+    required this._syntheticScopedRoot,
   });
 
   /// Builds single-`Analyzer` reflection state for [grammar]:
   /// - One primary [Analyzer] rooted at `start()` (when present).
-  /// - Scoped [Analyzer]s only for rules not reachable from `start()` (or all
-  ///   rules in a `mixin ... on GrammarDefinition`).
+  /// - One shared order-independent scoped [Analyzer] covering all rules not
+  ///   reachable from `start()` (or all rules in a `mixin ... on
+  ///   GrammarDefinition`).
   /// - Boundary-aware rule ownership stopping at evaluator-owned
   ///   [ParserOriginMap.ruleWrappers] so user `.labeled(...)` calls never hijack
   ///   attribution and shared callees are attributed to their true defining rule.
@@ -140,12 +143,29 @@ final class GrammarGraphAnalysis {
       reachedFromStart.addAll(startAnalyzer.parsers);
     }
 
+    final uncoveredEntries = <MapEntry<RuleKey, LabeledParser<Object?>>>[
+      for (final entry in grammar.rules.entries)
+        if (startAnalyzer == null || !reachedFromStart.contains(entry.value))
+          entry,
+    ];
+
     final scopedAnalyzers = <RuleKey, Analyzer>{};
-    for (final entry in grammar.rules.entries) {
-      if (startAnalyzer != null && reachedFromStart.contains(entry.value)) {
-        continue;
+    Parser<Object?>? syntheticScopedRoot;
+    if (uncoveredEntries.length == 1) {
+      final only = uncoveredEntries.single;
+      scopedAnalyzers[only.key] = Analyzer(only.value);
+    } else if (uncoveredEntries.length > 1) {
+      // Combine all uncovered roots under one synthetic ChoiceParser so
+      // `followSet` reflects all callers regardless of declaration order and
+      // at most one scoped `Analyzer` is constructed per grammar/mixin.
+      final syntheticRoot = ChoiceParser<Object?>([
+        for (final entry in uncoveredEntries) entry.value,
+      ]);
+      syntheticScopedRoot = syntheticRoot;
+      final scopedAnalyzer = Analyzer(syntheticRoot);
+      for (final entry in uncoveredEntries) {
+        scopedAnalyzers[entry.key] = scopedAnalyzer;
       }
-      scopedAnalyzers[entry.key] = Analyzer(entry.value);
     }
 
     final ownerByParser = _computeRuleOwnership(grammar);
@@ -154,6 +174,7 @@ final class GrammarGraphAnalysis {
       startAnalyzer: startAnalyzer,
       scopedAnalyzers: scopedAnalyzers,
       ownerByParser: ownerByParser,
+      syntheticScopedRoot: syntheticScopedRoot,
     );
   }
 
@@ -167,7 +188,16 @@ final class GrammarGraphAnalysis {
   /// On-demand scoped [Analyzer]s for rules not covered by [startAnalyzer].
   final Map<RuleKey, Analyzer> scopedAnalyzers;
 
+  /// Identity map from each evaluated [Parser] node to its owning [RuleKey].
   final Map<Parser<Object?>, RuleKey> ownerByParser;
+
+  final Parser<Object?>? _syntheticScopedRoot;
+
+  /// Returns `true` if [parser] is the internal synthetic container joining
+  /// multiple uncovered roots for scoped analysis.
+  @internal
+  bool isSyntheticRoot(Parser<Object?> parser) =>
+      identical(parser, _syntheticScopedRoot);
 
   /// Returns the true defining [RuleKey] that owns [parser] (walking stops at
   /// evaluator-owned [ParserOriginMap.ruleWrappers] boundaries).
@@ -188,7 +218,10 @@ final class GrammarGraphAnalysis {
   /// [grammar].
   Iterable<Analyzer> get allAnalyzers sync* {
     if (startAnalyzer != null) yield startAnalyzer!;
-    yield* scopedAnalyzers.values;
+    final seen = Set<Analyzer>.identity();
+    for (final analyzer in scopedAnalyzers.values) {
+      if (seen.add(analyzer)) yield analyzer;
+    }
   }
 
   static Map<Parser<dynamic>, RuleKey> _computeRuleOwnership(
@@ -290,6 +323,9 @@ abstract final class GraphCorrectnessLinter {
     for (final grammar in evaluation.grammars) {
       final analysis =
           grammarAnalyses?[grammar] ?? GrammarGraphAnalysis.build(grammar);
+      if (analysis._syntheticScopedRoot != null) {
+        visited.add(analysis._syntheticScopedRoot);
+      }
       for (final analyzer in analysis.allAnalyzers) {
         _runPerformanceLintsOnAnalyzer(
           analyzer,
@@ -333,6 +369,7 @@ abstract final class GraphCorrectnessLinter {
           analyzer,
           origins: origins,
           owningRuleOf: analysis.owningRuleOf,
+          syntheticRoot: analysis._syntheticScopedRoot,
           output: issues,
         );
       }
@@ -365,6 +402,9 @@ abstract final class GraphCorrectnessLinter {
     for (final grammar in evaluation.grammars) {
       final analysis =
           grammarAnalyses?[grammar] ?? GrammarGraphAnalysis.build(grammar);
+      if (analysis._syntheticScopedRoot != null) {
+        visited.add(analysis._syntheticScopedRoot);
+      }
       for (final analyzer in analysis.allAnalyzers) {
         _checkOverlappingChoicesOnAnalyzer(
           analyzer,
@@ -469,6 +509,10 @@ abstract final class GraphCorrectnessLinter {
         owningRule: analysis.owningRuleOf(settable),
         output: output,
       );
+    }
+
+    if (analysis._syntheticScopedRoot != null) {
+      visitedParsers.add(analysis._syntheticScopedRoot);
     }
 
     for (final analyzer in analysis.allAnalyzers) {
@@ -995,26 +1039,29 @@ abstract final class GraphCorrectnessLinter {
         : firstNullableIndex! + 1;
     if (activeLimit < 2) return;
 
-    final activeRaw = children.sublist(0, activeLimit);
-    final unwrapped = [
-      for (final child in activeRaw) origins.unwrapRuleWrappers(child),
-    ];
-    final hasWrappedBranch = [
-      for (var i = 0; i < activeLimit; i++)
-        !identical(activeRaw[i], unwrapped[i]),
-    ].any((w) => w);
-    final activeUnwrapped = ChoiceParser<dynamic>(unwrapped);
-    final unwrappedAnalyzer = hasWrappedBranch
-        ? Analyzer(activeUnwrapped)
-        : analyzer;
+    final activeRaw = activeLimit == children.length
+        ? children
+        : children.sublist(0, activeLimit);
+    var hasWrappedBranch = false;
+    final unwrapped = List<Parser<Object?>>.generate(activeLimit, (i) {
+      final raw = activeRaw[i];
+      final inner = origins.unwrapRuleWrappers(raw);
+      if (!identical(raw, inner)) hasWrappedBranch = true;
+      return inner;
+    }, growable: false);
+    // Every `activeRaw[i]` and every `unwrapped[i]` (delegate of a rule wrapper
+    // already in `analyzer.parsers`) belongs to `analyzer`, so we reuse
+    // `analyzer` directly instead of constructing new `Analyzer` graphs per
+    // choice.
+    final activeUnwrapped = !hasWrappedBranch && activeLimit == children.length
+        ? parser
+        : ChoiceParser<Object?>(unwrapped);
 
     final reportedDuplicate = <int>{};
     final reportedShadowed = <int>{};
 
     // 2. `repeated_choice`.
-    const RepeatedChoiceLinterRule().run(unwrappedAnalyzer, activeUnwrapped, (
-      issue,
-    ) {
+    const RepeatedChoiceLinterRule().run(analyzer, activeUnwrapped, (issue) {
       if (issue.indexes.length < 2) return;
       final i = issue.indexes[0];
       final j = issue.indexes[1];
@@ -1074,14 +1121,16 @@ abstract final class GraphCorrectnessLinter {
     }
 
     const ShadowedChoiceLinterRule().run(
-      unwrappedAnalyzer,
+      analyzer,
       activeUnwrapped,
       emitShadowed,
     );
     if (hasWrappedBranch) {
-      final activeRawChoice = ChoiceParser<dynamic>(activeRaw);
+      final activeRawChoice = activeLimit == children.length
+          ? parser
+          : ChoiceParser<Object?>(activeRaw);
       const ShadowedChoiceLinterRule().run(
-        Analyzer(activeRawChoice),
+        analyzer,
         activeRawChoice,
         emitShadowed,
       );
@@ -1651,6 +1700,7 @@ abstract final class GraphCorrectnessLinter {
     Analyzer analyzer, {
     required ParserOriginMap origins,
     required RuleKey? Function(Parser<dynamic>) owningRuleOf,
+    Parser<Object?>? syntheticRoot,
     required List<GraphIssue> output,
   }) {
     final hasRecordedOrigins = origins.nodeOrigins.isNotEmpty;
@@ -1667,7 +1717,8 @@ abstract final class GraphCorrectnessLinter {
         >[];
 
     for (final parser in analyzer.parsers) {
-      if (parser is ResolvableParser ||
+      if (identical(parser, syntheticRoot) ||
+          parser is ResolvableParser ||
           parser is OpaqueParser ||
           origins.isSynthetic(parser) ||
           origins.isRuleWrapper(parser)) {
@@ -1681,7 +1732,10 @@ abstract final class GraphCorrectnessLinter {
       }
       final group = [
         for (final node in rawGroup)
-          if (!origins.isSynthetic(node) && !origins.isRuleWrapper(node)) node,
+          if (!identical(node, syntheticRoot) &&
+              !origins.isSynthetic(node) &&
+              !origins.isRuleWrapper(node))
+            node,
       ];
       if (group.length < 2) continue;
       final size = _localSubtreeSize(group.first, origins);

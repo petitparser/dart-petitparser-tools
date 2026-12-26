@@ -1074,5 +1074,84 @@ class StringOpsGrammar extends GrammarDefinition {
           .value;
       check(allParser(fromMutable).whereType<OpaqueParser>()).isNotEmpty;
     });
+
+    test(
+      'GrammarGraphAnalysis computes order-independent followSets for mixins '
+      'with one scoped Analyzer and zero spurious synthetic-root diagnostics',
+      () async {
+        final units = await _resolveFiles(tempDir, {
+          'callee_first.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+mixin CalleeFirst on GrammarDefinition {
+  Parser<String> number() => digit().plusString();
+  Parser<Object?> stmt() => seq2(ref0(number), char(';'));
+  Parser<Object?> item() => seq2(ref0(number), char(','));
+}
+''',
+          'caller_first.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+mixin CallerFirst on GrammarDefinition {
+  Parser<Object?> stmt() => seq2(ref0(number), char(';'));
+  Parser<Object?> item() => seq2(ref0(number), char(','));
+  Parser<String> number() => digit().plusString();
+}
+''',
+        });
+
+        List<String> followLabelsForNumber(SymbolicEvaluationResult eval) {
+          final grammar = eval.grammars.single;
+          final analysis = GrammarGraphAnalysis.build(grammar);
+          // All uncovered rules share a single combined scoped Analyzer.
+          check(analysis.startAnalyzer).isNull;
+          check(analysis.allAnalyzers.length).equals(1);
+
+          // Synthetic scoped root must never leak spurious diagnostics.
+          check(
+            GraphCorrectnessLinter.lint(
+              eval,
+              grammarAnalyses: {grammar: analysis},
+            ),
+          ).isEmpty;
+          check(
+            GraphCorrectnessLinter.lintPerformance(
+              eval,
+              grammarAnalyses: {grammar: analysis},
+            ),
+          ).isEmpty;
+          check(
+            GraphCorrectnessLinter.lintDuplicates(
+              eval,
+              grammarAnalyses: {grammar: analysis},
+            ),
+          ).isEmpty;
+          check(
+            GraphCorrectnessLinter.lintOverlappingChoices(
+              eval,
+              grammarAnalyses: {grammar: analysis},
+            ),
+          ).isEmpty;
+
+          final ruleAnalysis = RuleAnalysis(grammar, graphAnalysis: analysis);
+          final numKey = grammar.rules.keys.singleWhere(
+            (k) => k.name == 'number',
+          );
+          final labels =
+              ruleAnalysis.followSet(numKey).map((t) => t.label).toList()
+                ..sort();
+          return labels;
+        }
+
+        final evalCalleeFirst = SymbolicParserEvaluator.evaluate(units[0].unit);
+        final evalCallerFirst = SymbolicParserEvaluator.evaluate(units[1].unit);
+        final labels1 = followLabelsForNumber(evalCalleeFirst);
+        final labels2 = followLabelsForNumber(evalCallerFirst);
+
+        check(labels1).deepEquals(labels2);
+        check(labels1.any((l) => l.contains(';'))).isTrue;
+        check(labels1.any((l) => l.contains(','))).isTrue;
+      },
+    );
   });
 }
