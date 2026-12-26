@@ -55,7 +55,10 @@ final class PetitParserRpcServer {
 
   late final IdleMonitor _idleMonitor;
   late final rpc.Server _server;
-  final Map<Object, CancellationToken> _inFlightTokens = {};
+  StreamSubscription<String>? _inputSub;
+  int _nextTokenKey = 0;
+  final Map<int, ({Object rpcId, CancellationToken token})> _inFlightByKey = {};
+  final Map<Object, Set<CancellationToken>> _inFlightByRpcId = {};
   bool _closed = false;
   bool _shutdownByIdle = false;
 
@@ -65,7 +68,7 @@ final class PetitParserRpcServer {
 
   /// Number of currently tracked in-flight cancellation tokens.
   @visibleForTesting
-  int get inFlightTokenCount => _inFlightTokens.length;
+  int get inFlightTokenCount => _inFlightByKey.length;
 
   /// Whether the server has been closed.
   bool get isClosed => _closed;
@@ -85,10 +88,13 @@ final class PetitParserRpcServer {
     if (_closed) return;
     _closed = true;
     _idleMonitor.dispose();
-    for (final token in _inFlightTokens.values.toList(growable: false)) {
-      token.cancel('Server shutting down');
+    unawaited(_inputSub?.cancel());
+    _inputSub = null;
+    for (final entry in _inFlightByKey.values.toList(growable: false)) {
+      entry.token.cancel('Server shutting down');
     }
-    _inFlightTokens.clear();
+    _inFlightByKey.clear();
+    _inFlightByRpcId.clear();
     await _server.close();
     if (ownsService) {
       await service.dispose();
@@ -96,60 +102,117 @@ final class PetitParserRpcServer {
   }
 
   /// Wraps [channel] to intercept standard LSP `$/cancelRequest` IDs and attach
-  /// a [CancellationToken] to every incoming JSON-RPC request ID.
+  /// a [CancellationToken] to every incoming cancelable JSON-RPC request.
   StreamChannel<String> _wrapChannelForCancellation(
     StreamChannel<String> channel,
   ) {
     final controller = StreamController<String>();
     final sub = channel.stream.listen(
       (raw) {
+        if (_closed) return;
         _idleMonitor.touch();
         controller.add(_injectRequestIdIfNeeded(raw));
       },
-      onError: controller.addError,
-      onDone: controller.close,
+      onError: (Object error, StackTrace stackTrace) {
+        if (!_closed) controller.addError(error, stackTrace);
+      },
+      onDone: () {
+        if (!controller.isClosed) unawaited(controller.close());
+      },
     );
+    _inputSub = sub;
     controller.onCancel = sub.cancel;
     return StreamChannel<String>(controller.stream, channel.sink);
   }
+
+  static const String _internalTokenKey = '_rpcTokenKey';
 
   static const Set<String> _cancelableMethods = {
     'petitparser/run',
     'petitparser/importGrammar',
   };
 
+  int _registerInFlightToken(Object rpcId) {
+    final key = _nextTokenKey++;
+    final token = CancellationToken();
+    _inFlightByKey[key] = (rpcId: rpcId, token: token);
+    (_inFlightByRpcId[rpcId] ??= <CancellationToken>{}).add(token);
+    return key;
+  }
+
+  void _releaseInFlightToken(int key) {
+    final entry = _inFlightByKey.remove(key);
+    if (entry == null) return;
+    final tokens = _inFlightByRpcId[entry.rpcId];
+    if (tokens != null) {
+      tokens.remove(entry.token);
+      if (tokens.isEmpty) {
+        _inFlightByRpcId.remove(entry.rpcId);
+      }
+    }
+  }
+
   String _injectRequestIdIfNeeded(String raw) {
+    if (_closed) return raw;
+    final allocatedKeys = <int>[];
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, Object?>) return raw;
-      if (decoded['jsonrpc'] != '2.0') return raw;
-      final id = decoded['id'];
-      final method = decoded['method'];
-      if (id == null ||
-          (id is! String && id is! num) ||
-          method is! String ||
-          !_cancelableMethods.contains(method)) {
-        return raw;
-      }
-      if (!decoded.containsKey('params')) {
-        _inFlightTokens[id] = CancellationToken();
-        decoded['params'] = <String, Object?>{'_rpcRequestId': id};
-      } else {
-        final params = decoded['params'];
-        if (params is Map<String, Object?>) {
-          _inFlightTokens[id] = CancellationToken();
-          params['_rpcRequestId'] = id;
-        } else {
-          // Non-object params (including explicit null or arrays) will be
-          // rejected by json_rpc_2 or `_asMap`; do not allocate an untracked
-          // cancellation token that could leak.
-          return raw;
+      var modified = false;
+      if (decoded is Map<String, Object?>) {
+        modified = _prepareRequestObject(decoded, allocatedKeys);
+      } else if (decoded is List<Object?>) {
+        for (final item in decoded) {
+          if (item is Map<String, Object?> &&
+              _prepareRequestObject(item, allocatedKeys)) {
+            modified = true;
+          }
         }
       }
-      return jsonEncode(decoded);
+      return modified ? jsonEncode(decoded) : raw;
     } catch (_) {
+      for (final key in allocatedKeys) {
+        _releaseInFlightToken(key);
+      }
       return raw;
     }
+  }
+
+  bool _prepareRequestObject(
+    Map<String, Object?> request,
+    List<int> allocatedKeys,
+  ) {
+    var modified = false;
+    final params = request['params'];
+    if (params is Map<String, Object?> &&
+        params.containsKey(_internalTokenKey)) {
+      params.remove(_internalTokenKey);
+      modified = true;
+    }
+    if (request['jsonrpc'] != '2.0') return modified;
+    final id = request['id'];
+    final method = request['method'];
+    if (id == null ||
+        (id is! String && id is! num) ||
+        method is! String ||
+        !_cancelableMethods.contains(method)) {
+      return modified;
+    }
+    if (!request.containsKey('params')) {
+      final key = _registerInFlightToken(id);
+      allocatedKeys.add(key);
+      request['params'] = <String, Object?>{_internalTokenKey: key};
+      return true;
+    }
+    if (params is Map<String, Object?>) {
+      final key = _registerInFlightToken(id);
+      allocatedKeys.add(key);
+      params[_internalTokenKey] = key;
+      return true;
+    }
+    // Non-object params (including explicit null or arrays) will be rejected
+    // by json_rpc_2 or `_asMap`; do not allocate an untracked cancellation
+    // token that could leak.
+    return modified;
   }
 
   void _registerMethods() {
@@ -181,7 +244,12 @@ final class PetitParserRpcServer {
       final map = _asMap(params);
       final id = map['id'];
       if (id != null) {
-        _inFlightTokens[id]?.cancel('Cancelled by \$/cancelRequest');
+        final tokens = _inFlightByRpcId[id];
+        if (tokens != null) {
+          for (final token in tokens.toList(growable: false)) {
+            token.cancel(r'Cancelled by $/cancelRequest');
+          }
+        }
       }
     });
 
@@ -354,10 +422,14 @@ final class PetitParserRpcServer {
     )
     handler,
   ) {
+    final isCancelable = _cancelableMethods.contains(method);
     _server.registerMethod(method, (rpc.Parameters params) async {
       final map = _asMap(params);
-      final reqId = map.remove('_rpcRequestId');
-      final cancelToken = reqId == null ? null : _inFlightTokens[reqId];
+      final rawTokenKey = map.remove(_internalTokenKey);
+      final tokenKey = isCancelable && rawTokenKey is int ? rawTokenKey : null;
+      final cancelToken = tokenKey == null
+          ? null
+          : _inFlightByKey[tokenKey]?.token;
       _idleMonitor.beginRequest();
       try {
         return await handler(map, cancelToken);
@@ -370,8 +442,8 @@ final class PetitParserRpcServer {
       } on ArgumentError catch (e) {
         throw rpc.RpcException(rpcInvalidParamsErrorCode, '$e');
       } finally {
-        if (reqId != null) {
-          _inFlightTokens.remove(reqId);
+        if (tokenKey != null) {
+          _releaseInFlightToken(tokenKey);
         }
         _idleMonitor.endRequest();
       }

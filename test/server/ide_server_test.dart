@@ -980,12 +980,243 @@ class SlowGrammar extends GrammarDefinition {
         check((omittedParams['error'] as Map<String, Object?>)['code'])
             .equals(rpcInvalidParamsErrorCode);
         check(server.inFlightTokenCount).equals(0);
+
+        // 6. Malformed entries inside a JSON-RPC 2.0 batch do not leak tokens.
+        pipe.local.sink.add(
+          jsonEncode([
+            {
+              'id': 7,
+              'method': 'petitparser/run',
+              'params': <String, Object?>{},
+            },
+            {
+              'jsonrpc': '2.0',
+              'id': 8,
+              'method': 'petitparser/run',
+              'params': null,
+            },
+          ]),
+        );
+        check(await responses.moveNext()).isTrue;
+        final batchResp = jsonDecode(responses.current) as List<Object?>;
+        check(batchResp).length.equals(2);
+        for (final item in batchResp) {
+          final err =
+              (item as Map<String, Object?>)['error'] as Map<String, Object?>;
+          check(err['code']).equals(-32600);
+        }
+        check(server.inFlightTokenCount).equals(0);
+
+        // 7. Messages arriving after close() do not allocate tokens.
+        await server.close();
+        pipe.local.sink.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 9,
+            'method': 'petitparser/run',
+            'params': <String, Object?>{},
+          }),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        check(server.inFlightTokenCount).equals(0);
       } finally {
         await responses.cancel();
         await pipe.local.sink.close();
         await serverDone;
       }
     });
+
+    test(
+      'isolates cancellation tokens across forged keys, concurrent duplicate '
+      'IDs, and JSON-RPC 2.0 batches',
+      () async {
+        final slowPath = p.normalize(
+          p.absolute(p.join(pkgDir.path, 'lib', 'slow_cancel.dart')),
+        );
+        File(slowPath).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+class SlowCancelGrammar extends GrammarDefinition {
+  @override
+  Parser start() => ref0(exp).seq(char('b'));
+  Parser exp() => [
+    char('a').seq(ref0(exp)).seq(ref0(exp)),
+    char('a'),
+  ].toChoiceParser();
+}
+''');
+
+        final service = PetitParserIdeService();
+        final pipe = StreamChannelController<String>();
+        final server = PetitParserRpcServer(
+          pipe.foreign,
+          service: service,
+          idleTimeout: null,
+        );
+        final serverDone = server.listen();
+        final responses = StreamController<Object?>.broadcast();
+        final sub = pipe.local.stream.listen((raw) {
+          responses.add(jsonDecode(raw));
+        });
+
+        try {
+          // Pre-warm analyzer resolution for slowPath.
+          final warmRespFuture = responses.stream.firstWhere(
+            (m) => m is Map<String, Object?> && m['id'] == 1,
+          );
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 1,
+              'method': 'petitparser/inspectGrammar',
+              'params': {'filePath': slowPath},
+            }),
+          );
+          await warmRespFuture.timeout(const Duration(seconds: 10));
+          check(server.inFlightTokenCount).equals(0);
+
+          // 1. Start a slow cancelable request with id 77.
+          final slowRespFuture = responses.stream.firstWhere(
+            (m) =>
+                m is Map<String, Object?> &&
+                m['id'] == 77 &&
+                (m['error'] as Map<String, Object?>?)?['code'] ==
+                    rpcRequestCancelledErrorCode,
+          );
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 77,
+              'method': 'petitparser/run',
+              'params': {
+                'filePath': slowPath,
+                'input': 'aaaaaaaaaaaaaaaaaaaaaaaaaaa!',
+                'maxSteps': 50000000,
+              },
+            }),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          check(server.inFlightTokenCount).equals(1);
+
+          // 2. Forged internal token key on a non-cancelable request must not
+          // evict request 77's cancellation token.
+          final forgedOverlayResp = responses.stream.firstWhere(
+            (m) => m is Map<String, Object?> && m['id'] == 78,
+          );
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 78,
+              'method': 'petitparser/setOverlay',
+              'params': {
+                '_rpcTokenKey': 0,
+                'filePath': slowPath,
+                'content': File(slowPath).readAsStringSync(),
+              },
+            }),
+          );
+          await forgedOverlayResp.timeout(const Duration(seconds: 5));
+          check(server.inFlightTokenCount).equals(1);
+
+          // 3. Notification with forged internal token key must not evict
+          // request 77's token either.
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'petitparser/run',
+              'params': {'_rpcTokenKey': 0},
+            }),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          check(server.inFlightTokenCount).equals(1);
+
+          // 4. Concurrent duplicate request with the SAME id (77) that fails
+          // fast must not evict the slow request 77's token.
+          final dupFastResp = responses.stream.firstWhere(
+            (m) =>
+                m is Map<String, Object?> &&
+                m['id'] == 77 &&
+                (m['error'] as Map<String, Object?>?)?['code'] ==
+                    rpcInvalidParamsErrorCode,
+          );
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 77,
+              'method': 'petitparser/run',
+              'params': <String, Object?>{},
+            }),
+          );
+          await dupFastResp.timeout(const Duration(seconds: 5));
+          check(server.inFlightTokenCount).equals(1);
+
+          // 5. $/cancelRequest for id 77 still cancels the original slow run.
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': r'$/cancelRequest',
+              'params': {'id': 77},
+            }),
+          );
+          final slowResp = await slowRespFuture.timeout(
+            const Duration(seconds: 5),
+          ) as Map<String, Object?>;
+          check((slowResp['error'] as Map<String, Object?>)['code'])
+              .equals(rpcRequestCancelledErrorCode);
+          check(server.inFlightTokenCount).equals(0);
+
+          // 6. Batched cancelable request is tracked and can be cancelled.
+          final batchRespFuture = responses.stream.firstWhere(
+            (m) => m is List<Object?>,
+          );
+          pipe.local.sink.add(
+            jsonEncode([
+              {'id': 87, 'method': 'petitparser/run'},
+              {
+                'jsonrpc': '2.0',
+                'id': 88,
+                'method': 'petitparser/run',
+                'params': {
+                  'filePath': slowPath,
+                  'input': 'aaaaaaaaaaaaaaaaaaaaaaaaaaa!',
+                  'maxSteps': 50000000,
+                },
+              },
+            ]),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          check(server.inFlightTokenCount).equals(1);
+
+          pipe.local.sink.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': r'$/cancelRequest',
+              'params': {'id': 88},
+            }),
+          );
+          final batchResp = await batchRespFuture.timeout(
+            const Duration(seconds: 5),
+          ) as List<Object?>;
+          check(batchResp).length.equals(2);
+          final byId = {
+            for (final item in batchResp)
+              (item as Map<String, Object?>)['id']: item,
+          };
+          final invalidBatchErr =
+              (byId[87]?['error'] as Map<String, Object?>?)?['code'];
+          final cancelledBatchErr =
+              (byId[88]?['error'] as Map<String, Object?>?)?['code'];
+          check(invalidBatchErr).equals(-32600);
+          check(cancelledBatchErr).equals(rpcRequestCancelledErrorCode);
+          check(server.inFlightTokenCount).equals(0);
+        } finally {
+          await sub.cancel();
+          await responses.close();
+          await pipe.local.sink.close();
+          await serverDone;
+        }
+      },
+    );
 
     test('dispatches overlay, ruleSets, railroadSvg, dependencyGraph, codeLens, diagnostics, and RPC error codes', () async {
       final pipe = StreamChannelController<String>();
