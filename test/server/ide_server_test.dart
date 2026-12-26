@@ -904,6 +904,89 @@ class SlowGrammar extends GrammarDefinition {
       },
     );
 
+    test('does not leak cancellation tokens for malformed or non-2.0 cancelable '
+        'requests', () async {
+      final pipe = StreamChannelController<String>();
+      final server = PetitParserRpcServer(pipe.foreign, idleTimeout: null);
+      final serverDone = server.listen();
+      final responses = StreamIterator<String>(pipe.local.stream);
+
+      Future<Map<String, Object?>> sendRaw(Map<String, Object?> payload) async {
+        pipe.local.sink.add(jsonEncode(payload));
+        check(await responses.moveNext()).isTrue;
+        return jsonDecode(responses.current) as Map<String, Object?>;
+      }
+
+      try {
+        // 1. Missing "jsonrpc" field.
+        final missingVersion = await sendRaw({
+          'id': 1,
+          'method': 'petitparser/run',
+          'params': <String, Object?>{},
+        });
+        check((missingVersion['error'] as Map<String, Object?>)['code'])
+            .equals(-32600);
+        check(server.inFlightTokenCount).equals(0);
+
+        // 2. Non-2.0 "jsonrpc" version.
+        final wrongVersion = await sendRaw({
+          'jsonrpc': '1.0',
+          'id': 2,
+          'method': 'petitparser/importGrammar',
+          'params': <String, Object?>{},
+        });
+        check((wrongVersion['error'] as Map<String, Object?>)['code'])
+            .equals(-32600);
+        check(server.inFlightTokenCount).equals(0);
+
+        // 3. Non-string/non-num request ID.
+        final invalidId = await sendRaw({
+          'jsonrpc': '2.0',
+          'id': true,
+          'method': 'petitparser/run',
+          'params': <String, Object?>{},
+        });
+        check((invalidId['error'] as Map<String, Object?>)['code'])
+            .equals(-32600);
+        check(server.inFlightTokenCount).equals(0);
+
+        // 4. Explicit null params and array params.
+        final nullParams = await sendRaw({
+          'jsonrpc': '2.0',
+          'id': 4,
+          'method': 'petitparser/run',
+          'params': null,
+        });
+        check((nullParams['error'] as Map<String, Object?>)['code'])
+            .equals(-32600);
+        check(server.inFlightTokenCount).equals(0);
+
+        final listParams = await sendRaw({
+          'jsonrpc': '2.0',
+          'id': 5,
+          'method': 'petitparser/run',
+          'params': [1, 2],
+        });
+        check((listParams['error'] as Map<String, Object?>)['code'])
+            .equals(rpcInvalidParamsErrorCode);
+        check(server.inFlightTokenCount).equals(0);
+
+        // 5. Valid JSON-RPC 2.0 request with omitted params runs and cleans up.
+        final omittedParams = await sendRaw({
+          'jsonrpc': '2.0',
+          'id': 6,
+          'method': 'petitparser/run',
+        });
+        check((omittedParams['error'] as Map<String, Object?>)['code'])
+            .equals(rpcInvalidParamsErrorCode);
+        check(server.inFlightTokenCount).equals(0);
+      } finally {
+        await responses.cancel();
+        await pipe.local.sink.close();
+        await serverDone;
+      }
+    });
+
     test('dispatches overlay, ruleSets, railroadSvg, dependencyGraph, codeLens, diagnostics, and RPC error codes', () async {
       final pipe = StreamChannelController<String>();
       final server = PetitParserRpcServer(

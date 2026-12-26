@@ -63,6 +63,10 @@ final class PetitParserRpcServer {
   @visibleForTesting
   bool get shutdownByIdle => _shutdownByIdle;
 
+  /// Number of currently tracked in-flight cancellation tokens.
+  @visibleForTesting
+  int get inFlightTokenCount => _inFlightTokens.length;
+
   /// Whether the server has been closed.
   bool get isClosed => _closed;
 
@@ -118,24 +122,29 @@ final class PetitParserRpcServer {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, Object?>) return raw;
+      if (decoded['jsonrpc'] != '2.0') return raw;
       final id = decoded['id'];
       final method = decoded['method'];
       if (id == null ||
+          (id is! String && id is! num) ||
           method is! String ||
           !_cancelableMethods.contains(method)) {
         return raw;
       }
-      final params = decoded['params'];
-      if (params is Map<String, Object?>) {
-        _inFlightTokens[id] = CancellationToken();
-        params['_rpcRequestId'] = id;
-      } else if (params == null) {
+      if (!decoded.containsKey('params')) {
         _inFlightTokens[id] = CancellationToken();
         decoded['params'] = <String, Object?>{'_rpcRequestId': id};
       } else {
-        // Non-object params will be rejected by `_asMap`; do not allocate an
-        // untracked cancellation token that could leak.
-        return raw;
+        final params = decoded['params'];
+        if (params is Map<String, Object?>) {
+          _inFlightTokens[id] = CancellationToken();
+          params['_rpcRequestId'] = id;
+        } else {
+          // Non-object params (including explicit null or arrays) will be
+          // rejected by json_rpc_2 or `_asMap`; do not allocate an untracked
+          // cancellation token that could leak.
+          return raw;
+        }
       }
       return jsonEncode(decoded);
     } catch (_) {
