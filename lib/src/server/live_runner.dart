@@ -61,7 +61,7 @@ final class LiveRunnerPool {
   final Duration defaultTimeout;
 
   static const String _protocolPrefix = '__PP_LIVE__:';
-  static const int _templateVersion = 7;
+  static const int _templateVersion = 8;
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
@@ -1567,13 +1567,14 @@ final class _LiveSession {
         parentIndex: parentStepIndex,
         visitCount: visitCount,
       );
+      _stepIndexStack.add(enterIndex);
       rawProgress.add(<String, Object?>{
         'step': enterStep,
         'position': startPos,
         'isSuccess': true,
         'ruleLabel': meta.label,
+        'depth': _stepIndexStack.length,
       });
-      _stepIndexStack.add(enterIndex);
     }
 
     try {
@@ -1634,6 +1635,7 @@ final class _LiveSession {
           'position': endPos,
           'isSuccess': result is _pp.Success,
           'ruleLabel': meta.label,
+          'depth': _stepIndexStack.length,
         });
         if (_stepIndexStack.isNotEmpty) {
           _stepIndexStack.removeLast();
@@ -1674,6 +1676,7 @@ final class _LiveSession {
           'position': lastPosition,
           'isSuccess': false,
           'ruleLabel': meta.label,
+          'depth': _stepIndexStack.length,
         });
         if (_stepIndexStack.isNotEmpty) {
           _stepIndexStack.removeLast();
@@ -1850,7 +1853,16 @@ List<Map<String, Object?>> _downsampleProgress(
       if (pos > (points[maxIdx]['position'] as int)) maxIdx = i;
     }
     if (minIdx == maxIdx) {
-      result.add(points[minIdx]);
+      var deepestIdx = start;
+      var maxD = (points[start]['depth'] as int?) ?? 0;
+      for (var i = start + 1; i < end; i++) {
+        final d = (points[i]['depth'] as int?) ?? 0;
+        if (d > maxD) {
+          maxD = d;
+          deepestIdx = i;
+        }
+      }
+      result.add(points[deepestIdx]);
     } else if (minIdx < maxIdx) {
       result.add(points[minIdx]);
       result.add(points[maxIdx]);

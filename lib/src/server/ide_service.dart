@@ -815,6 +815,7 @@ final class PetitParserIdeService {
             position: (item['position'] as num?)?.toInt() ?? 0,
             isSuccess: item['isSuccess'] == true,
             ruleLabel: item['ruleLabel'] as String? ?? '',
+            depth: (item['depth'] as num?)?.toInt() ?? 0,
           ),
     ];
     final totalSteps = (payload['totalSteps'] as num?)?.toInt() ?? 0;
@@ -1221,6 +1222,16 @@ final class PetitParserIdeService {
       'hasLabeledParsers': r.hasLabeledParsers,
       'hasOpaque': r.hasOpaque,
       'skippedActionKinds': r.skippedActionKinds.toList()..sort(),
+      if (r.staticLimitations.isNotEmpty)
+        'staticLimitations': [
+          for (final lim in r.staticLimitations)
+            {
+              'kind': lim.kind,
+              'label': lim.label,
+              'count': lim.count,
+              if (lim.span != null) 'span': bundle.serializeSpan(lim.span!),
+            },
+        ],
       if (r.durationMicros != null) 'durationMicros': r.durationMicros,
       'fatalErrors': [
         for (final e in r.fatalErrors)
@@ -1290,6 +1301,7 @@ final class PetitParserIdeService {
             'position': pt.position,
             'isSuccess': pt.isSuccess,
             'ruleLabel': pt.ruleLabel,
+            'depth': pt.depth,
           },
       ],
       'progressSvg': r.progressSvg,

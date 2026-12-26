@@ -8,6 +8,14 @@ export interface CodeLensCommandSpec {
 }
 
 /**
+ * Formats a CodeLens codicon label with a non-breaking space so VS Code's
+ * `inline-flex` CodeLens renderer does not collapse the space after the icon.
+ */
+function iconLabel(icon: string, label: string): string {
+  return `$(${icon})\u00A0${label}`;
+}
+
+/**
  * Pure CodeLens command specification builder (no VS Code API dependency) so
  * action order and compact status indicators can be unit-tested in Node.
  */
@@ -19,34 +27,24 @@ export function buildCodeLensSpecs(
     const target = { filePath, grammarName: item.grammarName };
     const specs: CodeLensCommandSpec[] = [
       {
-        title: '$(play) Run',
+        title: iconLabel('play', 'Run'),
         command: 'petitparser.openRun',
         arguments: [target],
         tooltip: 'Run grammar',
       },
-    ];
-    if (item.kind === 'grammarClass') {
-      specs.push({
-        title: '$(debug-alt) Debug',
-        command: 'petitparser.debugInDart',
-        arguments: [target],
-        tooltip: 'Debug grammar in Dart',
-      });
-    }
-    specs.push(
       {
-        title: '$(git-branch) Railroad',
+        title: iconLabel('git-branch', 'Railroad'),
         command: 'petitparser.openRailroad',
         arguments: [target],
         tooltip: 'Show Railroad diagram',
       },
       {
-        title: '$(references) Dependencies',
+        title: iconLabel('references', 'Dependencies'),
         command: 'petitparser.openDependencies',
         arguments: [target],
         tooltip: 'Show Dependencies graph',
       },
-    );
+    ];
     return specs;
   }
 
@@ -59,31 +57,25 @@ export function buildCodeLensSpecs(
 
     const result: CodeLensCommandSpec[] = [
       {
-        title: '$(play) Run',
+        title: iconLabel('play', 'Run'),
         command: 'petitparser.openRun',
         arguments: [target],
         tooltip: 'Run parser',
       },
       {
-        title: '$(debug-alt) Debug',
-        command: 'petitparser.debugInDart',
-        arguments: [target],
-        tooltip: 'Debug parser in Dart',
-      },
-      {
-        title: '$(inspect) Inspect',
+        title: iconLabel('inspect', 'Inspect'),
         command: 'petitparser.inspectParser',
         arguments: [target],
         tooltip: 'Inspect parser',
       },
       {
-        title: '$(git-branch) Railroad',
+        title: iconLabel('git-branch', 'Railroad'),
         command: 'petitparser.openRailroad',
         arguments: [target],
         tooltip: 'Show Railroad diagram',
       },
       {
-        title: '$(references) Dependencies',
+        title: iconLabel('references', 'Dependencies'),
         command: 'petitparser.openDependencies',
         arguments: [target],
         tooltip: 'Show Dependencies graph',
@@ -154,19 +146,13 @@ export function buildCodeLensSpecs(
     const target = { filePath, parserName: item.parserName };
     return [
       {
-        title: '$(play) Run',
+        title: iconLabel('play', 'Run'),
         command: 'petitparser.openRun',
         arguments: [target],
         tooltip: 'Run parser',
       },
       {
-        title: '$(debug-alt) Debug',
-        command: 'petitparser.debugInDart',
-        arguments: [target],
-        tooltip: 'Debug parser in Dart',
-      },
-      {
-        title: '$(git-branch) Railroad',
+        title: iconLabel('git-branch', 'Railroad'),
         command: 'petitparser.openRailroad',
         arguments: [target],
         tooltip: 'Show Railroad diagram',

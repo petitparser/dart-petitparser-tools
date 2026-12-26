@@ -335,6 +335,7 @@ class Holder {
       assert.ok(pgOk.valueTree, 'Static mode must emit structured valueTree');
       assert.ok(pgOk.valueType, 'Static mode must emit valueType');
       assert.ok(pgOk.skippedActionKinds.includes('.where'));
+      assert.ok(pgOk.staticLimitations?.some((l) => l.kind === '.where'));
       assert.ok(pgOk.progressSvg.includes('<svg'));
       assert.ok(pgOk.trace.length > 0);
       assert.ok(pgOk.profile.length > 0);
@@ -520,6 +521,7 @@ class Holder {
           'failureColumn',
           'durationMicros',
           'farthestFailurePosition',
+          'staticLimitations',
           'warmRunnerReused',
           'hasUnsavedChanges',
           'unsavedFiles',

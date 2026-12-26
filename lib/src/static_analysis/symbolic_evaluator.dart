@@ -259,7 +259,9 @@ final class _LibraryAstIndex {
     required this.units,
     required this.unitPaths,
     required this.classes,
+    required this.classFilePaths,
     required this.mixins,
+    required this.mixinFilePaths,
     required this.methods,
     required this.methodFilePaths,
     required this.topLevelFunctions,
@@ -282,7 +284,9 @@ final class _LibraryAstIndex {
   final List<CompilationUnit> units;
   final Map<CompilationUnit, String> unitPaths;
   final Map<ClassElement, ClassDeclaration> classes;
+  final Map<ClassElement, String> classFilePaths;
   final Map<MixinElement, MixinDeclaration> mixins;
+  final Map<MixinElement, String> mixinFilePaths;
   final Map<MethodElement, MethodDeclaration> methods;
   final Map<MethodElement, String> methodFilePaths;
   final Map<TopLevelFunctionElement, FunctionDeclaration> topLevelFunctions;
@@ -326,7 +330,9 @@ final class _LibraryAstIndex {
     ];
     final unitPaths = <CompilationUnit, String>{};
     final classes = <ClassElement, ClassDeclaration>{};
+    final classFilePaths = <ClassElement, String>{};
     final mixins = <MixinElement, MixinDeclaration>{};
+    final mixinFilePaths = <MixinElement, String>{};
     final methods = <MethodElement, MethodDeclaration>{};
     final methodFilePaths = <MethodElement, String>{};
     final topLevelFunctions = <TopLevelFunctionElement, FunctionDeclaration>{};
@@ -361,6 +367,7 @@ final class _LibraryAstIndex {
           final classElement = decl.declaredFragment?.element;
           if (classElement != null) {
             classes[classElement] = decl;
+            classFilePaths[classElement] = path;
           }
           final body = decl.body;
           if (body is BlockClassBody) {
@@ -379,6 +386,7 @@ final class _LibraryAstIndex {
           final mixinElement = decl.declaredFragment?.element;
           if (mixinElement != null) {
             mixins[mixinElement] = decl;
+            mixinFilePaths[mixinElement] = path;
           }
           _indexMembers(
             decl.body.members,
@@ -431,7 +439,9 @@ final class _LibraryAstIndex {
       units: units,
       unitPaths: unitPaths,
       classes: classes,
+      classFilePaths: classFilePaths,
       mixins: mixins,
+      mixinFilePaths: mixinFilePaths,
       methods: methods,
       methodFilePaths: methodFilePaths,
       topLevelFunctions: topLevelFunctions,
@@ -614,6 +624,7 @@ final class _ResolveArgCollector extends RecursiveAstVisitor<void> {
       SimpleIdentifier(:final element) => element,
       PrefixedIdentifier(:final element) => element,
       PropertyAccess(:final propertyName) => propertyName.element,
+      MethodInvocation(:final methodName) => methodName.element,
       _ => null,
     };
     if (element is MethodElement) {
@@ -712,6 +723,38 @@ final class _LocalFunctionValue extends _EvalValue {
   final String filePath;
 }
 
+final class _GrammarInstanceValue extends _EvalValue {
+  const _GrammarInstanceValue(this.interfaceElement);
+  final InterfaceElement interfaceElement;
+}
+
+final class _RootStateSnapshot {
+  _RootStateSnapshot({
+    required this.nodeCount,
+    required this.parametrizedDepth,
+    required this.skippedActions,
+    required this.userSettables,
+    required this.failedResolveResolvables,
+    required this.resolvedRootUnsetSettables,
+    required this.rootVariableCache,
+    required this.standaloneFunctionPlaceholders,
+    required this.evaluatedStandaloneFunctions,
+    required this.readScopeElements,
+  });
+
+  final int nodeCount;
+  final int parametrizedDepth;
+  final Set<String> skippedActions;
+  final List<SettableParser<dynamic>> userSettables;
+  final Set<ResolvableParser<dynamic>> failedResolveResolvables;
+  final Map<Parser<dynamic>, List<SettableParser<dynamic>>>
+  resolvedRootUnsetSettables;
+  final Map<Element, Parser<dynamic>> rootVariableCache;
+  final Map<Element, Parser<dynamic>> standaloneFunctionPlaceholders;
+  final Set<Element> evaluatedStandaloneFunctions;
+  final Set<Element>? readScopeElements;
+}
+
 /// Active `GrammarDefinition`, mixin, or implicit grammar context during
 /// symbolic evaluation.
 final class _GrammarContext {
@@ -754,6 +797,16 @@ final class _EvaluatorSession {
   final _LibraryAstIndex index;
   final bool includeInlineCodeParsers;
   final ParserOriginMap origins = ParserOriginMap();
+
+  // Session-level caches for built grammars and resolved `final` constants.
+  static const Object _noConstant = Object();
+  final Map<ClassElement, ({EvaluatedGrammar grammar, _GrammarContext context})>
+  _evaluatedClassGrammars = {};
+  final Map<MixinElement, ({EvaluatedGrammar grammar, _GrammarContext context})>
+  _evaluatedMixinGrammars = {};
+  final Set<InterfaceElement> _evaluatingBuiltGrammars = {};
+  final Set<Element> _evaluatingConstants = {};
+  final Map<Element, Object?> _finalConstantCache = {};
 
   // Per-root mutable state reset before evaluating each grammar / standalone
   // parser.
@@ -804,7 +857,9 @@ final class _EvaluatorSession {
           final classElement = decl.declaredFragment?.element;
           if (classElement != null &&
               PetitParserTypeChecker.isGrammarDefinitionSubtype(classElement)) {
-            grammars.add(_evaluateClassGrammar(decl, classElement, path));
+            grammars.add(
+              _getOrEvaluateClassGrammar(decl, classElement, path).grammar,
+            );
           } else {
             _evaluateNonGrammarClass(decl, path, grammars, standaloneParsers);
           }
@@ -812,7 +867,9 @@ final class _EvaluatorSession {
           final mixinElement = decl.declaredFragment?.element;
           if (mixinElement != null &&
               PetitParserTypeChecker.isGrammarDefinitionSubtype(mixinElement)) {
-            grammars.add(_evaluateMixinGrammar(decl, mixinElement, path));
+            grammars.add(
+              _getOrEvaluateMixinGrammar(decl, mixinElement, path).grammar,
+            );
           } else {
             _evaluateNonGrammarMixin(decl, path, grammars, standaloneParsers);
           }
@@ -857,7 +914,81 @@ final class _EvaluatorSession {
     _readScopeElements = null;
   }
 
-  EvaluatedGrammar _evaluateClassGrammar(
+  _RootStateSnapshot _saveRootState() => _RootStateSnapshot(
+    nodeCount: _nodeCount,
+    parametrizedDepth: _parametrizedDepth,
+    skippedActions: _skippedActions,
+    userSettables: _userSettables,
+    failedResolveResolvables: _failedResolveResolvables,
+    resolvedRootUnsetSettables: _resolvedRootUnsetSettables,
+    rootVariableCache: _rootVariableCache,
+    standaloneFunctionPlaceholders: _standaloneFunctionPlaceholders,
+    evaluatedStandaloneFunctions: _evaluatedStandaloneFunctions,
+    readScopeElements: _readScopeElements,
+  );
+
+  void _restoreRootState(_RootStateSnapshot snapshot) {
+    _nodeCount = snapshot.nodeCount;
+    _parametrizedDepth = snapshot.parametrizedDepth;
+    _skippedActions = snapshot.skippedActions;
+    _userSettables = snapshot.userSettables;
+    _failedResolveResolvables = snapshot.failedResolveResolvables;
+    _resolvedRootUnsetSettables = snapshot.resolvedRootUnsetSettables;
+    _rootVariableCache = snapshot.rootVariableCache;
+    _standaloneFunctionPlaceholders = snapshot.standaloneFunctionPlaceholders;
+    _evaluatedStandaloneFunctions = snapshot.evaluatedStandaloneFunctions;
+    _readScopeElements = snapshot.readScopeElements;
+  }
+
+  ({EvaluatedGrammar grammar, _GrammarContext context})
+  _getOrEvaluateClassGrammar(
+    ClassDeclaration decl,
+    ClassElement classElement,
+    String filePath, {
+    bool preserveCallerState = false,
+  }) {
+    final cached = _evaluatedClassGrammars[classElement];
+    if (cached != null) return cached;
+
+    final snapshot = preserveCallerState ? _saveRootState() : null;
+    _evaluatingBuiltGrammars.add(classElement);
+    try {
+      final result = _evaluateClassGrammar(decl, classElement, filePath);
+      _evaluatedClassGrammars[classElement] = result;
+      return result;
+    } finally {
+      _evaluatingBuiltGrammars.remove(classElement);
+      if (snapshot != null) {
+        _restoreRootState(snapshot);
+      }
+    }
+  }
+
+  ({EvaluatedGrammar grammar, _GrammarContext context})
+  _getOrEvaluateMixinGrammar(
+    MixinDeclaration decl,
+    MixinElement mixinElement,
+    String filePath, {
+    bool preserveCallerState = false,
+  }) {
+    final cached = _evaluatedMixinGrammars[mixinElement];
+    if (cached != null) return cached;
+
+    final snapshot = preserveCallerState ? _saveRootState() : null;
+    _evaluatingBuiltGrammars.add(mixinElement);
+    try {
+      final result = _evaluateMixinGrammar(decl, mixinElement, filePath);
+      _evaluatedMixinGrammars[mixinElement] = result;
+      return result;
+    } finally {
+      _evaluatingBuiltGrammars.remove(mixinElement);
+      if (snapshot != null) {
+        _restoreRootState(snapshot);
+      }
+    }
+  }
+
+  ({EvaluatedGrammar grammar, _GrammarContext context}) _evaluateClassGrammar(
     ClassDeclaration decl,
     ClassElement classElement,
     String filePath,
@@ -961,7 +1092,7 @@ final class _EvaluatorSession {
       enclosingElement: classElement,
     );
 
-    return EvaluatedGrammar(
+    final grammar = EvaluatedGrammar(
       name: decl.namePart.typeName.lexeme,
       filePath: filePath,
       isMixin: false,
@@ -980,6 +1111,7 @@ final class _EvaluatorSession {
       skippedActionKinds: {..._skippedActions},
       origins: origins,
     );
+    return (grammar: grammar, context: context);
   }
 
   /// Computes the set of [RuleKey]s transitively referenced in the Dart AST
@@ -1075,7 +1207,7 @@ final class _EvaluatorSession {
     return false;
   }
 
-  EvaluatedGrammar _evaluateMixinGrammar(
+  ({EvaluatedGrammar grammar, _GrammarContext context}) _evaluateMixinGrammar(
     MixinDeclaration decl,
     MixinElement mixinElement,
     String filePath,
@@ -1164,7 +1296,7 @@ final class _EvaluatorSession {
       }
     }
 
-    return EvaluatedGrammar(
+    final grammar = EvaluatedGrammar(
       name: decl.name.lexeme,
       filePath: filePath,
       isMixin: true,
@@ -1179,6 +1311,7 @@ final class _EvaluatorSession {
       skippedActionKinds: {..._skippedActions},
       origins: origins,
     );
+    return (grammar: grammar, context: context);
   }
 
   _GrammarContext _createGrammarContext({
@@ -2955,6 +3088,66 @@ final class _EvaluatorSession {
       return _BuilderValue(ExpressionBuilder<Object?>());
     }
 
+    // `GrammarDefinition` subclass constructor.
+    if (expr is InstanceCreationExpression &&
+        expr.staticType is InterfaceType) {
+      final typeEl = (expr.staticType! as InterfaceType).element;
+      if (PetitParserTypeChecker.isGrammarDefinitionSubtype(typeEl) &&
+          !PetitParserTypeChecker.isGrammarDefinitionClass(typeEl)) {
+        return _GrammarInstanceValue(typeEl);
+      }
+    }
+
+    // Track simple local assignments (`s = ...`, `s += ...`) for scope-aware
+    // string and int evaluation.
+    if (expr is AssignmentExpression) {
+      final lhs = PetitParserTypeChecker.unwrapParentheses(expr.leftHandSide);
+      if (lhs is SimpleIdentifier &&
+          lhs.element != null &&
+          scope.containsKey(lhs.element)) {
+        final el = lhs.element!;
+        final op = expr.operator.type;
+        if (op == TokenType.EQ) {
+          final rhsVal = _evalExpressionValue(
+            expr.rightHandSide,
+            filePath: filePath,
+            scope: scope,
+            grammarContext: grammarContext,
+          );
+          if (rhsVal != null) {
+            scope[el] = rhsVal;
+          } else {
+            scope.remove(el);
+          }
+          return rhsVal;
+        }
+        if (op == TokenType.PLUS_EQ) {
+          final prev = scope[el];
+          if (prev is _ConstantValue && prev.value is String) {
+            final rhsStr = _evalString(expr.rightHandSide, scope);
+            if (rhsStr != null &&
+                (prev.value as String).length + rhsStr.length <=
+                    ConstantEval.maxStringLength) {
+              final next = _ConstantValue((prev.value as String) + rhsStr);
+              scope[el] = next;
+              return next;
+            }
+          } else if (prev is _ConstantValue && prev.value is int) {
+            final rhsInt = _evalInt(expr.rightHandSide, scope);
+            if (rhsInt != null) {
+              final next = _ConstantValue((prev.value as int) + rhsInt);
+              scope[el] = next;
+              return next;
+            }
+          }
+          scope.remove(el);
+          return null;
+        }
+        scope.remove(el);
+        return null;
+      }
+    }
+
     // Cascade expression (`builder..primitive(...)`, `builder.group()..left(...)`,
     // `builder..group().prefix(...)`, `undefined()..set(...)`).
     if (expr is CascadeExpression) {
@@ -4097,7 +4290,14 @@ final class _EvaluatorSession {
           name: 'buildFrom',
           enclosingName: 'GrammarDefinition',
         )) {
-      return _makeOpaque('GrammarDefinition.$methodName', span);
+      return _evalGrammarBuild(
+        call,
+        methodName: methodName,
+        span: span,
+        filePath: filePath,
+        scope: scope,
+        grammarContext: grammarContext,
+      );
     }
 
     // 4. Extension methods on `Iterable<Parser>` / `Record` / `String`.
@@ -4164,9 +4364,11 @@ final class _EvaluatorSession {
           call.target != null &&
           call.target is! ThisExpression &&
           call.target is! SuperExpression;
-      if (!hasExternalTarget &&
+      final matchesActiveContext =
           grammarContext != null &&
-          call.argumentList.arguments.isEmpty) {
+          (!hasExternalTarget ||
+              _matchesGrammarContextReceiver(call.target, grammarContext));
+      if (matchesActiveContext && call.argumentList.arguments.isEmpty) {
         final resolvedMethod = isSuperCall
             ? element
             : (element.name != null
@@ -4199,53 +4401,58 @@ final class _EvaluatorSession {
           return superPlaceholder;
         }
       }
-      final methodDecl = index.methods[element];
+      final dispatchElement =
+          (matchesActiveContext && !isSuperCall && element.name != null)
+          ? (grammarContext.effectiveMethods[element.name!] ?? element)
+          : element;
+      final methodDecl = index.methods[dispatchElement];
       if (methodDecl != null && methodDecl.body is! EmptyFunctionBody) {
         final formalParams =
             methodDecl.parameters?.parameters ?? const <FormalParameter>[];
         if (formalParams.isEmpty && call.argumentList.arguments.isEmpty) {
           if (grammarContext != null) {
             final existingPlaceholder =
-                grammarContext.auxiliaryPlaceholders[element];
-            final existingKey = grammarContext.auxiliaryRuleKeys[element];
+                grammarContext.auxiliaryPlaceholders[dispatchElement];
+            final existingKey =
+                grammarContext.auxiliaryRuleKeys[dispatchElement];
             if (existingPlaceholder != null && existingKey != null) {
               origins.recordRefCallSite(existingKey, span);
               return existingPlaceholder;
             }
           }
-          final cached = _rootVariableCache[element];
+          final cached = _rootVariableCache[dispatchElement];
           if (cached != null) return cached;
-          if (_evaluatingVariables.add(element)) {
+          if (_evaluatingVariables.add(dispatchElement)) {
             try {
               final evaluated = _evalFunctionBody(
                 methodDecl.body,
-                filePath: index.methodFilePaths[element] ?? filePath,
+                filePath: index.methodFilePaths[dispatchElement] ?? filePath,
                 scope: {},
-                grammarContext: grammarContext,
+                grammarContext: matchesActiveContext ? grammarContext : null,
               );
-              _rootVariableCache[element] = evaluated;
+              _rootVariableCache[dispatchElement] = evaluated;
               return evaluated;
             } finally {
-              _evaluatingVariables.remove(element);
+              _evaluatingVariables.remove(dispatchElement);
             }
           }
         } else {
-          final ruleKey = grammarContext?.ruleKeys[element];
+          final ruleKey = grammarContext?.ruleKeys[dispatchElement];
           if (ruleKey != null) {
             origins.recordRefCallSite(ruleKey, span);
           }
           return _invokeParametrizedCallable(
-            callableKey: element,
-            callableName: element.name ?? methodName,
+            callableKey: dispatchElement,
+            callableName: dispatchElement.name ?? methodName,
             formalParams: formalParams,
             body: methodDecl.body,
-            bodyFilePath: index.methodFilePaths[element] ?? filePath,
+            bodyFilePath: index.methodFilePaths[dispatchElement] ?? filePath,
             argumentList: call.argumentList,
             callSpan: span,
             callFilePath: filePath,
             callerScope: scope,
             baseScope: const {},
-            grammarContext: grammarContext,
+            grammarContext: matchesActiveContext ? grammarContext : null,
           );
         }
       }
@@ -4868,9 +5075,16 @@ final class _EvaluatorSession {
     };
 
     // Inside a `GrammarDefinition`, mixin, or implicit class grammar.
-    if (grammarContext != null &&
-        targetElement is MethodElement &&
-        !hasExternalTarget) {
+    final Expression? refReceiver = switch (baseTargetExpr) {
+      PrefixedIdentifier(:final prefix) => prefix,
+      PropertyAccess(:final target) => target,
+      _ => null,
+    };
+    final matchesRefContext =
+        grammarContext != null &&
+        (!hasExternalTarget ||
+            _matchesGrammarContextReceiver(refReceiver, grammarContext));
+    if (matchesRefContext && targetElement is MethodElement) {
       final methodName = targetElement.name;
       final resolvedMethod = isSuperRef
           ? targetElement
@@ -6209,60 +6423,370 @@ final class _EvaluatorSession {
     };
   }
 
-  String? _evalString(Expression? expr, Map<Element, _EvalValue> scope) {
-    if (expr == null) return null;
+  Object? _resolveFinalConstantValue(Element? element) {
+    if (element == null) return _noConstant;
+    if (_finalConstantCache.containsKey(element)) {
+      return _finalConstantCache[element];
+    }
+    if (!_evaluatingConstants.add(element)) return _noConstant;
+    try {
+      Expression? expr;
+      if (element is GetterElement) {
+        final topGetter = index.topLevelGetters[element];
+        if (topGetter != null &&
+            topGetter.functionExpression.body is ExpressionFunctionBody) {
+          expr = (topGetter.functionExpression.body as ExpressionFunctionBody)
+              .expression;
+        } else {
+          final clsGetter = index.classGetters[element];
+          if (clsGetter != null && clsGetter.body is ExpressionFunctionBody) {
+            expr = (clsGetter.body as ExpressionFunctionBody).expression;
+          } else {
+            final variable = element.variable;
+            if (variable.isFinal) {
+              expr =
+                  (index.topLevelVariables[variable] ?? index.fields[variable])
+                      ?.initializer;
+            }
+          }
+        }
+      } else if (element is PropertyAccessorElement) {
+        final variable = element.variable;
+        if (variable.isFinal) {
+          expr = (index.topLevelVariables[variable] ?? index.fields[variable])
+              ?.initializer;
+        }
+      } else if (element is VariableElement && element.isFinal) {
+        expr = (index.topLevelVariables[element] ?? index.fields[element])
+            ?.initializer;
+      }
+
+      if (expr == null) {
+        _finalConstantCache[element] = _noConstant;
+        return _noConstant;
+      }
+
+      Object? resolved = _noConstant;
+      final staticType = expr.staticType;
+      if (staticType?.isDartCoreString ?? false) {
+        resolved = _evalString(expr, const {}) ?? _noConstant;
+      } else if (staticType?.isDartCoreInt ?? false) {
+        resolved = _evalInt(expr, const {}) ?? _noConstant;
+      } else if (staticType?.isDartCoreBool ?? false) {
+        resolved = _evalBool(expr, const {}) ?? _noConstant;
+      } else {
+        final s = _evalString(expr, const {});
+        if (s != null) {
+          resolved = s;
+        } else {
+          final i = _evalInt(expr, const {});
+          if (i != null) {
+            resolved = i;
+          } else {
+            final b = _evalBool(expr, const {});
+            if (b != null) resolved = b;
+          }
+        }
+      }
+      _finalConstantCache[element] = resolved;
+      return resolved;
+    } finally {
+      _evaluatingConstants.remove(element);
+    }
+  }
+
+  static Expression _unwrapExpr(Expression expr) {
     var unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
     while (unwrapped is AsExpression) {
       unwrapped = PetitParserTypeChecker.unwrapParentheses(
         unwrapped.expression,
       );
     }
-    if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
-      final bound = scope[unwrapped.element];
-      if (bound is _ConstantValue && bound.value is String) {
-        return bound.value as String;
-      }
+    return unwrapped;
+  }
+
+  String? _evalString(Expression? expr, Map<Element, _EvalValue> scope) {
+    if (expr == null) return null;
+    final unwrapped = _unwrapExpr(expr);
+    switch (unwrapped) {
+      case SimpleStringLiteral(:final value):
+        return value;
+      case AdjacentStrings(:final strings):
+        final buffer = StringBuffer();
+        for (final part in strings) {
+          final value = _evalString(part, scope);
+          if (value == null) return null;
+          if (buffer.length + value.length > ConstantEval.maxStringLength) {
+            return null;
+          }
+          buffer.write(value);
+        }
+        return buffer.toString();
+      case StringInterpolation(:final elements):
+        final buffer = StringBuffer();
+        for (final el in elements) {
+          String? chunk;
+          switch (el) {
+            case InterpolationString(:final value):
+              chunk = value;
+            case InterpolationExpression(:final expression):
+              final s = _evalString(expression, scope);
+              if (s != null) {
+                chunk = s;
+              } else {
+                final i = _evalInt(expression, scope);
+                if (i != null) {
+                  chunk = i.toString();
+                } else {
+                  final b = _evalBool(expression, scope);
+                  if (b != null) {
+                    chunk = b.toString();
+                  } else {
+                    final d = ConstantEval.evalDouble(expression);
+                    if (d != null) chunk = d.toString();
+                  }
+                }
+              }
+          }
+          if (chunk == null) return null;
+          if (buffer.length + chunk.length > ConstantEval.maxStringLength) {
+            return null;
+          }
+          buffer.write(chunk);
+        }
+        return buffer.toString();
+      case BinaryExpression(
+        :final operator,
+        :final leftOperand,
+        :final rightOperand,
+      ):
+        if (operator.type == TokenType.PLUS) {
+          final l = _evalString(leftOperand, scope);
+          final r = _evalString(rightOperand, scope);
+          if (l == null || r == null) return null;
+          return l.length + r.length <= ConstantEval.maxStringLength
+              ? l + r
+              : null;
+        }
+        if (operator.type == TokenType.STAR) {
+          final l = _evalString(leftOperand, scope);
+          final r = _evalInt(rightOperand, scope);
+          if (l == null || r == null) return null;
+          return ConstantEval.evalStringRepeat(l, r);
+        }
+        return null;
+      case ConditionalExpression(
+        :final condition,
+        :final thenExpression,
+        :final elseExpression,
+      ):
+        return switch (_evalBool(condition, scope)) {
+          true => _evalString(thenExpression, scope),
+          false => _evalString(elseExpression, scope),
+          null => null,
+        };
+      case SimpleIdentifier(:final element):
+        if (element != null) {
+          final bound = scope[element];
+          if (bound is _ConstantValue && bound.value is String) {
+            return bound.value as String;
+          }
+        }
+        final constant = ConstantEval.evalString(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(element);
+        return resolved is String ? resolved : null;
+      case PrefixedIdentifier(:final element):
+        final constant = ConstantEval.evalString(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(element);
+        return resolved is String ? resolved : null;
+      case PropertyAccess(:final propertyName):
+        final constant = ConstantEval.evalString(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(propertyName.element);
+        return resolved is String ? resolved : null;
+      case InstanceCreationExpression():
+        final ctor = unwrapped.constructorName.element;
+        if (ctor != null &&
+            ctor.library.isDartCore &&
+            ctor.enclosingElement.name == 'String') {
+          final args = PetitParserTypeChecker.positionalArguments(
+            unwrapped.argumentList,
+          );
+          if (ctor.name == 'fromCharCode' && args.length == 1) {
+            final code = _evalInt(args[0], scope);
+            return code == null
+                ? null
+                : ConstantEval.evalStringFromCharCode(code);
+          }
+          if (ctor.name == 'fromCharCodes' && args.length == 1) {
+            final codes = ConstantEval.evalIntList(args[0]);
+            return codes == null
+                ? null
+                : ConstantEval.evalStringFromCharCodes(codes);
+          }
+        }
+        return null;
+      case MethodInvocation():
+        final methodEl = unwrapped.methodName.element;
+        if (methodEl != null &&
+            (methodEl.library?.isDartCore ?? false) &&
+            unwrapped.realTarget != null) {
+          final target = unwrapped.realTarget!;
+          final methodName = unwrapped.methodName.name;
+          final args = PetitParserTypeChecker.positionalArguments(
+            unwrapped.argumentList,
+          );
+          if (target.staticType?.isDartCoreString ?? false) {
+            final targetVal = _evalString(target, scope);
+            if (targetVal == null) return null;
+            return switch (methodName) {
+              'replaceFirst' when args.length >= 2 && args.length <= 3 =>
+                ConstantEval.evalStringMethod(
+                  targetVal,
+                  methodName,
+                  str0: _evalString(args[0], scope),
+                  str1: _evalString(args[1], scope),
+                  int0: args.length == 3 ? _evalInt(args[2], scope) : null,
+                ),
+              'replaceAll' when args.length == 2 =>
+                ConstantEval.evalStringMethod(
+                  targetVal,
+                  methodName,
+                  str0: _evalString(args[0], scope),
+                  str1: _evalString(args[1], scope),
+                ),
+              'substring' when args.isNotEmpty && args.length <= 2 =>
+                ConstantEval.evalStringMethod(
+                  targetVal,
+                  methodName,
+                  int0: _evalInt(args[0], scope),
+                  int1: args.length == 2 ? _evalInt(args[1], scope) : null,
+                ),
+              'toLowerCase' ||
+              'toUpperCase' ||
+              'trim' ||
+              'trimLeft' ||
+              'trimRight' when args.isEmpty => ConstantEval.evalStringMethod(
+                targetVal,
+                methodName,
+              ),
+              _ => null,
+            };
+          }
+          if (methodName == 'join' && args.length <= 1) {
+            final list = _evalConstantStringList(target, '', scope);
+            if (list == null) return null;
+            final sep = args.isEmpty ? '' : _evalString(args[0], scope);
+            if (sep == null) return null;
+            var totalLen = list.length > 1 ? (list.length - 1) * sep.length : 0;
+            for (final item in list) {
+              totalLen += item.$1.length;
+              if (totalLen > ConstantEval.maxStringLength) return null;
+            }
+            return list.map((item) => item.$1).join(sep);
+          }
+        }
+        return null;
+      default:
+        return ConstantEval.evalString(unwrapped);
     }
-    return ConstantEval.evalString(unwrapped);
   }
 
   int? _evalInt(Expression? expr, Map<Element, _EvalValue> scope) {
     if (expr == null) return null;
-    var unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
-    while (unwrapped is AsExpression) {
-      unwrapped = PetitParserTypeChecker.unwrapParentheses(
-        unwrapped.expression,
-      );
+    final unwrapped = _unwrapExpr(expr);
+    switch (unwrapped) {
+      case IntegerLiteral(:final value):
+        return value;
+      case PrefixExpression(:final operator, :final operand):
+        final inner = _evalInt(operand, scope);
+        if (inner == null) return null;
+        return switch (operator.type) {
+          TokenType.MINUS => -inner,
+          TokenType.PLUS => inner,
+          _ => null,
+        };
+      case BinaryExpression(
+        :final operator,
+        :final leftOperand,
+        :final rightOperand,
+      ):
+        final l = _evalInt(leftOperand, scope);
+        final r = _evalInt(rightOperand, scope);
+        if (l == null || r == null) return null;
+        return switch (operator.type) {
+          TokenType.PLUS => l + r,
+          TokenType.MINUS => l - r,
+          TokenType.STAR => l * r,
+          TokenType.TILDE_SLASH when r != 0 => l ~/ r,
+          TokenType.PERCENT when r != 0 => l % r,
+          _ => null,
+        };
+      case ConditionalExpression(
+        :final condition,
+        :final thenExpression,
+        :final elseExpression,
+      ):
+        return switch (_evalBool(condition, scope)) {
+          true => _evalInt(thenExpression, scope),
+          false => _evalInt(elseExpression, scope),
+          null => null,
+        };
+      case SimpleIdentifier(:final element):
+        if (element != null) {
+          final bound = scope[element];
+          if (bound is _ConstantValue && bound.value is int) {
+            return bound.value as int;
+          }
+        }
+        if (element?.name == 'unbounded' &&
+            PetitParserTypeChecker.isPetitParserLibrary(element?.library)) {
+          return unbounded;
+        }
+        final constant = ConstantEval.evalInt(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(element);
+        return resolved is int ? resolved : null;
+      case PrefixedIdentifier(:final prefix, :final identifier):
+        if (identifier.name == 'length' &&
+            (prefix.staticType?.isDartCoreString ?? false)) {
+          return _evalString(prefix, scope)?.length;
+        }
+        final constant = ConstantEval.evalInt(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(identifier.element);
+        return resolved is int ? resolved : null;
+      case PropertyAccess(:final realTarget, :final propertyName):
+        if (propertyName.name == 'length' &&
+            (realTarget.staticType?.isDartCoreString ?? false)) {
+          return _evalString(realTarget, scope)?.length;
+        }
+        final constant = ConstantEval.evalInt(unwrapped);
+        if (constant != null) return constant;
+        final resolved = _resolveFinalConstantValue(propertyName.element);
+        return resolved is int ? resolved : null;
+      default:
+        return ConstantEval.evalInt(unwrapped);
     }
-    if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
-      final bound = scope[unwrapped.element];
-      if (bound is _ConstantValue && bound.value is int) {
-        return bound.value as int;
-      }
-    }
-    if (unwrapped is SimpleIdentifier &&
-        unwrapped.element?.name == 'unbounded' &&
-        PetitParserTypeChecker.isPetitParserLibrary(
-          unwrapped.element?.library,
-        )) {
-      return unbounded;
-    }
-    return ConstantEval.evalInt(unwrapped);
   }
 
   bool? _evalBool(Expression? expr, Map<Element, _EvalValue> scope) {
     if (expr == null) return null;
-    var unwrapped = PetitParserTypeChecker.unwrapParentheses(expr);
-    while (unwrapped is AsExpression) {
-      unwrapped = PetitParserTypeChecker.unwrapParentheses(
-        unwrapped.expression,
-      );
-    }
+    final unwrapped = _unwrapExpr(expr);
     if (unwrapped is SimpleIdentifier && unwrapped.element != null) {
       final bound = scope[unwrapped.element];
       if (bound is _ConstantValue && bound.value is bool) {
         return bound.value as bool;
       }
+    }
+    if (unwrapped is ConditionalExpression) {
+      return switch (_evalBool(unwrapped.condition, scope)) {
+        true => _evalBool(unwrapped.thenExpression, scope),
+        false => _evalBool(unwrapped.elseExpression, scope),
+        null => null,
+      };
     }
     if (unwrapped is PrefixExpression &&
         unwrapped.operator.type == TokenType.BANG) {
@@ -6332,8 +6856,314 @@ final class _EvaluatorSession {
           return op == TokenType.EQ_EQ ? lb == rb : lb != rb;
         }
       }
+      if (op == TokenType.LT ||
+          op == TokenType.LT_EQ ||
+          op == TokenType.GT ||
+          op == TokenType.GT_EQ) {
+        final li = _evalInt(unwrapped.leftOperand, scope);
+        final ri = _evalInt(unwrapped.rightOperand, scope);
+        if (li != null && ri != null) {
+          return switch (op) {
+            TokenType.LT => li < ri,
+            TokenType.LT_EQ => li <= ri,
+            TokenType.GT => li > ri,
+            TokenType.GT_EQ => li >= ri,
+            _ => null,
+          };
+        }
+      }
     }
-    return ConstantEval.evalBool(unwrapped);
+    final constant = ConstantEval.evalBool(unwrapped);
+    if (constant != null) return constant;
+    final Element? finalEl = switch (unwrapped) {
+      SimpleIdentifier(:final element) => element,
+      PrefixedIdentifier(:final element) => element,
+      PropertyAccess(:final propertyName) => propertyName.element,
+      _ => null,
+    };
+    final resolved = _resolveFinalConstantValue(finalEl);
+    return resolved is bool ? resolved : null;
+  }
+
+  static bool _matchesGrammarContextReceiver(
+    Expression? receiver,
+    _GrammarContext grammarContext,
+  ) {
+    if (receiver == null || receiver is ThisExpression) return true;
+    final contextEl = grammarContext.interfaceElement;
+    if (contextEl == null) return false;
+    final receiverType = receiver.staticType;
+    if (receiverType is! InterfaceType) return false;
+    final receiverEl = receiverType.element;
+    if (receiverEl == contextEl) return true;
+    if (contextEl.allSupertypes.any((s) => s.element == receiverEl)) {
+      return true;
+    }
+    if (receiverEl.allSupertypes.any((s) => s.element == contextEl)) {
+      return true;
+    }
+    if (contextEl is MixinElement &&
+        contextEl.superclassConstraints.any(
+          (c) =>
+              c.element == receiverEl ||
+              c.allSupertypes.any((s) => s.element == receiverEl),
+        )) {
+      return true;
+    }
+    return false;
+  }
+
+  InterfaceElement? _resolveGrammarTargetElement(
+    MethodInvocation call,
+    Map<Element, _EvalValue> scope,
+  ) {
+    final rawTarget = call.realTarget;
+    if (rawTarget == null ||
+        rawTarget is ThisExpression ||
+        rawTarget is SuperExpression) {
+      final cls = call.thisOrAncestorOfType<ClassDeclaration>();
+      if (cls != null) return cls.declaredFragment?.element;
+      final mxn = call.thisOrAncestorOfType<MixinDeclaration>();
+      if (mxn != null) return mxn.declaredFragment?.element;
+      return null;
+    }
+
+    final target = _unwrapExpr(rawTarget);
+    final staticType = target.staticType;
+    if (staticType is InterfaceType) {
+      final typeEl = staticType.element;
+      if (PetitParserTypeChecker.isGrammarDefinitionSubtype(typeEl) &&
+          !PetitParserTypeChecker.isGrammarDefinitionClass(typeEl) &&
+          !(typeEl is ClassElement && typeEl.isAbstract)) {
+        return typeEl;
+      }
+    }
+
+    if (target is SimpleIdentifier && target.element != null) {
+      final bound = scope[target.element];
+      if (bound is _GrammarInstanceValue) {
+        return bound.interfaceElement;
+      }
+    }
+
+    final Element? varOrAccessor = switch (target) {
+      SimpleIdentifier(:final element) => element,
+      PrefixedIdentifier(:final element) => element,
+      PropertyAccess(:final propertyName) => propertyName.element,
+      _ => null,
+    };
+    final VariableElement? variable = switch (varOrAccessor) {
+      VariableElement v => v,
+      PropertyAccessorElement a => a.variable,
+      _ => null,
+    };
+    if (variable != null && variable.isFinal) {
+      final init = (index.topLevelVariables[variable] ?? index.fields[variable])
+          ?.initializer;
+      final initType = init?.staticType;
+      if (initType is InterfaceType) {
+        final initEl = initType.element;
+        if (PetitParserTypeChecker.isGrammarDefinitionSubtype(initEl) &&
+            !PetitParserTypeChecker.isGrammarDefinitionClass(initEl)) {
+          return initEl;
+        }
+      }
+    }
+
+    if (staticType is InterfaceType) {
+      final typeEl = staticType.element;
+      if (PetitParserTypeChecker.isGrammarDefinitionSubtype(typeEl) &&
+          !PetitParserTypeChecker.isGrammarDefinitionClass(typeEl)) {
+        return typeEl;
+      }
+    }
+    return null;
+  }
+
+  void _absorbBuiltGrammarResult(Parser<dynamic> root) {
+    final visited = Set<Parser<dynamic>>.identity();
+    for (final node in allParser(root)) {
+      if (!visited.add(node)) continue;
+      if (node is ResolvableParser &&
+          !(node is SettableParser && node.delegate is FailureParser)) {
+        _failedResolveResolvables.add(node);
+      }
+      if (node is OpaqueParser) {
+        _skippedActions.add('opaque');
+      } else if (node is WhereParser) {
+        _skippedActions.add('.where');
+      } else if (node is ContinuationParser) {
+        _skippedActions.add('.callCC');
+      } else if (node is MapParser) {
+        _skippedActions.add('.map');
+      }
+    }
+  }
+
+  Parser<dynamic> _evalGrammarBuild(
+    MethodInvocation call, {
+    required String methodName,
+    required AstSpan span,
+    required String filePath,
+    required Map<Element, _EvalValue> scope,
+    required _GrammarContext? grammarContext,
+  }) {
+    final rawTarget = call.realTarget;
+    final bool isImplicitSelf =
+        rawTarget == null ||
+        rawTarget is ThisExpression ||
+        rawTarget is SuperExpression;
+
+    InterfaceElement? targetEl;
+    var isActiveContext = false;
+    if (isImplicitSelf && grammarContext != null) {
+      isActiveContext = true;
+      targetEl = grammarContext.interfaceElement;
+    } else {
+      targetEl = _resolveGrammarTargetElement(call, scope);
+      if (targetEl != null &&
+          grammarContext != null &&
+          targetEl == grammarContext.interfaceElement) {
+        isActiveContext = true;
+      }
+    }
+
+    if (!isActiveContext) {
+      if (targetEl == null || _evaluatingBuiltGrammars.contains(targetEl)) {
+        return _makeOpaque('GrammarDefinition.$methodName', span);
+      }
+      if (targetEl is ClassElement && !index.classes.containsKey(targetEl)) {
+        return _makeOpaque('GrammarDefinition.$methodName', span);
+      }
+      if (targetEl is MixinElement && !index.mixins.containsKey(targetEl)) {
+        return _makeOpaque('GrammarDefinition.$methodName', span);
+      }
+    }
+
+    ({EvaluatedGrammar grammar, _GrammarContext context})? built;
+    _GrammarContext targetContext;
+    if (isActiveContext) {
+      targetContext = grammarContext!;
+    } else {
+      if (targetEl is ClassElement) {
+        built = _getOrEvaluateClassGrammar(
+          index.classes[targetEl]!,
+          targetEl,
+          index.classFilePaths[targetEl] ?? filePath,
+          preserveCallerState: true,
+        );
+      } else if (targetEl is MixinElement) {
+        built = _getOrEvaluateMixinGrammar(
+          index.mixins[targetEl]!,
+          targetEl,
+          index.mixinFilePaths[targetEl] ?? filePath,
+          preserveCallerState: true,
+        );
+      } else {
+        return _makeOpaque('GrammarDefinition.$methodName', span);
+      }
+      targetContext = built.context;
+    }
+
+    if (methodName == 'build') {
+      final startArg = PetitParserTypeChecker.namedArgument(
+        call.argumentList,
+        'start',
+      );
+      var targetRuleName = 'start';
+      if (startArg != null) {
+        final startExpr = _unwrapExpr(startArg.argumentExpression);
+        final startEl = switch (startExpr) {
+          SimpleIdentifier(:final element) => element,
+          PrefixedIdentifier(:final element) => element,
+          PropertyAccess(:final propertyName) => propertyName.element,
+          _ => null,
+        };
+        if (startEl is MethodElement && startEl.name != null) {
+          targetRuleName = startEl.name!;
+        } else {
+          return _makeOpaque('GrammarDefinition.build', span);
+        }
+      }
+
+      if (isActiveContext) {
+        final targetMethod = targetContext.effectiveMethods[targetRuleName];
+        final placeholder = targetMethod != null
+            ? targetContext.placeholders[targetMethod]
+            : null;
+        if (placeholder == null) {
+          return _makeOpaque('GrammarDefinition.build', span);
+        }
+        final ruleKey = targetContext.ruleKeys[targetMethod];
+        if (ruleKey != null) {
+          origins.recordRefCallSite(ruleKey, span);
+        }
+        return placeholder;
+      }
+
+      final nonNullBuilt = built!;
+      final ruleKey = targetRuleName == 'start'
+          ? nonNullBuilt.grammar.startRuleKey
+          : nonNullBuilt.context.ruleKeys[nonNullBuilt
+                .context
+                .effectiveMethods[targetRuleName]];
+      final wrapper = ruleKey != null
+          ? nonNullBuilt.grammar.rules[ruleKey]
+          : null;
+      if (ruleKey == null || wrapper == null) {
+        return _makeOpaque('GrammarDefinition.build', span);
+      }
+      origins.recordRefCallSite(ruleKey, span);
+      _absorbBuiltGrammarResult(wrapper);
+      return wrapper;
+    }
+
+    // `buildFrom(parser, ...)`
+    final args = PetitParserTypeChecker.positionalArguments(call.argumentList);
+    if (args.isEmpty) {
+      return _makeOpaque('GrammarDefinition.buildFrom', span);
+    }
+
+    if (isActiveContext) {
+      return _evalParser(
+        args[0],
+        filePath: filePath,
+        scope: scope,
+        grammarContext: targetContext,
+      );
+    }
+
+    final nonNullBuilt = built!;
+    final prevInternalCount = nonNullBuilt.context.internalPlaceholders.length;
+    final inner = _evalParser(
+      args[0],
+      filePath: filePath,
+      scope: scope,
+      grammarContext: targetContext,
+    );
+
+    Parser<dynamic> result = inner;
+    final seen = Set<Parser<dynamic>>.identity();
+    while (result is SettableParser &&
+        nonNullBuilt.context.internalPlaceholders.contains(result) &&
+        seen.add(result)) {
+      result = result.delegate;
+    }
+
+    final isExistingRuleWrapper = nonNullBuilt.grammar.rules.values.any(
+      (w) => identical(w, result),
+    );
+    final addedInternal =
+        nonNullBuilt.context.internalPlaceholders.length > prevInternalCount;
+    if (!isExistingRuleWrapper || addedInternal) {
+      _resolveInternalPlaceholders(
+        result,
+        nonNullBuilt.context.internalPlaceholders,
+        Set<Parser<dynamic>>.identity(),
+      );
+    }
+    _absorbBuiltGrammarResult(result);
+    return result;
   }
 
   OpaqueParser _makeOpaque(String description, AstSpan span, {String? reason}) {

@@ -209,12 +209,14 @@ final class RunProgressPoint {
     required this.position,
     required this.isSuccess,
     required this.ruleLabel,
+    this.depth = 0,
   });
 
   final int step;
   final int position;
   final bool isSuccess;
   final String ruleLabel;
+  final int depth;
 }
 
 /// Phase of a chronological time-travel debugger step event.
@@ -306,6 +308,28 @@ final class RunDebugStep {
   final AstSpan? originSpan;
 }
 
+/// A language-affecting or non-executable construct encountered in Static mode.
+final class RunStaticLimitation {
+  const RunStaticLimitation({
+    required this.kind,
+    required this.label,
+    this.count = 1,
+    this.span,
+  });
+
+  /// Construct category: `'custom'`, `'.where'`, or `'.callCC'`.
+  final String kind;
+
+  /// Short description of the representative construct (e.g. `indent.during(...)`).
+  final String label;
+
+  /// Total distinct occurrences of [kind] reachable from the target parser.
+  final int count;
+
+  /// Source span of the first occurrence in Dart code, if known.
+  final AstSpan? span;
+}
+
 /// Full six-view result produced by a single fused pass of
 /// [StaticRunner].
 final class StaticRunResult {
@@ -323,6 +347,7 @@ final class StaticRunResult {
     this.hasLabeledParsers = false,
     required this.hasOpaque,
     required this.skippedActionKinds,
+    this.staticLimitations = const [],
     required this.fatalErrors,
     required this.trace,
     required this.traceTruncated,
@@ -365,6 +390,7 @@ final class StaticRunResult {
   final bool hasLabeledParsers;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
+  final List<RunStaticLimitation> staticLimitations;
   final List<RunFatalError> fatalErrors;
   final int? durationMicros;
   final List<RunTraceNode> trace;
@@ -437,6 +463,7 @@ final class CompiledStaticRun {
     required this.optimized,
     required this.hasOpaque,
     required this.skippedActionKinds,
+    required this.staticLimitations,
     required this.fatalErrors,
     required this._metaById,
     required this._sessionSlot,
@@ -451,6 +478,7 @@ final class CompiledStaticRun {
   final bool optimized;
   final bool hasOpaque;
   final Set<String> skippedActionKinds;
+  final List<RunStaticLimitation> staticLimitations;
   final List<RunFatalError> fatalErrors;
   final List<_NodeMeta> _metaById;
   final _SessionSlot _sessionSlot;
@@ -580,6 +608,7 @@ final class CompiledStaticRun {
       hasLabeledParsers: hasLabeledParsers,
       hasOpaque: hasOpaque,
       skippedActionKinds: skippedActionKinds,
+      staticLimitations: staticLimitations,
       fatalErrors: const [],
       durationMicros: cleanDurationMicros,
       trace: session.buildTrace(),
@@ -612,6 +641,7 @@ final class CompiledStaticRun {
         hasLabeledParsers: hasLabeledParsers,
         hasOpaque: hasOpaque,
         skippedActionKinds: skippedActionKinds,
+        staticLimitations: staticLimitations,
         fatalErrors: fatalErrors,
         trace: const [],
         traceTruncated: false,
@@ -775,10 +805,55 @@ abstract final class StaticRunner {
 
     var hasOpaque = false;
     var hasAnyRuleWrapper = false;
+    final limitationOrder = ['custom', '.where', '.callCC'];
+    final limitationSeen = <String>{};
+    final limitationCounts = <String, int>{};
+    final limitationFirstLabel = <String, String>{};
+    final limitationFirstSpan = <String, AstSpan?>{};
+
+    void recordLimitation(String kind, String label, AstSpan? span) {
+      final key = span != null
+          ? '$kind|${span.filePath}|${span.offset}'
+          : '$kind|$label';
+      if (!limitationSeen.add(key)) return;
+      limitationCounts[kind] = (limitationCounts[kind] ?? 0) + 1;
+      limitationFirstLabel.putIfAbsent(kind, () => label);
+      final existingSpan = limitationFirstSpan[kind];
+      if (existingSpan == null && span != null) {
+        limitationFirstSpan[kind] = span;
+      }
+    }
+
     for (final node in analyzer.parsers) {
-      if (node is OpaqueParser) hasOpaque = true;
+      if (node is OpaqueParser) {
+        hasOpaque = true;
+        recordLimitation(
+          'custom',
+          node.description,
+          effectiveOrigins.spanFor(node),
+        );
+      } else if (node is WhereParser) {
+        recordLimitation('.where', '.where()', effectiveOrigins.spanFor(node));
+      } else if (node is ContinuationParser) {
+        recordLimitation(
+          '.callCC',
+          '.callCC()',
+          effectiveOrigins.spanFor(node),
+        );
+      }
       if (effectiveOrigins.isRuleWrapper(node)) hasAnyRuleWrapper = true;
     }
+
+    final staticLimitations = List<RunStaticLimitation>.unmodifiable([
+      for (final kind in limitationOrder)
+        if ((limitationCounts[kind] ?? 0) > 0)
+          RunStaticLimitation(
+            kind: kind,
+            label: limitationFirstLabel[kind]!,
+            count: limitationCounts[kind]!,
+            span: limitationFirstSpan[kind],
+          ),
+    ]);
     // If no evaluator-owned rule wrappers exist (e.g., standalone plain parser),
     // automatically trace all nodes so Trace/Profile/Backtrack remain useful.
     final effectiveLabeledOnly = labeledOnly && hasAnyRuleWrapper;
@@ -837,6 +912,7 @@ abstract final class StaticRunner {
       optimized: optimized,
       hasOpaque: hasOpaque,
       skippedActionKinds: Set.unmodifiable(skippedActionKinds),
+      staticLimitations: staticLimitations,
       fatalErrors: List.unmodifiable(fatalErrors),
       metaById: metaById,
       sessionSlot: sessionSlot,
@@ -1014,7 +1090,7 @@ String renderProgressSvg(
   required int totalSteps,
   String idPrefix = 'pp-prog',
   double width = 560,
-  double height = 100,
+  double height = 200,
 }) {
   const padLeft = 8.0;
   const padRight = 8.0;
@@ -1024,6 +1100,7 @@ String renderProgressSvg(
   final plotH = math.max(10.0, height - padTop - padBottom);
   final maxPos = math.max(1, inputLength);
   final maxStep = points.isEmpty ? 1 : math.max(1, points.last.step);
+  final maxDepth = points.fold<int>(0, (acc, p) => math.max(acc, p.depth));
   final aspect = points.isEmpty ? 'xMidYMid meet' : 'none';
 
   final buf = StringBuffer()
@@ -1042,6 +1119,7 @@ String renderProgressSvg(
       'data-pad-bottom="${padBottom.toStringAsFixed(1)}" '
       'data-max-step="$maxStep" '
       'data-max-pos="$maxPos" '
+      'data-max-depth="$maxDepth" '
       'data-total-steps="$totalSteps" '
       'data-input-length="$inputLength" '
       'id="${_escapeAttr(idPrefix)}-svg">',
@@ -1086,6 +1164,42 @@ String renderProgressSvg(
   }
 
   double xOf(int step) => padLeft + (step / maxStep) * plotW;
+
+  // Dimmed stack-depth area chart in background (scaled to 85% of plot height).
+  if (maxDepth > 0 && points.length >= 2) {
+    final baselineY = padTop + plotH;
+    double yOfDepth(int d) =>
+        padTop + plotH * (1.0 - (d.clamp(0, maxDepth) / maxDepth) * 0.85);
+    final depthLine = StringBuffer();
+    final firstPt = points.first;
+    var prevX = xOf(firstPt.step).toStringAsFixed(1);
+    var prevY = yOfDepth(firstPt.depth).toStringAsFixed(1);
+    depthLine.write('$prevX,$prevY');
+    for (var i = 1; i < points.length; i++) {
+      final prev = points[i - 1];
+      final pt = points[i];
+      final currX = xOf(pt.step).toStringAsFixed(1);
+      final currY = yOfDepth(pt.depth).toStringAsFixed(1);
+      if (pt.depth > prev.depth) {
+        depthLine.write(' $currX,$prevY $currX,$currY');
+      } else if (pt.depth < prev.depth) {
+        depthLine.write(' $prevX,$currY $currX,$currY');
+      } else {
+        depthLine.write(' $currX,$currY');
+      }
+      prevX = currX;
+      prevY = currY;
+    }
+    final firstX = xOf(points.first.step).toStringAsFixed(1);
+    final lastX = xOf(points.last.step).toStringAsFixed(1);
+    final baseY = baselineY.toStringAsFixed(1);
+    buf
+      ..writeln(
+        '<polygon class="pp-prog-depth-area" '
+        'points="$firstX,$baseY $depthLine $lastX,$baseY"/>',
+      )
+      ..writeln('<polyline class="pp-prog-depth-line" points="$depthLine"/>');
+  }
 
   final polyPoints = StringBuffer();
   for (var i = 0; i < points.length; i++) {
@@ -1143,6 +1257,17 @@ const String _progressSvgStyles = '''
 .pp-prog-empty {
   fill: var(--pp-muted-fg, #64748b);
   font-style: italic;
+}
+.pp-prog-depth-area {
+  fill: color-mix(in srgb, var(--pp-muted-fg, #64748b) 14%, transparent);
+  stroke: none;
+}
+.pp-prog-depth-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--pp-muted-fg, #64748b) 28%, transparent);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-line {
   fill: none;
@@ -1207,15 +1332,21 @@ List<RunProgressPoint> _downsampleProgress(
 
     var bestIdx = start;
     var bestDelta = -1;
+    var bestDepthDelta = -1;
     var bestExcursion = -1;
     final anchorPos = out.last.position;
 
     for (var i = start; i < end; i++) {
       final delta = (raw[i].position - raw[i - 1].position).abs();
+      final depthDelta = (raw[i].depth - raw[i - 1].depth).abs();
       final excursion = (raw[i].position - anchorPos).abs();
       if (delta > bestDelta ||
-          (delta == bestDelta && excursion > bestExcursion)) {
+          (delta == bestDelta && depthDelta > bestDepthDelta) ||
+          (delta == bestDelta &&
+              depthDelta == bestDepthDelta &&
+              excursion > bestExcursion)) {
         bestDelta = delta;
+        bestDepthDelta = depthDelta;
         bestExcursion = excursion;
         bestIdx = i;
       }
@@ -1485,15 +1616,16 @@ final class _RunSession {
         parentIndex: parentStepIndex,
         visitCount: visitCount,
       );
+      _stepIndexStack.add(enterIndex);
       rawProgress.add(
         RunProgressPoint(
           step: enterStep,
           position: startPos,
           isSuccess: true,
           ruleLabel: meta.label,
+          depth: _stepIndexStack.length,
         ),
       );
-      _stepIndexStack.add(enterIndex);
     }
 
     Result<R>? result;
@@ -1599,6 +1731,7 @@ final class _RunSession {
             position: result != null ? result.position : lastPosition,
             isSuccess: result is Success,
             ruleLabel: meta.label,
+            depth: _stepIndexStack.length,
           ),
         );
         if (_stepIndexStack.isNotEmpty) {

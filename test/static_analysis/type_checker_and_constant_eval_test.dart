@@ -260,6 +260,87 @@ final notNull = 42;
     check(ConstantEval.isNullConstant(initOf('notNull'))).isFalse;
   });
 
+  test('ConstantEval evaluates bounded string methods, repetition, constructors, and length', () async {
+    final result = await _resolveSnippet(tempDir, 'constants_strings.dart', r'''
+const base = '  Hello:World  ';
+const flag = true;
+const rep = 'ab' * 3;
+const repTooBig = 'a' * 2000;
+const repNeg = 'a' * -1;
+const cond = flag ? 'yes' : 'no';
+const fromCode = String.fromCharCode(65);
+const fromCodeInvalid = String.fromCharCode(0x110000);
+const fromCodes = String.fromCharCodes([65, 66, 67]);
+final rf = base.replaceFirst(':', '-');
+final rfStart = 'a:b:c'.replaceFirst(':', '-', 2);
+final rfBadStart = 'a:b'.replaceFirst(':', '-', 99);
+final ra = 'a-b-c'.replaceAll('-', '_');
+final sub1 = 'abcdef'.substring(2);
+final sub2 = 'abcdef'.substring(1, 4);
+final subBad = 'abc'.substring(5);
+final low = 'AbC'.toLowerCase();
+final up = 'AbC'.toUpperCase();
+final tr = base.trim();
+final tl = base.trimLeft();
+final trr = base.trimRight();
+final joined = ['a', 'b', 'c'].join(',');
+final joinedDefault = ['x', 'y'].join();
+final len1 = 'hello'.length;
+final len2 = ('ab' * 3).length;
+final condInt = flag ? 10 : 20;
+''');
+
+    Expression initOf(String name) {
+      for (final decl
+          in result.unit.declarations
+              .whereType<TopLevelVariableDeclaration>()) {
+        for (final variable in decl.variables.variables) {
+          if (variable.name.lexeme == name) {
+            return variable.initializer!;
+          }
+        }
+      }
+      throw StateError('Missing $name');
+    }
+
+    check(ConstantEval.evalString(initOf('rep'))).equals('ababab');
+    check(ConstantEval.evalString(initOf('repTooBig'))).isNull;
+    check(ConstantEval.evalString(initOf('repNeg'))).isNull;
+    check(ConstantEval.evalString(initOf('cond'))).equals('yes');
+    check(ConstantEval.evalString(initOf('fromCode'))).equals('A');
+    check(ConstantEval.evalString(initOf('fromCodeInvalid'))).isNull;
+    check(ConstantEval.evalString(initOf('fromCodes'))).equals('ABC');
+    check(ConstantEval.evalString(initOf('rf'))).equals('  Hello-World  ');
+    check(ConstantEval.evalString(initOf('rfStart'))).equals('a:b-c');
+    check(ConstantEval.evalString(initOf('rfBadStart'))).isNull;
+    check(ConstantEval.evalString(initOf('ra'))).equals('a_b_c');
+    check(ConstantEval.evalString(initOf('sub1'))).equals('cdef');
+    check(ConstantEval.evalString(initOf('sub2'))).equals('bcd');
+    check(ConstantEval.evalString(initOf('subBad'))).isNull;
+    check(ConstantEval.evalString(initOf('low'))).equals('abc');
+    check(ConstantEval.evalString(initOf('up'))).equals('ABC');
+    check(ConstantEval.evalString(initOf('tr'))).equals('Hello:World');
+    check(ConstantEval.evalString(initOf('tl'))).equals('Hello:World  ');
+    check(ConstantEval.evalString(initOf('trr'))).equals('  Hello:World');
+    check(ConstantEval.evalString(initOf('joined'))).equals('a,b,c');
+    check(ConstantEval.evalString(initOf('joinedDefault'))).equals('xy');
+    check(ConstantEval.evalInt(initOf('len1'))).equals(5);
+    check(ConstantEval.evalInt(initOf('len2'))).equals(6);
+    check(ConstantEval.evalInt(initOf('condInt'))).equals(10);
+    check(ConstantEval.evalStringRepeat('a', 0)).equals('');
+    check(ConstantEval.evalStringRepeat('', 10)).equals('');
+    check(ConstantEval.evalStringRepeat('x' * 100, 700)).isNull;
+    check(ConstantEval.evalStringMethod('abc', 'unknown')).isNull;
+    check(
+      ConstantEval.evalStringMethod(
+        'abc',
+        'replaceAll',
+        str0: '',
+        str1: 'z' * 20000,
+      ),
+    ).isNull;
+  });
+
   test('OpaqueParser exposes failure messages, identity equality, copy, and parse behavior', () {
     final descriptions = <String, String>{
       'external:foo': "External parser 'foo'",

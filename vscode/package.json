@@ -728,6 +728,27 @@
           "maximum": 500000,
           "description": "Maximum number of chronological time-travel debugger step events retained per run (0 disables step recording; larger caps retain a few megabytes of ephemeral trace data for deep grammars)."
         },
+        "petitparser.run.examples": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "description": "Saved labelled example inputs per parser target (e.g. \"lib/grammar.dart#MyGrammar\": { \"Simple\": \"1 + 2\" }). The first example for a parser loads automatically when opened in the Run panel."
+        },
         "petitparser.live.factories": {
           "type": "object",
           "default": {},

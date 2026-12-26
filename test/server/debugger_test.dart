@@ -226,6 +226,8 @@ void main() {
         final livePolyPts = livePolyMatch!.group(1)!.split(' ');
         check(livePolyPts.first).startsWith('8.0,');
         check(livePolyPts.last).startsWith('552.0,');
+        check(liveProgress.any((p) => ((p['depth'] as int?) ?? 0) > 0)).isTrue;
+        check(liveRes['progressSvg'] as String).contains('pp-prog-depth-area');
         check(liveLabels.length).isLessThan(liveSteps.length);
         check(liveSpans).isNotEmpty;
         for (final step in liveSteps) {

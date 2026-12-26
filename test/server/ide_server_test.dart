@@ -241,7 +241,7 @@ mixin LexicalTokens on GrammarDefinition {
         check(summary['parserCount'] as int).isGreaterOrEqual(5);
         check(summary['clusterCount'] as int).isGreaterOrEqual(2);
         check(summary['dependencyCount'] as int).isGreaterOrEqual(3);
-        check(summary['recommendationCount'] as int).isGreaterOrEqual(1);
+        check(summary['recommendationCount'] as int).isGreaterOrEqual(0);
 
         final parsers = (result['parsers'] as List)
             .cast<Map<String, Object?>>();

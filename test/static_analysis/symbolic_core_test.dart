@@ -820,4 +820,259 @@ class CustomOpaqueGrammar extends GrammarDefinition<Object?> {
       );
     });
   });
+
+  group('GrammarDefinition build() / buildFrom() and scope-aware string evaluation', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('pp_build_and_strings_');
+      final targetConfig = File(
+        '${tempDir.path}/.dart_tool/package_config.json',
+      );
+      writeResolvedPackageConfig(targetConfig);
+      File('${tempDir.path}/pubspec.yaml').writeAsStringSync('''
+name: temp_build_pkg
+environment:
+  sdk: ^3.14.0
+dependencies:
+  petitparser: ^7.3.0
+''');
+    });
+
+    tearDown(() {
+      tempDir.deleteSync(recursive: true);
+    });
+
+    test('resolves build() and buildFrom() statically including forward refs, supertype vars, and mixins', () async {
+      final units = await _resolveFiles(tempDir, {
+        'build_cases.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final _def = CalcGrammar();
+final Parser<dynamic> builtBeforeDecl = _def.build();
+final Parser<dynamic> builtInline = CalcGrammar().build();
+final Parser<dynamic> builtRef0 = _def.buildFrom(ref0(_def.item));
+final Parser<dynamic> builtDirect = _def.buildFrom(_def.item());
+final Parser<dynamic> builtParam = _def.buildFrom(ref1(_def.delim, '"'));
+final Parser<dynamic> builtSeq = _def.buildFrom(seq2(ref0(_def.item), char('!')));
+final GrammarDefinition _asBase = CalcGrammar();
+final Parser<dynamic> builtBase = _asBase.build();
+
+class CalcGrammar extends GrammarDefinition {
+  late final Parser<dynamic> selfBuilt = buildFrom(ref0(item)).end();
+
+  @override
+  Parser start() => ref0(item).plusSeparated(char(',')).end();
+
+  Parser item() => digit().plusString();
+
+  Parser delim(String q) => seq3(char(q), letter().plusString(), char(q));
+
+  Parser<dynamic> useSelfBuilt() => selfBuilt;
+}
+
+class NullableGrammar extends GrammarDefinition {
+  @override
+  Parser start() => char('a').optional();
+}
+
+final Parser<dynamic> badOuter = NullableGrammar().build().star();
+
+abstract class AbstractGrammar extends GrammarDefinition {
+  Parser helper() => char('x');
+}
+
+final AbstractGrammar? _maybeAbstract = null;
+final Parser<dynamic> abstractBuilt = _maybeAbstract!.build();
+
+class CycleA extends GrammarDefinition {
+  @override
+  Parser start() => CycleB().build();
+}
+
+class CycleB extends GrammarDefinition {
+  @override
+  Parser start() => CycleA().build();
+}
+''',
+      });
+
+      final cache = UnitGraphCache.forUnit(units.single.unit);
+      final eval = cache.evaluation;
+
+      EvaluatedStandaloneParser findStandalone(String name) =>
+          eval.standaloneParsers.firstWhere((s) => s.name == name);
+
+      for (final name in [
+        'builtBeforeDecl',
+        'builtInline',
+        'builtRef0',
+        'builtDirect',
+        'builtParam',
+        'builtSeq',
+        'builtBase',
+      ]) {
+        final p = findStandalone(name).parser;
+        check(
+          because: '$name should contain no OpaqueParser',
+          allParser(p).whereType<OpaqueParser>(),
+        ).isEmpty;
+      }
+
+      check(findStandalone('builtInline').parser.parse('1,23') is Success)
+          .isTrue;
+      check(findStandalone('builtBeforeDecl').parser.parse('42') is Success)
+          .isTrue;
+      check(findStandalone('builtRef0').parser.parse('99') is Success).isTrue;
+      check(findStandalone('builtDirect').parser.parse('7') is Success).isTrue;
+      check(findStandalone('builtParam').parser.parse('"ok"') is Success)
+          .isTrue;
+      check(findStandalone('builtSeq').parser.parse('5!') is Success).isTrue;
+      check(findStandalone('builtBase').parser.parse('1,2') is Success).isTrue;
+
+      final calcGrammar = eval.grammars.firstWhere(
+        (g) => g.name == 'CalcGrammar',
+      );
+      final selfBuiltKey = calcGrammar.rules.keys.firstWhere(
+        (k) => k.name == 'selfBuilt',
+      );
+      check(
+        allParser(calcGrammar.rules[selfBuiltKey]!).whereType<OpaqueParser>(),
+      ).isEmpty;
+
+      // Mutual build cycle degrades cleanly to OpaqueParser without crashing.
+      final cycleA = eval.grammars.firstWhere((g) => g.name == 'CycleA');
+      check(allParser(cycleA.startParser!).whereType<OpaqueParser>())
+          .isNotEmpty;
+
+      // Abstract/nullable receiver degrades cleanly.
+      check(
+        allParser(findStandalone('abstractBuilt').parser)
+            .whereType<OpaqueParser>(),
+      ).isNotEmpty;
+
+      // Zero false `unnecessary_resolvable` or `unused_parser` for CalcGrammar.
+      final calcUnused = cache.issues.where(
+        (i) =>
+            i.kind == GraphIssueKind.unusedParser &&
+            i.message.contains("'item'"),
+      );
+      check(calcUnused).isEmpty;
+      final unnec = cache.issues.where(
+        (i) => i.kind == GraphIssueKind.unnecessaryResolvable,
+      );
+      check(unnec).isEmpty;
+
+      // Real outer bug `NullableGrammar().build().star()` is still reported.
+      final outerNullable = cache.issues.where(
+        (i) => i.kind == GraphIssueKind.nullableRepeater,
+      );
+      check(outerNullable).isNotEmpty;
+    });
+
+    test(
+      'resolves cross-library GrammarDefinition.build() via supplementaryUnits',
+      () async {
+        final units = await _resolveFiles(tempDir, {
+          'lib_grammar.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class SharedGrammar extends GrammarDefinition {
+  @override
+  Parser start() => ref0(word).end();
+  Parser word() => letter().plusString();
+}
+''',
+          'consumer.dart': r'''
+import 'package:petitparser/petitparser.dart';
+import 'lib_grammar.dart';
+
+final Parser<dynamic> sharedParser = SharedGrammar().build();
+''',
+        });
+
+        final eval = SymbolicParserEvaluator.evaluate(
+          units[1].unit,
+          supplementaryUnits: [units[0].unit],
+        );
+        final standalone = eval.standaloneParsers.singleWhere(
+          (s) => s.name == 'sharedParser',
+        );
+        check(allParser(standalone.parser).whereType<OpaqueParser>()).isEmpty;
+        check(standalone.parser.parse('hello') is Success).isTrue;
+        check(standalone.parser.parse('123') is Success).isFalse;
+      },
+    );
+
+    test('resolves dynamic string concatenation, repetition, final vars, +=, and pure string methods', () async {
+      final units = await _resolveFiles(tempDir, {
+        'string_ops.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+final String topChars = 'abc:def';
+final String strippedChars = topChars.replaceFirst(':', '');
+String mutableGlobal = 'dyn';
+
+class StringOpsGrammar extends GrammarDefinition {
+  final String prefix = 'kw_';
+
+  @override
+  Parser start() => seq5(
+    ref1(delimitedString, '"'),
+    char(' '),
+    ref1(repeated, 'x'),
+    char(' '),
+    ref0(combined),
+  ).end();
+
+  Parser<String> delimitedString(String quote) => seq3(
+    char(quote),
+    [
+      string(r'\' + quote),
+      char(r'\').seq(any()),
+      pattern('^$quote' '\r\n\\\\'),
+    ].toChoiceParser().star().flatten(),
+    char(quote),
+  ).map3((_, content, _) => content);
+
+  Parser<String> repeated(String ch) => string(ch * 3);
+
+  Parser<String> combined() {
+    var acc = prefix;
+    acc += ['1', '2'].join('');
+    final ch = String.fromCharCode(33);
+    final flag = acc.length > 0;
+    final tag = flag ? acc + ch : 'fallback';
+    return string(tag);
+  }
+
+  Parser<String> fromTopFinal() => pattern(strippedChars);
+
+  Parser<String> fromMutableGlobal() => string(mutableGlobal);
+
+  Parser<String> fromParamDynamic(String s) => string(s);
+}
+''',
+      });
+
+      final cache = UnitGraphCache.forUnit(units.single.unit);
+      final grammar = cache.evaluation.grammars.single;
+      final start = grammar.startParser!;
+      check(allParser(start).whereType<OpaqueParser>()).isEmpty;
+      check(start.parse(r'"hello \"world\"" xxx kw_12!') is Success).isTrue;
+
+      final fromTopFinal = grammar.rules.entries
+          .firstWhere((e) => e.key.name == 'fromTopFinal')
+          .value;
+      check(allParser(fromTopFinal).whereType<OpaqueParser>()).isEmpty;
+      check(fromTopFinal.parse('a') is Success).isTrue;
+      check(fromTopFinal.parse(':') is Success).isFalse;
+
+      // Mutable top-level variables must remain opaque (soundness).
+      final fromMutable = grammar.rules.entries
+          .firstWhere((e) => e.key.name == 'fromMutableGlobal')
+          .value;
+      check(allParser(fromMutable).whereType<OpaqueParser>()).isNotEmpty;
+    });
+  });
 }

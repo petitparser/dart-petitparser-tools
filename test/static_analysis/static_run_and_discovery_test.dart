@@ -482,6 +482,43 @@ Parser<num> buildParser() {
       check(res.valuePreview).equals('(-, ((, (1, +, (2, *, 3)), )))');
     });
 
+    test('records staticLimitations with counts and source spans for custom, '
+        '.where, and .callCC parsers', () async {
+      final units = await _resolveFiles(tempDir, {
+        'limited.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class CustomParser extends Parser<String> {
+  @override
+  Result<String> parseOn(Context context) => context.failure('custom');
+  @override
+  Parser<String> copy() => CustomParser();
+}
+
+class LimitedGrammar extends GrammarDefinition {
+  @override
+  Parser start() => seq3(
+    CustomParser(),
+    letter().where((c) => c == 'a'),
+    digit().callCC((cont, ctx) => cont(ctx)),
+  );
+}
+''',
+      });
+
+      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
+      final grammar = eval.grammars.single;
+      final res = StaticRunner.runGrammar(grammar, 'a1');
+      check(res.hasOpaque).isTrue;
+      check(res.staticLimitations.map((l) => l.kind).toList())
+          .deepEquals(['custom', '.where', '.callCC']);
+      for (final lim in res.staticLimitations) {
+        check(lim.count).equals(1);
+        check(lim.span).isNotNull();
+      }
+      check(res.staticLimitations.first.label).contains('CustomParser');
+    });
+
     test('handles empty input, CRLF/CR line/column tracking, EOF heatmap bounds, '
         'and labeledOnly=false maxTraceNodes truncation cleanly', () async {
       final units = await _resolveFiles(tempDir, {
@@ -513,7 +550,7 @@ class EdgeGrammar extends GrammarDefinition {
       check(emptyRes.progressSvg.contains('pp-prog-axis')).isFalse;
       check(
         emptyRes.progressSvg.contains(
-          '<rect class="pp-prog-bg" x="0" y="0" width="560.0" height="100.0"/>',
+          '<rect class="pp-prog-bg" x="0" y="0" width="560.0" height="200.0"/>',
         ),
       ).isTrue;
       final emptyGridYs = [
@@ -522,7 +559,7 @@ class EdgeGrammar extends GrammarDefinition {
         ).allMatches(emptyRes.progressSvg))
           m.group(1)!,
       ];
-      check(emptyGridYs).deepEquals(['90.0']);
+      check(emptyGridYs).deepEquals(['190.0']);
 
       // 2. Backtracking at EOF on input of length 2: all heatmap runs stay
       // strictly within [0, input.length].
@@ -586,7 +623,7 @@ class EdgeGrammar extends GrammarDefinition {
         ).allMatches(singlePointSvg))
           m.group(1)!,
       ];
-      check(tick3Ys).deepEquals(['90.0', '63.3', '36.7', '10.0']);
+      check(tick3Ys).deepEquals(['190.0', '130.0', '70.0', '10.0']);
 
       final len5Svg = renderProgressSvg(
         const [],
@@ -601,9 +638,10 @@ class EdgeGrammar extends GrammarDefinition {
         ).allMatches(len5Svg))
           m.group(1)!,
       ];
-      check(tick5Ys).deepEquals(['90.0', '58.0', '10.0']);
+      check(tick5Ys).deepEquals(['190.0', '118.0', '10.0']);
 
-      // 7. Immediate failure at position 0 still spans full timeline (0 .. N-1).
+      // 7. Immediate failure at position 0 still spans full timeline (0 .. N-1)
+      // with stepped stack-depth background area.
       final failAtZero = StaticRunner.runGrammar(grammar, 'zzz');
       check(failAtZero.isSuccess).isFalse;
       check(failAtZero.debugSteps.length).isGreaterThan(2);
@@ -613,13 +651,35 @@ class EdgeGrammar extends GrammarDefinition {
       check(failAtZero.progress.first.step).equals(0);
       check(failAtZero.progress.last.step)
           .equals(failAtZero.debugSteps.length - 1);
+      check(failAtZero.progress.any((p) => p.depth > 0)).isTrue;
       final polyMatch = RegExp(
         r'<polyline class="pp-prog-line" points="([^"]+)"',
       ).firstMatch(failAtZero.progressSvg);
       check(polyMatch).isNotNull();
       final polyPts = polyMatch!.group(1)!.split(' ');
-      check(polyPts.first).equals('8.0,90.0');
-      check(polyPts.last).equals('552.0,90.0');
+      check(polyPts.first).equals('8.0,190.0');
+      check(polyPts.last).equals('552.0,190.0');
+      check(failAtZero.progressSvg)
+          .contains('<polygon class="pp-prog-depth-area"');
+      final depthLineMatch = RegExp(
+        r'<polyline class="pp-prog-depth-line" points="([^"]+)"',
+      ).firstMatch(failAtZero.progressSvg);
+      check(depthLineMatch).isNotNull();
+      final depthPts = depthLineMatch!
+          .group(1)!
+          .split(' ')
+          .map((pair) => pair.split(','))
+          .toList();
+      check(depthPts.length).isGreaterThan(2);
+      for (var i = 1; i < depthPts.length; i++) {
+        check(
+          depthPts[i][0] == depthPts[i - 1][0] ||
+              depthPts[i][1] == depthPts[i - 1][1],
+        ).isTrue;
+      }
+      check(failAtZero.progressSvg).contains('data-max-depth="');
+      check(failAtZero.progressSvg.contains('pp-prog-farthest-fail')).isFalse;
+      check(failAtZero.progressSvg.contains('data-farthest-fail-pos')).isFalse;
     });
   });
 
@@ -1135,6 +1195,52 @@ class SwitchTokenGrammar extends GrammarDefinition {
         Iterable<int>.generate(45, (i) => i),
       );
       check(truncatedIterable['summary']).equals('(40+ items)');
+    });
+
+    test('StaticRunner executes standalone GrammarDefinition.build() and buildFrom() with labeled trace', () async {
+      final units = await _resolveFiles(tempDir, {
+        'run_build.dart': r'''
+import 'package:petitparser/petitparser.dart';
+
+class PairGrammar extends GrammarDefinition {
+  @override
+  Parser start() => seq3(ref0(word), char('='), ref0(number)).end();
+  Parser word() => letter().plusString();
+  Parser number() => digit().plusString();
+}
+
+final _pairDef = PairGrammar();
+final Parser<dynamic> fullPair = PairGrammar().build();
+final Parser<dynamic> subNumber = _pairDef.buildFrom(ref0(_pairDef.number)).end();
+''',
+      });
+      final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
+
+      final full = eval.standaloneParsers.firstWhere(
+        (s) => s.name == 'fullPair',
+      );
+      final fullRes = StaticRunner.runStandalone(
+        full,
+        'age=42',
+        origins: eval.origins,
+      );
+      check(fullRes.hasOpaque).isFalse;
+      check(fullRes.isSuccess).isTrue;
+      check(fullRes.isFullMatch).isTrue;
+      check(fullRes.trace).isNotEmpty;
+
+      final sub = eval.standaloneParsers.firstWhere(
+        (s) => s.name == 'subNumber',
+      );
+      final subRes = StaticRunner.runStandalone(
+        sub,
+        '123',
+        origins: eval.origins,
+      );
+      check(subRes.hasOpaque).isFalse;
+      check(subRes.isSuccess).isTrue;
+      check(subRes.isFullMatch).isTrue;
+      check(subRes.trace).isNotEmpty;
     });
   });
 }

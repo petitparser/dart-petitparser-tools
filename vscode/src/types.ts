@@ -289,6 +289,7 @@ export interface RunProgressPointPayload {
   position: number;
   isSuccess: boolean;
   ruleLabel: string;
+  depth?: number;
 }
 
 export type RunDebugStepPhase = 'enter' | 'exit';
@@ -377,6 +378,13 @@ export interface LiveReflectionPayload {
   linterIssues: LiveLinterIssue[];
 }
 
+export interface RunStaticLimitationPayload {
+  kind: 'custom' | '.where' | '.callCC' | string;
+  label: string;
+  count: number;
+  span?: SpanPayload;
+}
+
 export interface RunResult {
   mode?: RunMode;
   targetLabel: string;
@@ -400,6 +408,7 @@ export interface RunResult {
   hasLabeledParsers?: boolean;
   hasOpaque: boolean;
   skippedActionKinds: string[];
+  staticLimitations?: RunStaticLimitationPayload[];
   durationMicros?: number;
   fatalErrors: RunFatalErrorPayload[];
   trace: RunTraceNodePayload[];

@@ -537,7 +537,9 @@ describe('Webview CSP, [hidden] CSS rule, HTML escaping, and SVG theme bindings'
     assert.ok(runHtml.includes('text-overflow: ellipsis'));
     assert.equal(runHtml.includes('max-width: 36ch'), false);
     assert.equal(runHtml.includes('max-width: 600px;'), false);
-    assert.ok(runHtml.includes('height: 96px;'));
+    assert.ok(runHtml.includes('height: 200px;'));
+    assert.ok(runHtml.includes('.pp-dbg-legend'));
+    assert.ok(runHtml.includes('id="run-dbg-legend"'));
     assert.equal(runHtml.includes('.pp-dbg-stack {\n  display: block;\n  overflow-x: auto;\n  border-top:'), false);
     assert.ok(runHtml.includes('.pp-result-container {\n  flex: 1 1 auto;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0;\n  padding: 0;'));
     assert.equal(runHtml.includes('.pp-result-box {\n  position: relative;\n  flex: 1 1 auto;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  border:'), false);
@@ -634,7 +636,7 @@ describe('SVG click routing and backtrack heatmap levels', () => {
 describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies order & single-char badges)', () => {
   const dummySpan = { filePath: '/repo/calc.dart', offset: 10, length: 4 };
 
-  it('orders actions as Run, Debug, Inspect, Railroad, Dependencies with ε and ↻ badges', () => {
+  it('orders actions as Run, Inspect, Railroad, Dependencies with ε and ↻ badges', () => {
     const parserSpecs = buildCodeLensSpecs('/repo/calc.dart', {
       kind: 'parser',
       grammarName: 'CalcGrammar',
@@ -650,11 +652,10 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
     });
     const parserTitles = parserSpecs.map((s) => s.title);
     assert.deepEqual(parserTitles, [
-      '$(play) Run',
-      '$(debug-alt) Debug',
-      '$(inspect) Inspect',
-      '$(git-branch) Railroad',
-      '$(references) Dependencies',
+      '$(play)\u00A0Run',
+      '$(inspect)\u00A0Inspect',
+      '$(git-branch)\u00A0Railroad',
+      '$(references)\u00A0Dependencies',
       'ε ↻ · 1 warning',
     ]);
     assert.equal(
@@ -676,10 +677,9 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
     assert.deepEqual(
       classSpecs.map((s) => s.title),
       [
-        '$(play) Run',
-        '$(debug-alt) Debug',
-        '$(git-branch) Railroad',
-        '$(references) Dependencies',
+        '$(play)\u00A0Run',
+        '$(git-branch)\u00A0Railroad',
+        '$(references)\u00A0Dependencies',
       ],
     );
 
@@ -690,7 +690,11 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
     });
     assert.deepEqual(
       mixinSpecs.map((s) => s.title),
-      ['$(play) Run', '$(git-branch) Railroad', '$(references) Dependencies'],
+      [
+        '$(play)\u00A0Run',
+        '$(git-branch)\u00A0Railroad',
+        '$(references)\u00A0Dependencies',
+      ],
     );
 
     const standaloneSpecs = buildCodeLensSpecs('/repo/calc.dart', {
@@ -700,7 +704,7 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
     });
     assert.deepEqual(
       standaloneSpecs.map((s) => s.title),
-      ['$(play) Run', '$(debug-alt) Debug', '$(git-branch) Railroad'],
+      ['$(play)\u00A0Run', '$(git-branch)\u00A0Railroad'],
     );
   });
 
@@ -730,7 +734,6 @@ describe('CodeLens formatting (Run / Debug / Inspect / Railroad / Dependencies o
       parserSpecs.map((s) => s.tooltip),
       [
         'Run parser',
-        'Debug parser in Dart',
         'Inspect parser',
         'Show Railroad diagram',
         'Show Dependencies graph',
@@ -1973,7 +1976,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(html.includes('id="run-dbg-note"'), false);
     assert.equal(html.includes('id="run-tab-progress"'), false);
     assert.equal(html.includes('max-width: 600px;'), false);
-    assert.ok(html.includes('height: 96px;'));
+    assert.ok(html.includes('height: 200px;'));
     assert.ok(
       html.indexOf('id="run-dbg-controls"') <
         html.indexOf('id="run-dbg-progress"'),
@@ -2031,7 +2034,20 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.byId.get('run-error')?.hidden, true);
     assert.equal(env.byId.get('run-mode-badge')?.hidden, true);
     assert.equal(env.byId.get('run-clear')?.disabled, true);
-    assert.equal(env.byId.get('run-history')?.disabled, true);
+    assert.equal(env.byId.get('run-examples')?.disabled, true);
+    assert.equal(env.byId.get('run-save-example')?.disabled, true);
+    assert.equal(env.byId.get('run-remove-example')?.disabled, true);
+    assert.ok(html.includes('max-width: 140px;'));
+    for (const iconBtnId of [
+      'run-save-example',
+      'run-remove-example',
+      'run-clear',
+    ]) {
+      const btnMatch = new RegExp(
+        `<button[^>]*id="${iconBtnId}"[^>]*>\\s*<svg\\b`,
+      ).exec(html);
+      assert.ok(btnMatch !== null, `${iconBtnId} should render an SVG icon`);
+    }
 
     const sampleSpanA = {
       filePath: '/repo/lib/calc_grammar.dart',
@@ -2178,7 +2194,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         heatmap: [{ start: 0, end: 3, intensity: 2, redundantVisits: 3 }],
         progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
         progressSvg:
-          '<svg viewBox="0 0 560 100" data-vb-w="560" data-vb-h="100" data-pad-left="8" data-pad-right="8" data-pad-top="10" data-pad-bottom="10" data-max-step="2" data-max-pos="3"></svg>',
+          '<svg viewBox="0 0 560 200" data-vb-w="560" data-vb-h="200" data-pad-left="8" data-pad-right="8" data-pad-top="10" data-pad-bottom="10" data-max-step="2" data-max-pos="3" data-max-depth="3"><line class="pp-prog-backtrack" x1="10" y1="20" x2="30" y2="90"/></svg>',
         debugLabels: ['start', 'number'],
         debugSteps: [
           {
@@ -2587,8 +2603,14 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
       target: env.byId.get('run-tab-debug'),
     });
     const dbgProgress = env.byId.get('run-dbg-progress')!;
+    const dbgLegend = env.byId.get('run-dbg-legend')!;
     const dbgProgressWrap = env.byId.get('run-dbg-progress-wrap')!;
     assert.equal(dbgProgress.hidden, false);
+    assert.equal(dbgLegend.hidden, false);
+    assert.deepEqual(
+      dbgLegend.querySelectorAll('.pp-dbg-legend-item').map((el) => el.textContent),
+      ['Input Position', 'Backtrack', 'Stack Depth'],
+    );
     assert.equal(dbgProgress.title, 'Click or drag horizontally across the chart to scrub execution steps');
     assert.equal(env.byId.get('run-dbg-scroll')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-body')?.hidden, false);
@@ -2601,15 +2623,15 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('start'));
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
 
-    // Scrub chart toward step 2 across a stretched full-width chart (1000x96).
+    // Scrub chart toward step 2 across a stretched full-width chart (1000x200).
     progressSvg.clientWidth = 1000;
-    progressSvg.clientHeight = 96;
+    progressSvg.clientHeight = 200;
     progressSvg.dispatch('pointerdown', { clientX: 990, pointerId: 1 });
     assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
     assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('number'));
     assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
 
-    // Re-running preserves user sort preference on Profile (Calls descending) and enables Clear/History
+    // Re-running preserves user sort preference on Profile (Calls descending) and enables Save/Clear
     env.byId.get('run-input')!.value = '99';
     env.byId.get('run-input')!.dispatch('input');
     env.byId.get('run-execute')!.dispatch('click');
@@ -2619,13 +2641,127 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     });
     assert.equal(backdrop.children.length, 0);
     assert.equal(env.byId.get('run-clear')?.disabled, false);
-    assert.equal(env.byId.get('run-history')?.disabled, false);
+    assert.equal(env.byId.get('run-save-example')?.disabled, false);
+    assert.equal(env.byId.get('run-remove-example')?.disabled, true);
+    assert.equal(env.byId.get('run-examples')?.disabled, true);
     const lastMsg = env.postedMessages[env.postedMessages.length - 1] as Record<
       string,
       unknown
     >;
     assert.equal(lastMsg.type, 'run');
     assert.equal(lastMsg.input, '99');
+
+    // Switching targets loads the first saved example by default and syncs icon button states
+    const examplesSel = env.byId.get('run-examples')!;
+    const saveBtn = env.byId.get('run-save-example')!;
+    const removeBtn = env.byId.get('run-remove-example')!;
+    const clearBtn = env.byId.get('run-clear')!;
+    const inputEl = env.byId.get('run-input')!;
+
+    env.sendMessage({
+      type: 'targets',
+      state: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'expr',
+        mode: 'static',
+        labeledOnly: true,
+        pinned: true,
+        input: '1+2',
+        examples: [
+          { label: 'Addition', input: '1+2' },
+          { label: 'Multiply', input: '3*4' },
+        ],
+      },
+      inspect: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        resolvedDependencies: [],
+        grammars: [],
+        standaloneParsers: [],
+      },
+    });
+    assert.equal(inputEl.value, '1+2');
+    assert.equal(examplesSel.disabled, false);
+    assert.equal(examplesSel.value, '0');
+    assert.equal(examplesSel.children[1]?.textContent, 'Addition');
+    assert.equal(examplesSel.children[2]?.textContent, 'Multiply');
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(removeBtn.disabled, false);
+    assert.equal(clearBtn.disabled, false);
+
+    // Editing the input makes it saveable again immediately
+    inputEl.value = '1+2+3';
+    inputEl.dispatch('input');
+    assert.equal(examplesSel.value, '');
+    assert.equal(saveBtn.disabled, false);
+    assert.equal(removeBtn.disabled, true);
+
+    // Saving posts saveExample; host update marks it saved and selects it
+    saveBtn.dispatch('click');
+    const saveMsg = env.postedMessages[env.postedMessages.length - 1] as Record<
+      string,
+      unknown
+    >;
+    assert.deepEqual(saveMsg, { type: 'saveExample', input: '1+2+3' });
+    env.sendMessage({
+      type: 'examples',
+      examples: [
+        { label: 'Addition', input: '1+2' },
+        { label: 'Multiply', input: '3*4' },
+        { label: 'Sum of 3', input: '1+2+3' },
+      ],
+    });
+    assert.equal(examplesSel.value, '2');
+    assert.equal(examplesSel.children.length, 4);
+    assert.equal(examplesSel.children[3]?.textContent, 'Sum of 3');
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(removeBtn.disabled, false);
+
+    // Removing posts removeExample with label and input; host update re-enables Save
+    removeBtn.dispatch('click');
+    const removeMsg = env.postedMessages[
+      env.postedMessages.length - 1
+    ] as Record<string, unknown>;
+    assert.deepEqual(removeMsg, {
+      type: 'removeExample',
+      label: 'Sum of 3',
+      input: '1+2+3',
+    });
+    env.sendMessage({
+      type: 'examples',
+      examples: [
+        { label: 'Addition', input: '1+2' },
+        { label: 'Multiply', input: '3*4' },
+      ],
+    });
+    assert.equal(inputEl.value, '1+2+3');
+    assert.equal(examplesSel.value, '');
+    assert.equal(saveBtn.disabled, false);
+    assert.equal(removeBtn.disabled, true);
+
+    // Selecting another example loads it and triggers a run
+    examplesSel.value = '1';
+    examplesSel.dispatch('change');
+    assert.equal(inputEl.value, '3*4');
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(removeBtn.disabled, false);
+    const selectRunMsg = env.postedMessages[
+      env.postedMessages.length - 1
+    ] as Record<string, unknown>;
+    assert.equal(selectRunMsg.type, 'run');
+    assert.equal(selectRunMsg.input, '3*4');
+
+    // Clear icon empties input and disables Save, Remove, and Clear
+    clearBtn.dispatch('click');
+    assert.equal(inputEl.value, '');
+    assert.equal(clearBtn.disabled, true);
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(removeBtn.disabled, true);
+    const clearRunMsg = env.postedMessages[
+      env.postedMessages.length - 1
+    ] as Record<string, unknown>;
+    assert.equal(clearRunMsg.type, 'run');
+    assert.equal(clearRunMsg.input, '');
 
     // Verify Debug tab still shows read-only Progress timeline when maxDebugSteps == 0 (debugSteps: [])
     env.sendMessage({
@@ -2785,7 +2921,171 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(backdrop.querySelector('.pp-hl-matched')?.textContent, '99');
     assert.equal(backdrop.querySelector('.pp-hl-trailing')?.textContent, 'xyz');
     assert.equal(env.byId.get('run-labeled-only')?.hidden, true);
-    assert.ok(env.byId.get('run-mode-static')?.title.includes('opaque'));
+    assert.ok(env.byId.get('run-mode-static')?.title.includes('custom'));
+    const staticNotice = env.byId.get('run-live-notice')!;
+    assert.equal(staticNotice.hidden, false);
+    assert.ok(staticNotice.textContent.includes('Static mode may be inaccurate'));
+    assert.ok(staticNotice.textContent.includes('custom parser'));
+    const switchBtn = staticNotice.querySelectorAll('button')[0];
+    assert.ok(switchBtn !== undefined);
+    assert.equal(switchBtn.textContent, 'Switch to Live');
+    assert.ok(switchBtn.title.trim().length > 0);
+    switchBtn.dispatch('click');
+    assert.deepEqual(env.postedMessages[env.postedMessages.length - 1], {
+      type: 'setMode',
+      mode: 'live',
+    });
+
+    // Static result skipping only pure .map() value transforms keeps the banner hidden.
+    env.sendMessage({
+      type: 'result',
+      state: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'start',
+        mode: 'static',
+        labeledOnly: true,
+        pinned: true,
+        input: '1',
+      },
+      result: {
+        mode: 'static',
+        targetLabel: 'CalcGrammar.start',
+        inputLength: 1,
+        isSuccess: true,
+        isFullMatch: true,
+        matchedPosition: 1,
+        trailingLength: 0,
+        valuePreview: '1',
+        abortedByStepBudget: false,
+        totalSteps: 1,
+        optimized: false,
+        labeledOnly: true,
+        hasLabeledParsers: true,
+        hasOpaque: false,
+        skippedActionKinds: ['.map'],
+        fatalErrors: [],
+        trace: [],
+        traceTruncated: false,
+        diagnose: [],
+        profile: [],
+        backtrackHotspots: [],
+        heatmap: [],
+        progress: [],
+        progressSvg: '',
+        debugSteps: [],
+        debugStepsTruncated: false,
+        debugSpans: [],
+      },
+    });
+    assert.equal(staticNotice.hidden, true);
+
+    // Static result skipping .where() and .callCC() warns cleanly.
+    env.sendMessage({
+      type: 'result',
+      state: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'start',
+        mode: 'static',
+        labeledOnly: true,
+        pinned: true,
+        input: '1',
+      },
+      result: {
+        mode: 'static',
+        targetLabel: 'CalcGrammar.start',
+        inputLength: 1,
+        isSuccess: true,
+        isFullMatch: true,
+        matchedPosition: 1,
+        trailingLength: 0,
+        valuePreview: '1',
+        abortedByStepBudget: false,
+        totalSteps: 1,
+        optimized: false,
+        labeledOnly: true,
+        hasLabeledParsers: true,
+        hasOpaque: false,
+        skippedActionKinds: ['.where', '.callCC'],
+        fatalErrors: [],
+        trace: [],
+        traceTruncated: false,
+        diagnose: [],
+        profile: [],
+        backtrackHotspots: [],
+        heatmap: [],
+        progress: [],
+        progressSvg: '',
+        debugSteps: [],
+        debugStepsTruncated: false,
+        debugSpans: [],
+      },
+    });
+    assert.equal(staticNotice.hidden, false);
+    assert.ok(staticNotice.textContent.includes('.where() predicate and .callCC() continuation'));
+
+    // Static result with staticLimitations renders clickable source reference link.
+    env.sendMessage({
+      type: 'result',
+      state: {
+        filePath: '/repo/lib/calc_grammar.dart',
+        grammarName: 'CalcGrammar',
+        ruleName: 'start',
+        mode: 'static',
+        labeledOnly: true,
+        pinned: true,
+        input: '1',
+      },
+      result: {
+        mode: 'static',
+        targetLabel: 'CalcGrammar.start',
+        inputLength: 1,
+        isSuccess: true,
+        isFullMatch: true,
+        matchedPosition: 1,
+        trailingLength: 0,
+        valuePreview: '1',
+        abortedByStepBudget: false,
+        totalSteps: 1,
+        optimized: false,
+        labeledOnly: true,
+        hasLabeledParsers: true,
+        hasOpaque: true,
+        skippedActionKinds: ['opaque'],
+        staticLimitations: [
+          {
+            kind: 'custom',
+            label: 'indent.during(...)',
+            count: 3,
+            span: sampleSpanA,
+          },
+        ],
+        fatalErrors: [],
+        trace: [],
+        traceTruncated: false,
+        diagnose: [],
+        profile: [],
+        backtrackHotspots: [],
+        heatmap: [],
+        progress: [],
+        progressSvg: '',
+        debugSteps: [],
+        debugStepsTruncated: false,
+        debugSpans: [],
+      },
+    });
+    assert.equal(staticNotice.hidden, false);
+    assert.ok(staticNotice.textContent.includes('custom parsers ('));
+    assert.ok(staticNotice.textContent.includes('+2 more'));
+    const refBtn = staticNotice.querySelector('.pp-link-btn');
+    assert.ok(refBtn !== null);
+    assert.ok(refBtn!.title.trim().length > 0);
+    refBtn!.dispatch('click');
+    assert.deepEqual(env.postedMessages[env.postedMessages.length - 1], {
+      type: 'jumpToSpan',
+      span: sampleSpanA,
+    });
 
     // Failure on empty input highlights EOF failure marker cleanly in backdrop
     env.sendMessage({

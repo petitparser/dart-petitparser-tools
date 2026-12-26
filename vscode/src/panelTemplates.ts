@@ -192,10 +192,12 @@ header.pp-run-header {
 }
 .pp-input-toolbar {
   padding-bottom: 0;
-  gap: 6px;
+  gap: 4px;
 }
-#run-history {
-  max-width: 180px;
+#run-examples {
+  max-width: 140px;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .pp-input-editor {
   position: relative;
@@ -358,6 +360,14 @@ header.pp-run-header {
   align-items: center;
   gap: 6px;
   flex: none;
+}
+.pp-banner .pp-link-btn {
+  min-height: 0;
+  padding: 0 2px;
+  font-size: inherit;
+  vertical-align: baseline;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* Result Tab: Full-Height Value Area with Consistent Upper-Right Icon Toggle */
@@ -909,9 +919,56 @@ table.pp-table.pp-parser-table td.pp-parser-col {
   background: var(--pp-surface-bg);
 }
 .pp-dbg-progress {
+  position: relative;
   flex: 0 0 auto;
   width: 100%;
   border-bottom: 1px solid var(--pp-border);
+}
+.pp-dbg-legend {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pp-surface-bg) 82%, transparent);
+  color: var(--pp-muted-fg);
+  font-size: 10px;
+  line-height: 1.2;
+  pointer-events: none;
+}
+.pp-dbg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.pp-dbg-swatch {
+  display: inline-block;
+  flex: none;
+}
+.pp-dbg-swatch-pos {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--pp-accent);
+}
+.pp-dbg-swatch-depth {
+  width: 10px;
+  height: 8px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--pp-muted-fg) 22%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--pp-muted-fg) 42%, transparent);
+}
+.pp-dbg-swatch-backtrack {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--pp-danger);
 }
 .pp-dbg-progress-wrap {
   width: 100%;
@@ -919,7 +976,7 @@ table.pp-table.pp-parser-table td.pp-parser-col {
 .pp-dbg-progress-wrap svg {
   display: block;
   width: 100%;
-  height: 96px;
+  height: 200px;
 }
 .pp-progress-scrubbable {
   cursor: crosshair;
@@ -982,7 +1039,7 @@ table.pp-table.pp-parser-table td.pp-parser-col {
 <header class="pp-run-header">
   <div class="pp-run-header-group">
     <div class="pp-mode-switch" role="radiogroup" aria-label="Execution mode">
-      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic parsers)">Static</button>
+      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and custom parsers)">Static</button>
       <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)">Live</button>
     </div>
     <span id="run-mode-badge" class="pp-badge" hidden></span>
@@ -992,7 +1049,7 @@ table.pp-table.pp-parser-table td.pp-parser-col {
     </button>
   </div>
   <div class="pp-run-header-group">
-    <button type="button" id="run-execute" class="pp-primary" title="Re-run the parser on the current input and record it in History (Ctrl/Cmd+Enter)">Run</button>
+    <button type="button" id="run-execute" class="pp-primary" title="Re-run the parser on the current input (Ctrl/Cmd+Enter)">Run</button>
     <button type="button" id="run-debug-dart" title="Launch the Dart debugger on this parser with the current input so you can set breakpoints in Dart code">Debug in Dart</button>
   </div>
 </header>
@@ -1006,10 +1063,18 @@ table.pp-table.pp-parser-table td.pp-parser-col {
       <span id="run-status-meta" class="pp-input-meta" aria-live="polite"></span>
     </div>
     <div class="pp-toolbar pp-input-toolbar">
-      <select id="run-history" aria-label="Recent inputs" title="Load a previously run input from this session's history" disabled>
-        <option value="">History...</option>
+      <select id="run-examples" aria-label="Saved examples" title="Load a saved example input for this parser" disabled>
+        <option value="">Examples...</option>
       </select>
-      <button type="button" id="run-clear" title="Clear the input text and re-run the parser on an empty string" disabled>Clear</button>
+      <button type="button" id="run-save-example" class="pp-icon-btn" title="Save current input as an example for this parser" aria-label="Save example" disabled>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5.5 2.5v3.5h4.5V2.5"/><path d="M5.5 13.5v-4h5v4"/></svg>
+      </button>
+      <button type="button" id="run-remove-example" class="pp-icon-btn" title="Load or enter a saved example to remove it" aria-label="Remove saved example" disabled>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11"/><path d="M6 4V2.5h4V4"/><path d="M4 4l.7 9.5h6.6L12 4"/><path d="M6.7 7v4"/><path d="M9.3 7v4"/></svg>
+      </button>
+      <button type="button" id="run-clear" class="pp-icon-btn" title="Clear the input text and re-run the parser on an empty string" aria-label="Clear input" disabled>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></svg>
+      </button>
     </div>
   </div>
   <div class="pp-input-editor" id="run-input-editor">
@@ -1092,6 +1157,7 @@ table.pp-table.pp-parser-table td.pp-parser-col {
 
       <div id="run-dbg-scroll" class="pp-dbg-scroll" hidden>
         <div id="run-dbg-progress" class="pp-dbg-progress" aria-label="Progress timeline" hidden>
+          <div id="run-dbg-legend" class="pp-dbg-legend" aria-hidden="true" hidden></div>
           <div id="run-dbg-progress-wrap" class="pp-dbg-progress-wrap"></div>
         </div>
         <div id="run-dbg-body" class="pp-dbg-body" aria-label="Active step inspector" hidden>

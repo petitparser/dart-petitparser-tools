@@ -17,6 +17,16 @@ import {
   RPC_ERROR_CANCELLED,
   RpcRequestHandle,
 } from './rpcTransport';
+import {
+  deriveDefaultExampleLabel,
+  ExampleTarget,
+  removeExampleForTarget,
+  resolveExamplesForTarget,
+  RunExample,
+  RunExamplesMap,
+  sanitizeRunExamples,
+  saveExampleForTarget,
+} from './runExamples';
 import { PetitParserServerClient } from './serverClient';
 import {
   InspectGrammarResult,
@@ -39,6 +49,7 @@ interface RunTargetState {
   labeledOnly: boolean;
   pinned: boolean;
   input: string;
+  examples: RunExample[];
 }
 
 type IncomingRunMessage =
@@ -51,6 +62,8 @@ type IncomingRunMessage =
     }
   | { type: 'setMode'; mode: RunMode }
   | { type: 'setLabeledOnly'; labeledOnly: boolean }
+  | { type: 'saveExample'; input: string; label?: string }
+  | { type: 'removeExample'; label?: string; input?: string }
   | { type: 'configureFactory' }
   | { type: 'manageWorkspaceTrust' }
   | { type: 'saveAndRefresh' }
@@ -71,7 +84,12 @@ export class RunPanelManager implements vscode.Disposable {
     labeledOnly: true,
     pinned: true,
     input: '',
+    examples: [],
   };
+  private pendingExampleLoad: {
+    loadDefault: boolean;
+    clearIfEmpty: boolean;
+  } | null = null;
   private readonly labeledOnlyByMode: Record<RunMode, boolean> = {
     static: true,
     live: false,
@@ -140,17 +158,29 @@ export class RunPanelManager implements vscode.Disposable {
   }
 
   async open(target: ParserTarget): Promise<void> {
+    const wasClosed = !this.panel;
     const fileChanged =
       path.resolve(this.state.filePath || '') !== path.resolve(target.filePath);
+    const effectiveRuleName =
+      !fileChanged && !target.parserName
+        ? (target.ruleName ??
+          this.lastInspect?.grammars.find((g) => g.name === target.grammarName)
+            ?.startRule)
+        : target.ruleName;
     const targetChanged =
+      wasClosed ||
       fileChanged ||
       this.state.grammarName !== target.grammarName ||
-      this.state.ruleName !== target.ruleName ||
+      this.state.ruleName !== effectiveRuleName ||
       this.state.parserName !== target.parserName;
     if (targetChanged) {
       this.lastResult = null;
       this.lastEligibility = null;
       this.dirtyWatchedFiles.clear();
+      this.pendingExampleLoad = {
+        loadDefault: true,
+        clearIfEmpty: wasClosed || fileChanged,
+      };
       if (this.panel && this.webviewReady) {
         void this.panel.webview.postMessage({
           type: 'modeNotice',
@@ -164,9 +194,10 @@ export class RunPanelManager implements vscode.Disposable {
       ...this.state,
       filePath: target.filePath,
       grammarName: target.grammarName,
-      ruleName: target.ruleName,
+      ruleName: targetChanged ? target.ruleName : this.state.ruleName,
       parserName: target.parserName,
       input: fileChanged ? '' : this.state.input,
+      examples: targetChanged ? [] : this.state.examples,
     };
 
     if (this.panel) {
@@ -249,6 +280,10 @@ export class RunPanelManager implements vscode.Disposable {
       this.lastResult = null;
       this.lastEligibility = null;
       this.dirtyWatchedFiles.clear();
+      this.pendingExampleLoad = {
+        loadDefault: true,
+        clearIfEmpty: !sameFile,
+      };
       void this.panel.webview.postMessage({
         type: 'modeNotice',
         mode: this.state.mode,
@@ -262,6 +297,7 @@ export class RunPanelManager implements vscode.Disposable {
         ruleName: undefined,
         parserName: target.parserName,
         input: sameFile ? this.state.input : '',
+        examples: [],
       };
       this.updateTitle();
       await this.refreshInspectAndRun();
@@ -284,6 +320,10 @@ export class RunPanelManager implements vscode.Disposable {
     this.lastResult = null;
     this.lastEligibility = null;
     this.dirtyWatchedFiles.clear();
+    this.pendingExampleLoad = {
+      loadDefault: true,
+      clearIfEmpty: !sameFile,
+    };
     void this.panel.webview.postMessage({
       type: 'modeNotice',
       mode: this.state.mode,
@@ -297,6 +337,7 @@ export class RunPanelManager implements vscode.Disposable {
       ruleName: target.ruleName,
       parserName: undefined,
       input: sameFile ? this.state.input : '',
+      examples: [],
     };
     this.updateTitle();
     await this.refreshInspectAndRun();
@@ -366,8 +407,23 @@ export class RunPanelManager implements vscode.Disposable {
     });
   }
 
-  async notifyConfigurationChanged(): Promise<void> {
+  async notifyConfigurationChanged(
+    event?: vscode.ConfigurationChangeEvent,
+  ): Promise<void> {
     if (!this.panel || !this.state.filePath) return;
+    if (!event || event.affectsConfiguration('petitparser.run.examples')) {
+      this.syncExamplesForCurrentTarget();
+      void this.panel.webview.postMessage({
+        type: 'examples',
+        examples: this.state.examples,
+      });
+    }
+    const affectsExecution =
+      !event ||
+      event.affectsConfiguration('petitparser.run.allowLive') ||
+      event.affectsConfiguration('petitparser.run.maxDebugSteps') ||
+      event.affectsConfiguration('petitparser.live');
+    if (!affectsExecution) return;
     const allowSetting = this.isLiveSettingAllowed();
     if (
       !allowSetting &&
@@ -528,6 +584,56 @@ export class RunPanelManager implements vscode.Disposable {
         this.lastResult = null;
         await this.executeRun();
         break;
+      case 'saveExample': {
+        if (msg.input.length === 0) break;
+        const label =
+          msg.label && msg.label.trim().length > 0
+            ? msg.label.trim()
+            : await vscode.window.showInputBox({
+                title: 'Save Example',
+                prompt: 'Enter a short label for this example',
+                value: deriveDefaultExampleLabel(
+                  msg.input,
+                  this.state.examples.map((e) => e.label),
+                ),
+                validateInput: (v) =>
+                  v.trim().length === 0
+                    ? 'Example label cannot be empty.'
+                    : null,
+              });
+        if (label === undefined) break;
+        const next = saveExampleForTarget(
+          this.getRunExamplesMap(),
+          this.buildCurrentExampleTarget(),
+          label,
+          msg.input,
+        );
+        this.state.examples = next.examples;
+        await this.persistExamplesMap(next.updated);
+        if (this.panel) {
+          void this.panel.webview.postMessage({
+            type: 'examples',
+            examples: this.state.examples,
+          });
+        }
+        break;
+      }
+      case 'removeExample': {
+        const next = removeExampleForTarget(
+          this.getRunExamplesMap(),
+          this.buildCurrentExampleTarget(),
+          { label: msg.label, input: msg.input },
+        );
+        this.state.examples = next.examples;
+        await this.persistExamplesMap(next.updated);
+        if (this.panel) {
+          void this.panel.webview.postMessage({
+            type: 'examples',
+            examples: this.state.examples,
+          });
+        }
+        break;
+      }
       case 'setMode':
         await this.requestSwitchMode(msg.mode);
         break;
@@ -579,6 +685,16 @@ export class RunPanelManager implements vscode.Disposable {
       if (inspectId !== this.inspectCounter || !this.panel) return;
       this.lastInspect = inspect;
       this.reconcileTargetWithInspect(inspect);
+      this.syncExamplesForCurrentTarget();
+      if (this.pendingExampleLoad) {
+        const { loadDefault, clearIfEmpty } = this.pendingExampleLoad;
+        this.pendingExampleLoad = null;
+        if (loadDefault && this.state.examples.length > 0) {
+          this.state.input = this.state.examples[0].input;
+        } else if (clearIfEmpty) {
+          this.state.input = '';
+        }
+      }
       this.updateTitle();
       void this.panel.webview.postMessage({
         type: 'targets',
@@ -613,6 +729,51 @@ export class RunPanelManager implements vscode.Disposable {
       .getConfiguration('petitparser.live')
       .get<unknown>('factories', {});
     return sanitizeLiveFactories(raw);
+  }
+
+  private getRunExamplesMap(): RunExamplesMap {
+    const raw = vscode.workspace
+      .getConfiguration('petitparser.run')
+      .get<unknown>('examples', {});
+    return sanitizeRunExamples(raw);
+  }
+
+  private buildCurrentExampleTarget(): ExampleTarget {
+    const startRule = this.lastInspect?.grammars.find(
+      (g) => g.name === this.state.grammarName,
+    )?.startRule;
+    const workspaceRoot = this.state.filePath
+      ? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(this.state.filePath))
+          ?.uri.fsPath
+      : undefined;
+    return {
+      filePath: this.state.filePath,
+      grammarName: this.state.grammarName,
+      ruleName: this.state.ruleName,
+      parserName: this.state.parserName,
+      startRule,
+      workspaceRoot,
+    };
+  }
+
+  private syncExamplesForCurrentTarget(): RunExample[] {
+    const resolved = resolveExamplesForTarget(
+      this.getRunExamplesMap(),
+      this.buildCurrentExampleTarget(),
+    );
+    this.state.examples = resolved.examples;
+    return this.state.examples;
+  }
+
+  private async persistExamplesMap(updated: RunExamplesMap): Promise<void> {
+    const targetScope =
+      vscode.workspace.workspaceFolders &&
+      vscode.workspace.workspaceFolders.length > 0
+        ? vscode.ConfigurationTarget.Workspace
+        : vscode.ConfigurationTarget.Global;
+    await vscode.workspace
+      .getConfiguration('petitparser.run')
+      .update('examples', updated, targetScope);
   }
 
   private async requestSwitchMode(requestedMode: RunMode): Promise<void> {

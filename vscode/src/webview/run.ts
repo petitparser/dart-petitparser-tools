@@ -1,9 +1,11 @@
+import type { RunExample } from '../runExamples';
 import type {
   InspectGrammarResult,
   LiveReflectionPayload,
   RunDebugStepPayload,
   RunMode,
   RunResult,
+  RunStaticLimitationPayload,
   RunTraceNodePayload,
   RunValueTreeNode,
   SpanPayload,
@@ -70,7 +72,7 @@ const VALID_RUN_TABS = new Set<RunTab>([
 ]);
 
 const STATIC_MODE_BASE_TOOLTIP =
-  'Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic parsers)';
+  'Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and custom parsers)';
 const LIVE_MODE_BASE_TOOLTIP =
   "Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)";
 
@@ -89,7 +91,6 @@ function normalizeResultView(value: unknown): ResultViewMode {
 interface PersistedRunState {
   tab: RunTab;
   resultView: ResultViewMode;
-  history: string[];
 }
 
 interface HostTargetState {
@@ -101,15 +102,18 @@ interface HostTargetState {
   labeledOnly: boolean;
   pinned?: boolean;
   input: string;
+  examples?: RunExample[];
 }
 
 interface ModeNoticePayload {
-  kind: 'untrusted' | 'opt_in' | 'ineligible' | 'dirty';
+  kind: 'untrusted' | 'opt_in' | 'ineligible' | 'dirty' | 'static_limited';
   reasonKind?: string;
   message: string;
+  limitations?: readonly RunStaticLimitationPayload[];
   canConfigureFactory?: boolean;
   canManageTrust?: boolean;
   canSaveFile?: boolean;
+  canSwitchToLive?: boolean;
 }
 
 type HostMessage =
@@ -136,9 +140,9 @@ type HostMessage =
       inspect?: InspectGrammarResult | null;
       result: RunResult;
     }
+  | { type: 'examples'; examples: RunExample[] }
   | { type: 'error'; message: string };
 
-const MAX_HISTORY = 12;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const vscode = acquireVsCodeApi();
@@ -146,9 +150,6 @@ const rawPersisted = vscode.getState<Partial<PersistedRunState> | null>();
 const persisted: PersistedRunState = {
   tab: normalizePersistedTab(rawPersisted?.tab),
   resultView: normalizeResultView(rawPersisted?.resultView),
-  history: Array.isArray(rawPersisted?.history)
-    ? rawPersisted.history.filter((x): x is string => typeof x === 'string')
-    : [],
 };
 
 const btnModeStatic = document.getElementById(
@@ -165,8 +166,16 @@ const btnRun = document.getElementById('run-execute') as HTMLButtonElement;
 const btnDebugDart = document.getElementById(
   'run-debug-dart',
 ) as HTMLButtonElement;
+const selExamples = document.getElementById(
+  'run-examples',
+) as HTMLSelectElement;
+const btnSaveExample = document.getElementById(
+  'run-save-example',
+) as HTMLButtonElement;
+const btnRemoveExample = document.getElementById(
+  'run-remove-example',
+) as HTMLButtonElement;
 const btnClear = document.getElementById('run-clear') as HTMLButtonElement;
-const selHistory = document.getElementById('run-history') as HTMLSelectElement;
 const inputEl = document.getElementById('run-input') as HTMLTextAreaElement;
 const inputBackdropEl = document.getElementById('run-input-backdrop')!;
 const inputMetaEl = document.getElementById('run-input-meta')!;
@@ -239,6 +248,7 @@ const dbgMetaEl = document.getElementById('run-dbg-meta')!;
 const dbgStackEl = document.getElementById('run-dbg-stack')!;
 const dbgScrollEl = document.getElementById('run-dbg-scroll')!;
 const dbgProgressEl = document.getElementById('run-dbg-progress')!;
+const dbgLegendEl = document.getElementById('run-dbg-legend')!;
 const dbgProgressWrapEl = document.getElementById('run-dbg-progress-wrap')!;
 
 const contentEls: Record<RunTab, HTMLElement> = {
@@ -254,7 +264,8 @@ let activeTab: RunTab = persisted.tab;
 let resultViewMode: ResultViewMode = persisted.resultView;
 let activeMode: RunMode = 'static';
 let labeledOnly = true;
-let history: string[] = [...persisted.history];
+let examples: RunExample[] = [];
+let activeTargetIdentity = '';
 let latestResult: RunResult | null = null;
 let latestInspect: InspectGrammarResult | null = null;
 let latestInput = '';
@@ -330,7 +341,6 @@ function saveState(): void {
   vscode.setState<PersistedRunState>({
     tab: activeTab,
     resultView: resultViewMode,
-    history,
   });
 }
 
@@ -525,7 +535,22 @@ function updateInputMeta(): void {
     lines > 1
       ? `${chars.toLocaleString()} chars · ${lines} lines`
       : `${chars.toLocaleString()} ${chars === 1 ? 'char' : 'chars'}`;
+  const matchedIndex =
+    text.length > 0 ? examples.findIndex((e) => e.input === text) : -1;
+  const isSaved = matchedIndex !== -1;
   btnClear.disabled = chars === 0;
+  btnSaveExample.disabled = chars === 0 || isSaved;
+  btnSaveExample.title = isSaved
+    ? 'Current input is already saved as an example for this parser'
+    : 'Save current input as an example for this parser';
+  btnRemoveExample.disabled = !isSaved;
+  btnRemoveExample.title = isSaved
+    ? 'Remove this saved example from this parser'
+    : 'Load or enter a saved example to remove it';
+  selExamples.value = isSaved ? String(matchedIndex) : '';
+  selExamples.title = isSaved
+    ? `Example "${examples[matchedIndex].label}" — select another saved example for this parser`
+    : 'Load a saved example input for this parser';
 }
 
 function updateLabeledOnlyUi(enabled: boolean, visible?: boolean): void {
@@ -536,41 +561,34 @@ function updateLabeledOnlyUi(enabled: boolean, visible?: boolean): void {
   }
 }
 
-function recordHistory(inputText: string): void {
-  if (!inputText.trim()) return;
-  history = [inputText, ...history.filter((h) => h !== inputText)].slice(
-    0,
-    MAX_HISTORY,
-  );
-  saveState();
-  renderHistoryOptions();
-}
-
-function renderHistoryOptions(): void {
-  selHistory.replaceChildren();
+function renderExampleOptions(): void {
+  selExamples.replaceChildren();
   const placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent =
-    history.length > 0 ? `History (${history.length})...` : 'History...';
-  selHistory.appendChild(placeholder);
-  selHistory.disabled = history.length === 0;
+    examples.length > 0 ? `Examples (${examples.length})` : 'Examples...';
+  selExamples.appendChild(placeholder);
+  selExamples.disabled = examples.length === 0;
 
-  history.forEach((item, index) => {
+  examples.forEach((item, index) => {
     const opt = document.createElement('option');
     opt.value = String(index);
-    const preview = item.replace(/\n/g, '↵');
-    opt.textContent = preview.length > 48 ? `${preview.slice(0, 48)}…` : preview;
-    selHistory.appendChild(opt);
+    const label = item.label.trim();
+    opt.textContent = label.length > 32 ? `${label.slice(0, 31)}…` : label;
+    selExamples.appendChild(opt);
   });
+
+  const matchedIndex =
+    inputEl.value.length > 0
+      ? examples.findIndex((e) => e.input === inputEl.value)
+      : -1;
+  selExamples.value = matchedIndex !== -1 ? String(matchedIndex) : '';
 }
 
-function postRun(recordInput: boolean): void {
+function postRun(): void {
   const input = inputEl.value;
   latestInput = input;
   updateInputMeta();
-  if (recordInput) {
-    recordHistory(input);
-  }
   vscode.postMessage({
     type: 'run',
     input,
@@ -593,7 +611,7 @@ function updateModeUi(
   const staticNotes: string[] = [];
   if (options.hasOpaque) {
     staticNotes.push(
-      'Current target contains opaque placeholder(s) (dynamic/custom Dart code not executed).',
+      'Current target contains custom parser(s) that cannot execute statically.',
     );
   }
   if (options.skippedActionKinds && options.skippedActionKinds.length > 0) {
@@ -621,6 +639,53 @@ function updateModeUi(
   }
 }
 
+function buildStaticLimitationNotice(
+  hasOpaque: boolean,
+  skippedActionKinds: readonly string[],
+  staticLimitations?: readonly RunStaticLimitationPayload[],
+): ModeNoticePayload | null {
+  const byKind = new Map<string, RunStaticLimitationPayload>();
+  for (const lim of staticLimitations ?? []) {
+    if (!byKind.has(lim.kind)) {
+      byKind.set(lim.kind, lim);
+    }
+  }
+  if ((hasOpaque || skippedActionKinds.includes('opaque')) && !byKind.has('custom')) {
+    byKind.set('custom', { kind: 'custom', label: 'custom', count: 1 });
+  }
+  if (skippedActionKinds.includes('.where') && !byKind.has('.where')) {
+    byKind.set('.where', { kind: '.where', label: '.where()', count: 1 });
+  }
+  if (skippedActionKinds.includes('.callCC') && !byKind.has('.callCC')) {
+    byKind.set('.callCC', { kind: '.callCC', label: '.callCC()', count: 1 });
+  }
+
+  const ordered = ['custom', '.where', '.callCC']
+    .map((k) => byKind.get(k))
+    .filter((x): x is RunStaticLimitationPayload => x !== undefined);
+  if (ordered.length === 0) return null;
+
+  return {
+    kind: 'static_limited',
+    message: 'Static mode may be inaccurate — switch to Live mode for full fidelity.',
+    limitations: ordered,
+    canSwitchToLive: true,
+  };
+}
+
+function limitationNoun(lim: RunStaticLimitationPayload): string {
+  if (lim.kind === 'custom') {
+    return lim.count === 1 ? 'custom parser' : 'custom parsers';
+  }
+  if (lim.kind === '.where') {
+    return lim.count === 1 ? '.where() predicate' : '.where() predicates';
+  }
+  if (lim.kind === '.callCC') {
+    return lim.count === 1 ? '.callCC() continuation' : '.callCC() continuations';
+  }
+  return lim.label;
+}
+
 function renderLiveNotice(notice: ModeNoticePayload | null): void {
   liveNoticeEl.replaceChildren();
   if (!notice) {
@@ -628,7 +693,53 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     return;
   }
   const textSpan = document.createElement('span');
-  textSpan.textContent = notice.message;
+  if (notice.limitations && notice.limitations.length > 0) {
+    textSpan.appendChild(
+      document.createTextNode('Static mode may be inaccurate — this parser uses '),
+    );
+    const items = notice.limitations;
+    items.forEach((lim, index) => {
+      if (index > 0) {
+        if (items.length === 2) {
+          textSpan.appendChild(document.createTextNode(' and '));
+        } else if (index === items.length - 1) {
+          textSpan.appendChild(document.createTextNode(', and '));
+        } else {
+          textSpan.appendChild(document.createTextNode(', '));
+        }
+      }
+      textSpan.appendChild(document.createTextNode(limitationNoun(lim)));
+      if (lim.span) {
+        const loc = formatSourceLocation(lim.span, currentFileLabels);
+        textSpan.appendChild(document.createTextNode(' ('));
+        const refBtn = document.createElement('button');
+        refBtn.type = 'button';
+        refBtn.className = 'pp-link-btn pp-mono';
+        refBtn.textContent = loc.text;
+        refBtn.title = `Reveal ${lim.label} in code editor (${loc.tooltip})`;
+        refBtn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'jumpToSpan', span: lim.span });
+        });
+        textSpan.appendChild(refBtn);
+        if (lim.count > 1) {
+          textSpan.appendChild(document.createTextNode(`, +${lim.count - 1} more`));
+        }
+        textSpan.appendChild(document.createTextNode(')'));
+      } else if (
+        lim.kind === 'custom' &&
+        lim.label &&
+        lim.label !== 'custom' &&
+        lim.label !== 'opaque'
+      ) {
+        textSpan.appendChild(document.createTextNode(` (${lim.label})`));
+      }
+    });
+    textSpan.appendChild(
+      document.createTextNode(', which cannot execute statically.'),
+    );
+  } else {
+    textSpan.textContent = notice.message;
+  }
   liveNoticeEl.appendChild(textSpan);
 
   const actions = document.createElement('span');
@@ -664,6 +775,19 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
       vscode.postMessage({ type: 'saveAndRefresh' });
     });
     actions.appendChild(saveBtn);
+  }
+  if (notice.canSwitchToLive) {
+    const switchBtn = document.createElement('button');
+    switchBtn.type = 'button';
+    switchBtn.className = 'pp-primary';
+    switchBtn.textContent = 'Switch to Live';
+    switchBtn.title =
+      "Switch to Live mode to compile and execute your project's real Dart parser";
+    switchBtn.addEventListener('click', () => {
+      window.clearTimeout(debounceTimer);
+      vscode.postMessage({ type: 'setMode', mode: 'live' });
+    });
+    actions.appendChild(switchBtn);
   }
   if (actions.childElementCount > 0) {
     liveNoticeEl.appendChild(actions);
@@ -705,20 +829,20 @@ inputEl.addEventListener('input', () => {
   updateInputMeta();
   renderInputBackdrop();
   window.clearTimeout(debounceTimer);
-  debounceTimer = window.setTimeout(() => postRun(false), 180);
+  debounceTimer = window.setTimeout(() => postRun(), 180);
 });
 
 inputEl.addEventListener('keydown', (ev: KeyboardEvent) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
     ev.preventDefault();
     window.clearTimeout(debounceTimer);
-    postRun(true);
+    postRun();
   }
 });
 
 btnRun.addEventListener('click', () => {
   window.clearTimeout(debounceTimer);
-  postRun(true);
+  postRun();
 });
 
 btnDebugDart.addEventListener('click', () => {
@@ -726,22 +850,39 @@ btnDebugDart.addEventListener('click', () => {
   vscode.postMessage({ type: 'debugInDart', input: inputEl.value });
 });
 
+btnSaveExample.addEventListener('click', () => {
+  const value = inputEl.value;
+  if (value.length === 0 || examples.some((e) => e.input === value)) return;
+  vscode.postMessage({ type: 'saveExample', input: value });
+});
+
+btnRemoveExample.addEventListener('click', () => {
+  const value = inputEl.value;
+  const matched = examples.find((e) => e.input === value);
+  if (value.length === 0 || !matched) return;
+  vscode.postMessage({
+    type: 'removeExample',
+    label: matched.label,
+    input: matched.input,
+  });
+});
+
 btnClear.addEventListener('click', () => {
   inputEl.value = '';
   updateInputMeta();
   renderInputBackdrop();
-  postRun(false);
+  postRun();
   inputEl.focus();
 });
 
-selHistory.addEventListener('change', () => {
-  const idx = Number.parseInt(selHistory.value, 10);
-  if (Number.isInteger(idx) && history[idx] !== undefined) {
-    inputEl.value = history[idx];
+selExamples.addEventListener('change', () => {
+  if (selExamples.value === '') return;
+  const idx = Number.parseInt(selExamples.value, 10);
+  if (Number.isInteger(idx) && examples[idx] !== undefined) {
+    inputEl.value = examples[idx].input;
     updateInputMeta();
     renderInputBackdrop();
-    selHistory.value = '';
-    postRun(false);
+    postRun();
   }
 });
 
@@ -764,17 +905,46 @@ btnTraceCollapse.addEventListener('click', () => {
   }
 });
 
+function normalizeExamples(raw: unknown): RunExample[] {
+  if (!Array.isArray(raw)) return [];
+  const result: RunExample[] = [];
+  for (const item of raw) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).label === 'string' &&
+      typeof (item as Record<string, unknown>).input === 'string'
+    ) {
+      result.push({
+        label: (item as RunExample).label,
+        input: (item as RunExample).input,
+      });
+    }
+  }
+  return result;
+}
+
 function syncHostState(state: HostTargetState): void {
   updateLabeledOnlyUi(
     state.labeledOnly,
     state.parserName ? false : undefined,
   );
   updateModeUi(state.mode ?? 'static');
-  if (inputEl.value !== state.input && document.activeElement !== inputEl) {
+  if (state.examples !== undefined) {
+    examples = normalizeExamples(state.examples);
+  }
+  const targetIdentity = `${state.filePath}|${state.grammarName ?? ''}|${state.ruleName ?? ''}|${state.parserName ?? ''}`;
+  const targetChanged = targetIdentity !== activeTargetIdentity;
+  activeTargetIdentity = targetIdentity;
+  if (
+    inputEl.value !== state.input &&
+    (targetChanged || document.activeElement !== inputEl)
+  ) {
     inputEl.value = state.input;
     latestInput = state.input;
-    updateInputMeta();
   }
+  renderExampleOptions();
+  updateInputMeta();
 }
 
 function updateTabCounts(r: RunResult): void {
@@ -827,6 +997,14 @@ function updateRunStatus(r: RunResult): void {
         'Unsaved changes detected — Live mode executes saved disk files. Save to refresh.',
       canSaveFile: true,
     });
+  } else if (!isLive && fatalErrors.length === 0) {
+    renderLiveNotice(
+      buildStaticLimitationNotice(
+        r.hasOpaque,
+        skippedActionKinds,
+        r.staticLimitations,
+      ),
+    );
   } else {
     renderLiveNotice(null);
   }
@@ -1449,6 +1627,33 @@ function renderLiveReflectionDetails(
 // Debug Tab (Controls Top, Top-Aligned Progress Chart + Step Inspector Below)
 // ---------------------------------------------------------------------------
 
+function renderProgressLegend(svg: SVGSVGElement | null): void {
+  dbgLegendEl.replaceChildren();
+  if (!svg || svg.querySelector('.pp-prog-empty') !== null) {
+    dbgLegendEl.hidden = true;
+    return;
+  }
+
+  const addItem = (swatchClass: string, text: string): void => {
+    const item = document.createElement('span');
+    item.className = 'pp-dbg-legend-item';
+    const swatch = document.createElement('span');
+    swatch.className = `pp-dbg-swatch ${swatchClass}`;
+    item.append(swatch, document.createTextNode(text));
+    dbgLegendEl.appendChild(item);
+  };
+
+  addItem('pp-dbg-swatch-pos', 'Input Position');
+  if (svg.querySelector('.pp-prog-backtrack') !== null) {
+    addItem('pp-dbg-swatch-backtrack', 'Backtrack');
+  }
+  const maxDepth = Number.parseInt(svg.dataset.maxDepth ?? '0', 10) || 0;
+  if (maxDepth > 0 || svg.querySelector('.pp-prog-depth-area') !== null) {
+    addItem('pp-dbg-swatch-depth', 'Stack Depth');
+  }
+  dbgLegendEl.hidden = false;
+}
+
 function renderDebugTab(r: RunResult): void {
   progressSvgEl = null;
   progressCursorLine = null;
@@ -1480,12 +1685,15 @@ function renderDebugTab(r: RunResult): void {
       progressSvgEl = parsed;
       dbgProgressEl.hidden = false;
       hasProgress = true;
+      renderProgressLegend(parsed);
       syncProgressDotAspect();
     } else {
+      renderProgressLegend(null);
       dbgProgressEl.removeAttribute('title');
       dbgProgressEl.hidden = true;
     }
   } else {
+    renderProgressLegend(null);
     dbgProgressEl.removeAttribute('title');
     dbgProgressEl.hidden = true;
   }
@@ -2217,7 +2425,7 @@ function syncProgressDotAspect(): void {
   if (progressSvgEl.getAttribute('preserveAspectRatio') !== 'none') return;
   const rect = progressSvgEl.getBoundingClientRect();
   const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
-  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '100') || 100;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '200') || 200;
   if (rect.width <= 0 || rect.height <= 0 || vbW <= 0 || vbH <= 0) return;
   const scaleX = rect.width / vbW;
   const scaleY = rect.height / vbH;
@@ -2250,7 +2458,7 @@ function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const vbW = Number.parseFloat(svg.dataset.vbW ?? '560') || 560;
-    const vbH = Number.parseFloat(svg.dataset.vbH ?? '100') || 100;
+    const vbH = Number.parseFloat(svg.dataset.vbH ?? '200') || 200;
     const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '8') || 8;
     const padRight = Number.parseFloat(svg.dataset.padRight ?? '8') || 8;
     const maxStep = Number.parseFloat(svg.dataset.maxStep ?? '1') || 1;
@@ -2318,7 +2526,7 @@ function syncProgressSvgCursor(): void {
   }
 
   const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
-  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '100') || 100;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '200') || 200;
   const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '8') || 8;
   const padRight =
     Number.parseFloat(progressSvgEl.dataset.padRight ?? '8') || 8;
@@ -2378,6 +2586,7 @@ function populateDebuggerForResult(r: RunResult): void {
   progressCursorLine = null;
   progressCursorDot = null;
   dbgProgressWrapEl.replaceChildren();
+  renderProgressLegend(null);
   dbgProgressEl.removeAttribute('title');
   dbgProgressEl.hidden = true;
   dbgBodyEl.hidden = true;
@@ -2815,6 +3024,9 @@ function collectDisambiguatedFileLabels(r: RunResult): Map<string, string> {
   for (const err of r.fatalErrors ?? []) {
     if (err.span?.filePath) paths.push(err.span.filePath);
   }
+  for (const lim of r.staticLimitations ?? []) {
+    if (lim.span?.filePath) paths.push(lim.span.filePath);
+  }
   collectTrace(r.trace ?? []);
   for (const d of r.diagnose ?? []) {
     if (d.originSpan?.filePath) paths.push(d.originSpan.filePath);
@@ -2877,6 +3089,13 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     return;
   }
 
+  if (msg.type === 'examples') {
+    examples = normalizeExamples(msg.examples);
+    renderExampleOptions();
+    updateInputMeta();
+    return;
+  }
+
   if (msg.type === 'dirtyNotice') {
     if (msg.hasUnsavedChanges) {
       renderLiveNotice({
@@ -2898,6 +3117,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     progressCursorLine = null;
     progressCursorDot = null;
     dbgProgressWrapEl.replaceChildren();
+    renderProgressLegend(null);
     dbgProgressEl.removeAttribute('title');
     dbgProgressEl.hidden = true;
     dbgScrollEl.hidden = true;
@@ -2944,6 +3164,6 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   }
 });
 
+renderExampleOptions();
 updateInputMeta();
-renderHistoryOptions();
 vscode.postMessage({ type: 'ready' });

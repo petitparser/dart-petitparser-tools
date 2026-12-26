@@ -906,7 +906,7 @@ export function activate(context: vscode.ExtensionContext): void {
         event.affectsConfiguration('petitparser.run') ||
         event.affectsConfiguration('petitparser.live')
       ) {
-        void runPanel.notifyConfigurationChanged();
+        void runPanel.notifyConfigurationChanged(event);
       }
     }),
 

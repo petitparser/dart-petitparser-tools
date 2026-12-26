@@ -242,17 +242,33 @@ abstract final class GraphCorrectnessLinter {
   }) {
     final issues = <GraphIssue>[];
     final origins = evaluation.origins;
+    final visitedParsers = Set<Parser<dynamic>>.identity();
+    final reportedCycles = <Set<Parser<dynamic>>>[];
 
     for (final grammar in evaluation.grammars) {
       final analysis =
           grammarAnalyses?[grammar] ?? GrammarGraphAnalysis.build(grammar);
-      _lintGrammar(grammar, analysis, origins, issues);
+      _lintGrammar(
+        grammar,
+        analysis,
+        origins,
+        issues,
+        visitedParsers: visitedParsers,
+        reportedCycles: reportedCycles,
+      );
     }
 
     for (final standalone in evaluation.standaloneParsers) {
       final analyzer =
           standaloneAnalyzers?[standalone] ?? Analyzer(standalone.parser);
-      _lintStandalone(standalone, analyzer, origins, issues);
+      _lintStandalone(
+        standalone,
+        analyzer,
+        origins,
+        issues,
+        visitedParsers: visitedParsers,
+        reportedCycles: reportedCycles,
+      );
     }
 
     return _deduplicateIssues(issues);
@@ -269,11 +285,11 @@ abstract final class GraphCorrectnessLinter {
   }) {
     final issues = <GraphIssue>[];
     final origins = evaluation.origins;
+    final visited = Set<Parser<dynamic>>.identity();
 
     for (final grammar in evaluation.grammars) {
       final analysis =
           grammarAnalyses?[grammar] ?? GrammarGraphAnalysis.build(grammar);
-      final visited = Set<Parser<dynamic>>.identity();
       for (final analyzer in analysis.allAnalyzers) {
         _runPerformanceLintsOnAnalyzer(
           analyzer,
@@ -292,7 +308,7 @@ abstract final class GraphCorrectnessLinter {
         analyzer,
         origins: origins,
         owningRuleOf: (_) => null,
-        visitedParsers: Set<Parser<dynamic>>.identity(),
+        visitedParsers: visited,
         output: issues,
       );
     }
@@ -344,11 +360,11 @@ abstract final class GraphCorrectnessLinter {
   }) {
     final issues = <GraphIssue>[];
     final origins = evaluation.origins;
+    final visited = Set<Parser<dynamic>>.identity();
 
     for (final grammar in evaluation.grammars) {
       final analysis =
           grammarAnalyses?[grammar] ?? GrammarGraphAnalysis.build(grammar);
-      final visited = Set<Parser<dynamic>>.identity();
       for (final analyzer in analysis.allAnalyzers) {
         _checkOverlappingChoicesOnAnalyzer(
           analyzer,
@@ -367,7 +383,7 @@ abstract final class GraphCorrectnessLinter {
         analyzer,
         origins: origins,
         owningRuleOf: (_) => null,
-        visitedParsers: Set<Parser<dynamic>>.identity(),
+        visitedParsers: visited,
         output: issues,
       );
     }
@@ -436,11 +452,10 @@ abstract final class GraphCorrectnessLinter {
     EvaluatedGrammar grammar,
     GrammarGraphAnalysis analysis,
     ParserOriginMap origins,
-    List<GraphIssue> output,
-  ) {
-    final visitedParsers = Set<Parser<dynamic>>.identity();
-    final reportedCycles = <Set<Parser<dynamic>>>[];
-
+    List<GraphIssue> output, {
+    required Set<Parser<dynamic>> visitedParsers,
+    required List<Set<Parser<dynamic>>> reportedCycles,
+  }) {
     // Check unreachable / unused parsers on concrete `GrammarDefinition`
     // subclasses that have a local `start()` and no opaque external mixins.
     _checkUnusedParsers(grammar, analysis, origins, output);
@@ -478,8 +493,10 @@ abstract final class GraphCorrectnessLinter {
     EvaluatedStandaloneParser standalone,
     Analyzer analyzer,
     ParserOriginMap origins,
-    List<GraphIssue> output,
-  ) {
+    List<GraphIssue> output, {
+    required Set<Parser<dynamic>> visitedParsers,
+    required List<Set<Parser<dynamic>>> reportedCycles,
+  }) {
     _runChecksOnAnalyzer(
       analyzer,
       origins: origins,
@@ -488,8 +505,8 @@ abstract final class GraphCorrectnessLinter {
       ignoredUnnecessaryResolvables: standalone.ignoredUnnecessaryResolvables,
       rootSpan: standalone.origin,
       preResolvedUnsetSettables: standalone.unresolvedUserSettables,
-      reportedParsers: Set<Parser<dynamic>>.identity(),
-      reportedCycles: [],
+      reportedParsers: visitedParsers,
+      reportedCycles: reportedCycles,
       output: output,
     );
   }
