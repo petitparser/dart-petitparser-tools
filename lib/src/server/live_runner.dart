@@ -61,7 +61,7 @@ final class LiveRunnerPool {
   final Duration defaultTimeout;
 
   static const String _protocolPrefix = '__PP_LIVE__:';
-  static const int _templateVersion = 6;
+  static const int _templateVersion = 7;
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
@@ -1443,6 +1443,7 @@ final class _LiveSession {
   });
 
   int steps = 0;
+  int _trackedEventCount = 0;
   int lastPosition = 0;
   int _traceCount = 0;
   bool traceTruncated = false;
@@ -1454,6 +1455,7 @@ final class _LiveSession {
 
   int? _recordDebugStep({
     required _NodeMeta meta,
+    required int step,
     required int? traceId,
     required String phase,
     required int startPosition,
@@ -1476,7 +1478,7 @@ final class _LiveSession {
     final ruleName = meta.ruleName;
     debugSteps.add(<String, Object?>{
       'index': index,
-      'step': steps,
+      'step': step,
       if (traceId != null) 'traceId': traceId,
       'phase': phase,
       'labelId': labelId,
@@ -1552,8 +1554,10 @@ final class _LiveSession {
       } else {
         traceTruncated = true;
       }
+      final enterStep = _trackedEventCount++;
       final enterIndex = _recordDebugStep(
         meta: meta,
+        step: enterStep,
         traceId: traceNode?.id,
         phase: 'enter',
         startPosition: startPos,
@@ -1563,6 +1567,12 @@ final class _LiveSession {
         parentIndex: parentStepIndex,
         visitCount: visitCount,
       );
+      rawProgress.add(<String, Object?>{
+        'step': enterStep,
+        'position': startPos,
+        'isSuccess': true,
+        'ruleLabel': meta.label,
+      });
       _stepIndexStack.add(enterIndex);
     }
 
@@ -1603,8 +1613,10 @@ final class _LiveSession {
       }
 
       if (meta.isTracked) {
+        final exitStep = _trackedEventCount++;
         _recordDebugStep(
           meta: meta,
+          step: exitStep,
           traceId: traceNode?.id,
           phase: 'exit',
           startPosition: startPos,
@@ -1618,7 +1630,7 @@ final class _LiveSession {
           failureMessage: failMsg,
         );
         rawProgress.add(<String, Object?>{
-          'step': steps,
+          'step': exitStep,
           'position': endPos,
           'isSuccess': result is _pp.Success,
           'ruleLabel': meta.label,
@@ -1640,8 +1652,10 @@ final class _LiveSession {
     } catch (e) {
       final endMicros = stopwatch.elapsedMicroseconds;
       if (meta.isTracked) {
+        final exitStep = _trackedEventCount++;
         _recordDebugStep(
           meta: meta,
+          step: exitStep,
           traceId: traceNode?.id,
           phase: 'exit',
           startPosition: startPos,
@@ -1655,6 +1669,12 @@ final class _LiveSession {
               ? null
               : _truncate(_safeToString(e), 120),
         );
+        rawProgress.add(<String, Object?>{
+          'step': exitStep,
+          'position': lastPosition,
+          'isSuccess': false,
+          'ruleLabel': meta.label,
+        });
         if (_stepIndexStack.isNotEmpty) {
           _stepIndexStack.removeLast();
         }

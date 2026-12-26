@@ -328,10 +328,15 @@ header.pp-run-header {
   font-size: 12px;
 }
 .pp-tab-count {
-  font-family: var(--pp-font-mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
   font-size: 10px;
+  font-weight: 600;
   line-height: 1;
-  padding: 2px 5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--pp-fg) 10%, transparent);
   color: var(--pp-muted-fg);
@@ -361,8 +366,8 @@ header.pp-run-header {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px 10px;
+  gap: 0;
+  padding: 0;
   overflow: hidden;
   background: var(--pp-surface-bg);
 }
@@ -373,14 +378,12 @@ header.pp-run-header {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--pp-border);
-  border-radius: 4px;
   background: var(--pp-surface-bg);
 }
 .pp-result-view-toggle {
   position: absolute;
   top: 6px;
-  right: 6px;
+  right: 10px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -423,18 +426,20 @@ header.pp-run-header {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 8px 66px 8px 10px;
+  padding: 8px 10px;
   margin: 0;
-  border: 1px solid var(--pp-border);
-  border-radius: 4px;
   background: var(--pp-surface-bg);
   font-family: var(--pp-font-mono);
   font-size: 12px;
   line-height: 1.5;
 }
+.pp-result-value-fill > p {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .pp-result-box > .pp-result-value-fill {
-  border: 0;
-  border-radius: 0;
+  padding-right: 66px;
 }
 pre.pp-result-value-fill {
   white-space: pre-wrap;
@@ -448,8 +453,9 @@ pre.pp-result-value-fill {
 }
 .pp-result-details {
   flex: none;
-  border: 1px solid var(--pp-border);
-  border-radius: 4px;
+  border: 0;
+  border-top: 1px solid var(--pp-border);
+  border-radius: 0;
   background: var(--pp-surface-bg);
   padding: 6px 10px;
   max-height: 45%;
@@ -578,8 +584,11 @@ pre.pp-result-value-fill {
   background: color-mix(in srgb, var(--pp-fg) 6%, transparent);
 }
 .pp-trace-row-active {
-  background: color-mix(in srgb, var(--pp-accent) 18%, transparent);
-  box-shadow: inset 2px 0 0 var(--pp-accent);
+  background: color-mix(in srgb, var(--pp-accent) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--pp-accent);
+}
+.pp-trace-row-active:hover {
+  background: color-mix(in srgb, var(--pp-accent) 24%, transparent);
 }
 .pp-tree-twistie {
   display: inline-flex;
@@ -675,6 +684,32 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   min-width: 54px;
   padding-inline: 6px;
   text-align: right;
+  white-space: nowrap;
+}
+table.pp-table.pp-parser-table {
+  width: 100%;
+  min-width: 100%;
+}
+table.pp-table.pp-parser-table th:not(.pp-parser-col):not(.pp-actions-col):not(.pp-profile-chart-col),
+table.pp-table.pp-parser-table td:not(.pp-parser-col):not(.pp-actions-col):not(.pp-profile-chart-col) {
+  width: 1%;
+  white-space: nowrap;
+}
+table.pp-table.pp-parser-table th.pp-parser-col {
+  min-width: 12ch;
+  width: auto;
+}
+table.pp-table.pp-parser-table td.pp-parser-col {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-parser-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -869,14 +904,14 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  padding: 8px 12px;
-  gap: 8px;
+  padding: 0;
+  gap: 0;
   background: var(--pp-surface-bg);
 }
 .pp-dbg-progress {
   flex: 0 0 auto;
   width: 100%;
-  max-width: 600px;
+  border-bottom: 1px solid var(--pp-border);
 }
 .pp-dbg-progress-wrap {
   width: 100%;
@@ -884,7 +919,7 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
 .pp-dbg-progress-wrap svg {
   display: block;
   width: 100%;
-  height: auto;
+  height: 96px;
 }
 .pp-progress-scrubbable {
   cursor: crosshair;
@@ -896,7 +931,7 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 0;
   background: var(--pp-surface-bg);
 }
 .pp-dbg-meta-row {
@@ -904,16 +939,17 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding: 8px 10px;
 }
 .pp-dbg-meta-row > .pp-row-actions {
   margin-inline-start: auto;
 }
 .pp-dbg-stack {
   display: block;
-  border-top: 1px solid var(--pp-border);
-  padding-top: 4px;
+  overflow-x: auto;
 }
 .pp-dbg-fail-text {
+  margin: 0;
   color: var(--pp-danger);
   font-family: var(--pp-font-mono);
   font-size: 12px;
@@ -946,18 +982,18 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
 <header class="pp-run-header">
   <div class="pp-run-header-group">
     <div class="pp-mode-switch" role="radiogroup" aria-label="Execution mode">
-      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Static mode: safe, instant symbolic execution without running project Dart code. Dynamic parsers and .map()/.where() actions are skipped.">Static</button>
-      <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Live mode: compiles and executes your project's real Dart parser (including .map(), .where(), and custom Parser subclasses) in a warm runner. Requires a trusted workspace.">Live</button>
+      <button type="button" role="radio" id="run-mode-static" class="pp-mode-btn" aria-checked="true" title="Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic parsers)">Static</button>
+      <button type="button" role="radio" id="run-mode-live" class="pp-mode-btn" aria-checked="false" title="Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)">Live</button>
     </div>
     <span id="run-mode-badge" class="pp-badge" hidden></span>
-    <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Show only labeled parsers in trace, profile, and debug steps">
+    <button type="button" role="switch" id="run-labeled-only" class="pp-switch" aria-checked="true" title="Filter Debug, Trace, Profile, and Backtrack to named/labeled parsers only; turn off to inspect every combinator">
       <span class="pp-switch-track" aria-hidden="true"><span class="pp-switch-thumb"></span></span>
       <span>Labeled only</span>
     </button>
   </div>
   <div class="pp-run-header-group">
-    <button type="button" id="run-execute" class="pp-primary" title="Run parser (Ctrl/Cmd+Enter)">Run</button>
-    <button type="button" id="run-debug-dart" title="Debug in Dart with current input">Debug in Dart</button>
+    <button type="button" id="run-execute" class="pp-primary" title="Re-run the parser on the current input and record it in History (Ctrl/Cmd+Enter)">Run</button>
+    <button type="button" id="run-debug-dart" title="Launch the Dart debugger on this parser with the current input so you can set breakpoints in Dart code">Debug in Dart</button>
   </div>
 </header>
 
@@ -970,15 +1006,15 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
       <span id="run-status-meta" class="pp-input-meta" aria-live="polite"></span>
     </div>
     <div class="pp-toolbar pp-input-toolbar">
-      <select id="run-history" aria-label="Recent inputs" title="Load a recent input" disabled>
+      <select id="run-history" aria-label="Recent inputs" title="Load a previously run input from this session's history" disabled>
         <option value="">History...</option>
       </select>
-      <button type="button" id="run-clear" title="Clear input" disabled>Clear</button>
+      <button type="button" id="run-clear" title="Clear the input text and re-run the parser on an empty string" disabled>Clear</button>
     </div>
   </div>
   <div class="pp-input-editor" id="run-input-editor">
     <div class="pp-input-backdrop" id="run-input-backdrop" aria-hidden="true"></div>
-    <textarea id="run-input" rows="1" spellcheck="false" placeholder="Type input to parse..."></textarea>
+    <textarea id="run-input" rows="1" spellcheck="false" placeholder="Type input to parse..." title="Enter input text to parse; results update automatically as you type (press Ctrl/Cmd+Enter to run immediately)"></textarea>
   </div>
 </section>
 
@@ -986,12 +1022,12 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
 <div id="run-error" class="pp-banner pp-banner-error" role="alert" hidden></div>
 
 <div class="pp-tablist pp-run-tablist" role="tablist" aria-label="Run views" id="run-tablist">
-  <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0" title="Parsed result">Result</button>
-  <button type="button" role="tab" id="run-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1" title="Time-travel debugger">Debug</button>
-  <button type="button" role="tab" id="run-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1" title="Execution trace">Trace</button>
-  <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1" title="Recorded failures">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
-  <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1" title="Parser call counts and timings">Profile</button>
-  <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1" title="Backtracking hotspots">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-result" data-tab="result" aria-selected="true" tabindex="0" title="Inspect the parsed output value as a tree or text, or see why parsing failed">Result</button>
+  <button type="button" role="tab" id="run-tab-debug" data-tab="debug" aria-selected="false" tabindex="-1" title="Step forward and backward through parser execution, call stack, and input progress">Debug</button>
+  <button type="button" role="tab" id="run-tab-trace" data-tab="trace" aria-selected="false" tabindex="-1" title="Browse the full hierarchical tree of parser invocations, ranges, timings, and results">Trace</button>
+  <button type="button" role="tab" id="run-tab-diagnose" data-tab="diagnose" aria-selected="false" tabindex="-1" title="Inspect the farthest failure positions, expected messages, and active rule stacks">Diagnose<span id="run-count-diagnose" class="pp-tab-count" hidden></span></button>
+  <button type="button" role="tab" id="run-tab-profile" data-tab="profile" aria-selected="false" tabindex="-1" title="Compare call counts, success/failure rates, and inclusive timings per parser">Profile</button>
+  <button type="button" role="tab" id="run-tab-backtrack" data-tab="backtrack" aria-selected="false" tabindex="-1" title="Find parsers repeatedly re-entered at the same input positions (backtracking hotspots)">Backtrack<span id="run-count-backtrack" class="pp-tab-count" hidden></span></button>
 </div>
 
 <div id="run-table-status" class="visually-hidden" role="status" aria-live="polite"></div>
@@ -1005,52 +1041,52 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
     <div class="pp-debug-layout" id="run-content-debug">
       <p id="run-dbg-empty" class="pp-empty">Run an input to step through execution.</p>
       <div id="run-dbg-controls" class="pp-dbg-controls" role="toolbar" aria-label="Time-travel step controls" hidden>
-        <button type="button" id="run-dbg-first" class="pp-icon-btn" title="First step" aria-label="First step">
+        <button type="button" id="run-dbg-first" class="pp-icon-btn" title="Jump to the first recorded execution step" aria-label="First step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v9"/><path d="M12.5 3.5 7 8l5.5 4.5z" fill="currentColor"/></svg>
         </button>
-        <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Previous step (Alt+Left)" aria-label="Previous step">
+        <button type="button" id="run-dbg-prev" class="pp-icon-btn" title="Step backward one event (Alt+Left)" aria-label="Previous step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 5 8l6 4.5z" fill="currentColor"/></svg>
         </button>
-        <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Next step (Alt+Right)" aria-label="Next step">
+        <button type="button" id="run-dbg-next" class="pp-icon-btn" title="Step forward one event (Alt+Right)" aria-label="Next step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5z" fill="currentColor"/></svg>
         </button>
-        <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Last step" aria-label="Last step">
+        <button type="button" id="run-dbg-last" class="pp-icon-btn" title="Jump to the last recorded execution step" aria-label="Last step">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v9"/><path d="M3.5 3.5 9 8l-5.5 4.5z" fill="currentColor"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
-        <button type="button" id="run-dbg-first-ok" class="pp-icon-btn pp-icon-btn-ok" title="First success" aria-label="First success">
+        <button type="button" id="run-dbg-first-ok" class="pp-icon-btn pp-icon-btn-ok" title="Jump to the first successful parser exit" aria-label="First success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5v9"/><path d="M6.5 4.5 4 8l2.5 3.5"/><path d="M8.5 8.5l2 2 3.5-4.5"/></svg>
         </button>
-        <button type="button" id="run-dbg-prev-ok" class="pp-icon-btn pp-icon-btn-ok" title="Previous success" aria-label="Previous success">
+        <button type="button" id="run-dbg-prev-ok" class="pp-icon-btn pp-icon-btn-ok" title="Jump to the previous successful parser exit" aria-label="Previous success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M7.5 8.5l2 2 4-4.5"/></svg>
         </button>
-        <button type="button" id="run-dbg-next-ok" class="pp-icon-btn pp-icon-btn-ok" title="Next success" aria-label="Next success">
+        <button type="button" id="run-dbg-next-ok" class="pp-icon-btn pp-icon-btn-ok" title="Jump to the next successful parser exit" aria-label="Next success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5l2 2 4-4.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
         </button>
-        <button type="button" id="run-dbg-last-ok" class="pp-icon-btn pp-icon-btn-ok" title="Last success" aria-label="Last success">
+        <button type="button" id="run-dbg-last-ok" class="pp-icon-btn pp-icon-btn-ok" title="Jump to the last successful parser exit" aria-label="Last success">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5l2 2 3.5-4.5"/><path d="M9.5 4.5 12 8l-2.5 3.5"/><path d="M14 3.5v9"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
-        <button type="button" id="run-dbg-first-fail" class="pp-icon-btn pp-icon-btn-fail" title="First failure" aria-label="First failure">
+        <button type="button" id="run-dbg-first-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to the first failing parser exit" aria-label="First failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5v9"/><path d="M6.5 4.5 4 8l2.5 3.5"/><path d="M9 5.5l4.5 5 M13.5 5.5L9 10.5"/></svg>
         </button>
-        <button type="button" id="run-dbg-prev-fail" class="pp-icon-btn pp-icon-btn-fail" title="Previous failure" aria-label="Previous failure">
+        <button type="button" id="run-dbg-prev-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to the previous failing parser exit" aria-label="Previous failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5"/><path d="M8.5 5.5l4.5 5 M13 5.5l-4.5 5"/></svg>
         </button>
-        <button type="button" id="run-dbg-next-fail" class="pp-icon-btn pp-icon-btn-fail" title="Next failure" aria-label="Next failure">
+        <button type="button" id="run-dbg-next-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to the next failing parser exit" aria-label="Next failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5 5 M7.5 5.5L3 10.5"/><path d="M10.5 4.5l3 3.5-3 3.5"/></svg>
         </button>
-        <button type="button" id="run-dbg-last-fail" class="pp-icon-btn pp-icon-btn-fail" title="Last failure" aria-label="Last failure">
+        <button type="button" id="run-dbg-last-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to the last failing parser exit" aria-label="Last failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5l4.5 5 M7 5.5l-4.5 5"/><path d="M9.5 4.5 12 8l-2.5 3.5"/><path d="M14 3.5v9"/></svg>
         </button>
         <span class="pp-dbg-sep" aria-hidden="true"></span>
-        <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Farthest failure" aria-label="Farthest failure">
+        <button type="button" id="run-dbg-farthest-fail" class="pp-icon-btn pp-icon-btn-fail" title="Jump to the failure that reached the farthest position in the input" aria-label="Farthest failure">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5v11"/><path d="M2.5 8h7.5 M7 5l3 3-3 3"/></svg>
         </button>
-        <button type="button" id="run-dbg-worst-cliff" class="pp-icon-btn pp-icon-btn-warn" title="Worst backtrack cliff" aria-label="Worst backtrack cliff">
+        <button type="button" id="run-dbg-worst-cliff" class="pp-icon-btn pp-icon-btn-warn" title="Jump to the largest backward jump in input position (worst backtracking cliff)" aria-label="Worst backtrack cliff">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5l4.5-2.5 2.5 8.5 4.5-1.5"/><path d="M7.5 11.5h3v-3"/></svg>
         </button>
-        <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" title="Scrub execution steps" aria-label="Scrub execution steps">
+        <input type="range" id="run-dbg-slider" class="pp-dbg-slider" min="0" max="0" value="0" title="Drag to scrub forward and backward through recorded execution steps" aria-label="Scrub execution steps">
         <span id="run-dbg-counter" class="pp-dbg-counter">0 steps</span>
       </div>
 
@@ -1068,9 +1104,9 @@ table.pp-table tbody tr:focus-within .pp-row-actions,
 
   <div role="tabpanel" id="run-panel-trace" aria-labelledby="run-tab-trace" hidden>
     <div id="run-trace-toolbar" class="pp-sub-toolbar" hidden>
-      <input type="search" id="run-trace-filter" placeholder="Filter parsers..." title="Filter trace by parser name or message" aria-label="Filter trace nodes">
-      <button type="button" id="run-trace-expand" title="Expand all trace nodes">Expand all</button>
-      <button type="button" id="run-trace-collapse" title="Collapse all trace nodes">Collapse all</button>
+      <input type="search" id="run-trace-filter" placeholder="Filter parsers..." title="Filter trace rows by parser label, rule name, or failure message" aria-label="Filter trace nodes">
+      <button type="button" id="run-trace-expand" title="Expand all nested parser nodes in the trace tree">Expand all</button>
+      <button type="button" id="run-trace-collapse" title="Collapse all nested parser nodes in the trace tree">Collapse all</button>
       <span id="run-trace-count" class="pp-sub-count"></span>
     </div>
     <div class="pp-panel-scroll" id="run-content-trace" tabindex="0" role="region" aria-label="Execution trace"></div>

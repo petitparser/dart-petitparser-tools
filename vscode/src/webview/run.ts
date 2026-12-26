@@ -70,9 +70,9 @@ const VALID_RUN_TABS = new Set<RunTab>([
 ]);
 
 const STATIC_MODE_BASE_TOOLTIP =
-  'Static mode: safe, instant symbolic execution without running project Dart code. Dynamic parsers and .map()/.where() actions are skipped.';
+  'Simulate the parser statically without running project Dart code (fast and safe; skips .map()/.where() actions and dynamic parsers)';
 const LIVE_MODE_BASE_TOOLTIP =
-  "Live mode: compiles and executes your project's real Dart parser (including .map(), .where(), and custom Parser subclasses) in a warm runner. Requires a trusted workspace.";
+  "Compile and execute your project's real Dart parser, including .map()/.where() actions and custom parsers (requires a trusted workspace)";
 
 function normalizePersistedTab(value: unknown): RunTab {
   if (value === 'progress') return 'debug';
@@ -264,15 +264,16 @@ const tableSortState = new Map<string, TableSortState>();
 let activeDebugStepIndex: number | null = null;
 let suppressAutoSelectDebugStep = false;
 let activeTraceRowEl: HTMLElement | null = null;
+let activeTraceItemEl: HTMLLIElement | null = null;
 let traceFilterQuery = '';
 const traceRowById = new Map<
   number,
-  { row: HTMLElement; expandAncestors: () => void }
+  { item: HTMLLIElement; row: HTMLDivElement; expandAncestors: () => void }
 >();
 const traceExpandControllers: Array<(expanded: boolean) => void> = [];
 let progressSvgEl: SVGSVGElement | null = null;
 let progressCursorLine: SVGLineElement | null = null;
-let progressCursorDot: SVGCircleElement | null = null;
+let progressCursorDot: SVGEllipseElement | null = null;
 let debounceTimer: number | undefined;
 
 // Dirty-flag lazy rendering: only render the active tab on updates!
@@ -308,6 +309,9 @@ const tabsController = wireAccessibleTabs<RunTab>({
     activeTab = tab;
     saveState();
     renderActiveTabIfDirty();
+    if (tab === 'trace') {
+      syncActiveTraceHighlight({ scrollIntoView: true });
+    }
     if (
       tab === 'debug' &&
       !suppressAutoSelectDebugStep &&
@@ -604,11 +608,13 @@ function updateModeUi(
   btnModeLive.title = LIVE_MODE_BASE_TOOLTIP;
 
   if (mode === 'live' && options.warmReused !== undefined) {
-    modeBadgeEl.className = 'pp-badge pp-badge-ok';
+    modeBadgeEl.className = options.warmReused
+      ? 'pp-badge pp-badge-ok'
+      : 'pp-badge';
     modeBadgeEl.textContent = options.warmReused ? 'warm' : 'cold';
     modeBadgeEl.title = options.warmReused
-      ? 'Reused warm Live runner'
-      : 'Compiled fresh Live runner';
+      ? 'Warm Live runner: reused the already-compiled background Dart process for fast re-runs (restarts automatically when Dart files change).'
+      : 'Cold Live runner: compiled and started a fresh background Dart process for this run; subsequent runs reuse it while Dart files stay unchanged.';
     modeBadgeEl.hidden = false;
   } else {
     modeBadgeEl.hidden = true;
@@ -632,7 +638,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     const trustBtn = document.createElement('button');
     trustBtn.type = 'button';
     trustBtn.textContent = 'Manage Workspace Trust';
-    trustBtn.title = 'Open Workspace Trust settings';
+    trustBtn.title = 'Open Workspace Trust settings to allow Live mode execution';
     trustBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'manageWorkspaceTrust' });
     });
@@ -642,7 +648,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     const factoryBtn = document.createElement('button');
     factoryBtn.type = 'button';
     factoryBtn.textContent = 'Configure Factory...';
-    factoryBtn.title = 'Configure a Dart factory for Live mode';
+    factoryBtn.title = 'Configure a Dart factory expression in settings for constructing this parser in Live mode';
     factoryBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'configureFactory' });
     });
@@ -653,7 +659,7 @@ function renderLiveNotice(notice: ModeNoticePayload | null): void {
     saveBtn.type = 'button';
     saveBtn.className = 'pp-primary';
     saveBtn.textContent = 'Save & Refresh';
-    saveBtn.title = 'Save modified Dart files and re-run';
+    saveBtn.title = 'Save modified Dart files to disk and re-run in Live mode';
     saveBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'saveAndRefresh' });
     });
@@ -1028,7 +1034,7 @@ function createRowActionIcons(options: {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pp-row-action-btn';
-    const label = options.debugTooltip ?? 'Open in debugger';
+    const label = options.debugTooltip ?? 'Jump to this invocation in the Debug tab';
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.appendChild(createDebugActionSvg());
@@ -1042,7 +1048,7 @@ function createRowActionIcons(options: {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pp-row-action-btn';
-    const label = options.codeTooltip ?? 'Open in code editor';
+    const label = options.codeTooltip ?? 'Reveal parser definition in the code editor';
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.appendChild(createCodeActionSvg());
@@ -1136,7 +1142,7 @@ function renderResultTab(
     btnText.type = 'button';
     btnText.setAttribute('role', 'radio');
     btnText.className = 'pp-view-icon-btn';
-    btnText.title = 'Text view';
+    btnText.title = 'Display the parsed output value as plain text';
     btnText.setAttribute('aria-label', 'Text view');
     btnText.appendChild(createTextViewSvg());
 
@@ -1144,7 +1150,7 @@ function renderResultTab(
     btnTree.type = 'button';
     btnTree.setAttribute('role', 'radio');
     btnTree.className = 'pp-view-icon-btn';
-    btnTree.title = 'Tree view';
+    btnTree.title = 'Inspect the parsed output value as an expandable tree';
     btnTree.setAttribute('aria-label', 'Tree view');
     btnTree.appendChild(createTreeViewSvg());
     const hasTree = Boolean(r.valueTree);
@@ -1273,7 +1279,7 @@ function buildValueTreeItem(
   const setExpanded = (next: boolean): void => {
     expanded = next;
     if (toggle) {
-      const label = expanded ? 'Collapse' : 'Expand';
+      const label = expanded ? 'Collapse child values' : 'Expand child values';
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.setAttribute('aria-label', label);
       toggle.title = label;
@@ -1284,7 +1290,7 @@ function buildValueTreeItem(
   };
 
   if (hasChildren) {
-    const label = expanded ? 'Collapse' : 'Expand';
+    const label = expanded ? 'Collapse child values' : 'Expand child values';
     toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'pp-tree-twistie';
@@ -1457,14 +1463,15 @@ function renderDebugTab(r: RunResult): void {
   if (fatalErrors.length === 0 && r.progressSvg) {
     const parsed = parseSafeSvgElement(r.progressSvg);
     if (parsed) {
-      parsed.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      const hasEmpty = parsed.querySelector('.pp-prog-empty') !== null;
+      parsed.setAttribute('preserveAspectRatio', hasEmpty ? 'xMidYMid meet' : 'none');
       if (hasSteps) {
         parsed.classList.add('pp-progress-scrubbable');
         parsed.setAttribute(
           'aria-label',
           'Execution progress chart — click or drag to scrub steps',
         );
-        dbgProgressEl.title = 'Click or drag to scrub steps';
+        dbgProgressEl.title = 'Click or drag horizontally across the chart to scrub execution steps';
         wireProgressSvgScrubbing(parsed);
       } else {
         dbgProgressEl.removeAttribute('title');
@@ -1473,6 +1480,7 @@ function renderDebugTab(r: RunResult): void {
       progressSvgEl = parsed;
       dbgProgressEl.hidden = false;
       hasProgress = true;
+      syncProgressDotAspect();
     } else {
       dbgProgressEl.removeAttribute('title');
       dbgProgressEl.hidden = true;
@@ -1553,6 +1561,7 @@ function renderTraceTab(r: RunResult): void {
   traceRowById.clear();
   traceExpandControllers.length = 0;
   activeTraceRowEl = null;
+  activeTraceItemEl = null;
 
   const rawNodes = r.trace ?? [];
   if (rawNodes.length === 0) {
@@ -1603,7 +1612,7 @@ function renderTraceTab(r: RunResult): void {
   btnTraceExpand.disabled = traceExpandControllers.length === 0;
   btnTraceCollapse.disabled = traceExpandControllers.length === 0;
   container.appendChild(rootList);
-  syncActiveTraceHighlight({ scrollIntoView: false });
+  syncActiveTraceHighlight({ scrollIntoView: activeTab === 'trace' });
 }
 
 function buildTraceItem(
@@ -1629,7 +1638,7 @@ function buildTraceItem(
   const setExpanded = (next: boolean): void => {
     expanded = next;
     if (toggleBtn) {
-      const label = expanded ? 'Collapse' : 'Expand';
+      const label = expanded ? 'Collapse nested parser calls' : 'Expand nested parser calls';
       toggleBtn.setAttribute('aria-expanded', String(expanded));
       toggleBtn.setAttribute('aria-label', label);
       toggleBtn.title = label;
@@ -1640,7 +1649,7 @@ function buildTraceItem(
   };
 
   if (hasChildren) {
-    const label = expanded ? 'Collapse' : 'Expand';
+    const label = expanded ? 'Collapse nested parser calls' : 'Expand nested parser calls';
     toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'pp-tree-twistie';
@@ -1721,18 +1730,18 @@ function buildTraceItem(
               openStepInDebugger(stepIdx);
             }
           : undefined,
-        debugTooltip: 'Open in debugger',
+        debugTooltip: 'Jump to this invocation in the Debug tab',
         onOpenCode: node.originSpan
           ? () => vscode.postMessage({ type: 'jumpToSpan', span: node.originSpan })
           : undefined,
         codeTooltip: codeLoc
-          ? `Open in code editor (${codeLoc.tooltip})`
-          : 'Open in code editor',
+          ? `Reveal parser definition in the code editor (${codeLoc.tooltip})`
+          : 'Reveal parser definition in the code editor',
       }),
     );
   }
 
-  traceRowById.set(node.id, { row, expandAncestors: expandParent });
+  traceRowById.set(node.id, { item: li, row, expandAncestors: expandParent });
   li.appendChild(row);
 
   if (hasChildren && node.children) {
@@ -1761,6 +1770,17 @@ function buildTraceItem(
 // Diagnose Tab (Sortable Table with Middle-Ellipsized Parser Stack)
 // ---------------------------------------------------------------------------
 
+function createParserCell(label: string): HTMLTableCellElement {
+  const td = document.createElement('td');
+  td.className = 'pp-mono pp-parser-col';
+  td.title = label;
+  const span = document.createElement('span');
+  span.className = 'pp-parser-label';
+  span.textContent = label;
+  td.appendChild(span);
+  return td;
+}
+
 function renderDiagnoseTab(r: RunResult): void {
   const container = contentEls.diagnose;
   container.replaceChildren();
@@ -1777,7 +1797,7 @@ function renderDiagnoseTab(r: RunResult): void {
   const tableId = 'run-table-diagnose';
   const table = document.createElement('table');
   table.id = tableId;
-  table.className = 'pp-table';
+  table.className = 'pp-table pp-parser-table';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
   caption.textContent = 'Diagnose failures';
@@ -1785,9 +1805,9 @@ function renderDiagnoseTab(r: RunResult): void {
 
   table.appendChild(
     buildSortableTableHead(tableId, [
+      { label: 'Parser', type: 'text', className: 'pp-parser-col' },
       { label: 'Input Position', type: 'number' },
       { label: 'Expected / Message', type: 'text' },
-      { label: 'Parser', type: 'text' },
       { label: 'Parser Stack', type: 'text' },
       { label: '', type: 'text', sortable: false, className: 'pp-actions-col' },
     ]),
@@ -1811,9 +1831,7 @@ function renderDiagnoseTab(r: RunResult): void {
     const tdMsg = document.createElement('td');
     tdMsg.textContent = d.message;
 
-    const tdParser = document.createElement('td');
-    tdParser.className = 'pp-mono';
-    tdParser.textContent = d.parserLabel;
+    const tdParser = createParserCell(d.parserLabel);
 
     const tdStack = document.createElement('td');
     tdStack.className = 'pp-mono pp-diag-stack';
@@ -1838,17 +1856,17 @@ function renderDiagnoseTab(r: RunResult): void {
               openStepInDebugger(stepIdx);
             }
           : undefined,
-        debugTooltip: 'Open in debugger',
+        debugTooltip: 'Jump to this invocation in the Debug tab',
         onOpenCode: d.originSpan
           ? () => vscode.postMessage({ type: 'jumpToSpan', span: d.originSpan })
           : undefined,
         codeTooltip: codeLoc
-          ? `Open in code editor (${codeLoc.tooltip})`
-          : 'Open in code editor',
+          ? `Reveal parser definition in the code editor (${codeLoc.tooltip})`
+          : 'Reveal parser definition in the code editor',
       }),
     );
 
-    tr.append(tdPos, tdMsg, tdParser, tdStack, tdActions);
+    tr.append(tdParser, tdPos, tdMsg, tdStack, tdActions);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
@@ -1964,7 +1982,7 @@ function renderProfileTab(r: RunResult): void {
   const tableId = 'run-table-profile';
   const table = document.createElement('table');
   table.id = tableId;
-  table.className = 'pp-table';
+  table.className = 'pp-table pp-parser-table';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
   caption.textContent = 'Parser profile';
@@ -1972,7 +1990,7 @@ function renderProfileTab(r: RunResult): void {
 
   table.appendChild(
     buildSortableTableHead(tableId, [
-      { label: 'Parser', type: 'text' },
+      { label: 'Parser', type: 'text', className: 'pp-parser-col' },
       { label: 'Calls', type: 'number', align: 'right' },
       { label: 'Success', type: 'number', align: 'right' },
       { label: 'Failure', type: 'number', align: 'right' },
@@ -1993,9 +2011,7 @@ function renderProfileTab(r: RunResult): void {
     const codeLoc = entry.originSpan
       ? formatSourceLocation(entry.originSpan, currentFileLabels)
       : null;
-    const tdLabel = document.createElement('td');
-    tdLabel.className = 'pp-mono';
-    tdLabel.textContent = entry.label;
+    const tdLabel = createParserCell(entry.label);
 
     const tdCalls = document.createElement('td');
     tdCalls.className = 'pp-mono pp-num';
@@ -2052,14 +2068,14 @@ function renderProfileTab(r: RunResult): void {
               openStepInDebugger(stepIdx);
             }
           : undefined,
-        debugTooltip: 'Open in debugger',
+        debugTooltip: 'Jump to this invocation in the Debug tab',
         onOpenCode: entry.originSpan
           ? () =>
               vscode.postMessage({ type: 'jumpToSpan', span: entry.originSpan })
           : undefined,
         codeTooltip: codeLoc
-          ? `Open in code editor (${codeLoc.tooltip})`
-          : 'Open in code editor',
+          ? `Reveal parser definition in the code editor (${codeLoc.tooltip})`
+          : 'Reveal parser definition in the code editor',
       }),
     );
 
@@ -2099,7 +2115,7 @@ function renderBacktrackTab(r: RunResult): void {
   const tableId = 'run-table-backtrack';
   const table = document.createElement('table');
   table.id = tableId;
-  table.className = 'pp-table';
+  table.className = 'pp-table pp-parser-table';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
   caption.textContent = 'Backtrack hotspots';
@@ -2107,7 +2123,7 @@ function renderBacktrackTab(r: RunResult): void {
 
   table.appendChild(
     buildSortableTableHead(tableId, [
-      { label: 'Parser', type: 'text' },
+      { label: 'Parser', type: 'text', className: 'pp-parser-col' },
       { label: 'Redundant Visits', type: 'number', align: 'right' },
       { label: 'Max at Position', type: 'number', align: 'right' },
       { label: 'Worst Position', type: 'number' },
@@ -2123,9 +2139,7 @@ function renderBacktrackTab(r: RunResult): void {
     const codeLoc = b.originSpan
       ? formatSourceLocation(b.originSpan, currentFileLabels)
       : null;
-    const tdLabel = document.createElement('td');
-    tdLabel.className = 'pp-mono';
-    tdLabel.textContent = b.label;
+    const tdLabel = createParserCell(b.label);
 
     const tdRed = document.createElement('td');
     tdRed.className = 'pp-mono pp-num';
@@ -2168,13 +2182,13 @@ function renderBacktrackTab(r: RunResult): void {
               openStepInDebugger(stepIdx);
             }
           : undefined,
-        debugTooltip: 'Open in debugger',
+        debugTooltip: 'Jump to this invocation in the Debug tab',
         onOpenCode: b.originSpan
           ? () => vscode.postMessage({ type: 'jumpToSpan', span: b.originSpan })
           : undefined,
         codeTooltip: codeLoc
-          ? `Open in code editor (${codeLoc.tooltip})`
-          : 'Open in code editor',
+          ? `Reveal parser definition in the code editor (${codeLoc.tooltip})`
+          : 'Reveal parser definition in the code editor',
       }),
     );
 
@@ -2198,6 +2212,37 @@ function renderBacktrackTab(r: RunResult): void {
 // Progress SVG Scrubbing & Cursor Sync
 // ---------------------------------------------------------------------------
 
+function syncProgressDotAspect(): void {
+  if (!progressSvgEl) return;
+  if (progressSvgEl.getAttribute('preserveAspectRatio') !== 'none') return;
+  const rect = progressSvgEl.getBoundingClientRect();
+  const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '100') || 100;
+  if (rect.width <= 0 || rect.height <= 0 || vbW <= 0 || vbH <= 0) return;
+  const scaleX = rect.width / vbW;
+  const scaleY = rect.height / vbH;
+  if (scaleX <= 0 || scaleY <= 0) return;
+
+  const endOk = progressSvgEl.querySelector('.pp-prog-end-ok');
+  const endFail = progressSvgEl.querySelector('.pp-prog-end-fail');
+  const endDot = endOk ?? endFail;
+  if (endDot) {
+    endDot.setAttribute('rx', (3.5 / scaleX).toFixed(2));
+    endDot.setAttribute('ry', (3.5 / scaleY).toFixed(2));
+  }
+  if (progressCursorDot) {
+    progressCursorDot.setAttribute('rx', (4 / scaleX).toFixed(2));
+    progressCursorDot.setAttribute('ry', (4 / scaleY).toFixed(2));
+  }
+}
+
+if (typeof ResizeObserver === 'function') {
+  const progressResizeObserver = new ResizeObserver(() => {
+    syncProgressDotAspect();
+  });
+  progressResizeObserver.observe(dbgProgressWrapEl);
+}
+
 function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
   const scrubAtClientX = (clientX: number): void => {
     const steps = latestResult?.debugSteps ?? [];
@@ -2205,11 +2250,13 @@ function wireProgressSvgScrubbing(svg: SVGSVGElement): void {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const vbW = Number.parseFloat(svg.dataset.vbW ?? '560') || 560;
-    const vbH = Number.parseFloat(svg.dataset.vbH ?? '160') || 160;
-    const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '44') || 44;
-    const padRight = Number.parseFloat(svg.dataset.padRight ?? '16') || 16;
+    const vbH = Number.parseFloat(svg.dataset.vbH ?? '100') || 100;
+    const padLeft = Number.parseFloat(svg.dataset.padLeft ?? '8') || 8;
+    const padRight = Number.parseFloat(svg.dataset.padRight ?? '8') || 8;
     const maxStep = Number.parseFloat(svg.dataset.maxStep ?? '1') || 1;
-    const svgX = clientXToProgressSvgX(clientX, rect, vbW, vbH);
+    const aspect =
+      svg.getAttribute('preserveAspectRatio') === 'none' ? 'none' : 'meet';
+    const svgX = clientXToProgressSvgX(clientX, rect, vbW, vbH, aspect);
     const targetStep = mapProgressXToStep(
       svgX,
       padLeft,
@@ -2264,19 +2311,20 @@ function syncProgressSvgCursor(): void {
     progressSvgEl.appendChild(progressCursorLine);
   }
   if (!progressCursorDot) {
-    progressCursorDot = document.createElementNS(SVG_NS, 'circle');
-    progressCursorDot.setAttribute('r', '4');
+    progressCursorDot = document.createElementNS(SVG_NS, 'ellipse');
+    progressCursorDot.setAttribute('rx', '4');
+    progressCursorDot.setAttribute('ry', '4');
     progressSvgEl.appendChild(progressCursorDot);
   }
 
   const vbW = Number.parseFloat(progressSvgEl.dataset.vbW ?? '560') || 560;
-  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '160') || 160;
-  const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '44') || 44;
+  const vbH = Number.parseFloat(progressSvgEl.dataset.vbH ?? '100') || 100;
+  const padLeft = Number.parseFloat(progressSvgEl.dataset.padLeft ?? '8') || 8;
   const padRight =
-    Number.parseFloat(progressSvgEl.dataset.padRight ?? '16') || 16;
-  const padTop = Number.parseFloat(progressSvgEl.dataset.padTop ?? '14') || 14;
+    Number.parseFloat(progressSvgEl.dataset.padRight ?? '8') || 8;
+  const padTop = Number.parseFloat(progressSvgEl.dataset.padTop ?? '10') || 10;
   const padBottom =
-    Number.parseFloat(progressSvgEl.dataset.padBottom ?? '14') || 14;
+    Number.parseFloat(progressSvgEl.dataset.padBottom ?? '10') || 10;
   const maxStep = Math.max(
     1,
     Number.parseFloat(progressSvgEl.dataset.maxStep ?? '1') || 1,
@@ -2309,6 +2357,7 @@ function syncProgressSvgCursor(): void {
   progressCursorDot.setAttribute('cx', x.toFixed(1));
   progressCursorDot.setAttribute('cy', y.toFixed(1));
   progressCursorDot.setAttribute('visibility', 'visible');
+  syncProgressDotAspect();
 }
 
 // ---------------------------------------------------------------------------
@@ -2493,7 +2542,7 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
     dbgMetaEl.appendChild(
       createRowActionIcons({
         onOpenCode: () => vscode.postMessage({ type: 'jumpToSpan', span }),
-        codeTooltip: `Open in code editor (${codeLoc.tooltip})`,
+        codeTooltip: `Reveal parser definition in the code editor (${codeLoc.tooltip})`,
       }),
     );
   }
@@ -2509,7 +2558,7 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
   dbgStackEl.hidden = false;
 
   const table = document.createElement('table');
-  table.className = 'pp-table';
+  table.className = 'pp-table pp-parser-table';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
   caption.textContent = 'Active parser call stack';
@@ -2518,7 +2567,7 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
   for (const [colLabel, colClass] of [
-    ['Parser', ''],
+    ['Parser', 'pp-parser-col'],
     ['Input Position', ''],
     ['', 'pp-actions-col'],
   ] as const) {
@@ -2543,9 +2592,7 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
       ? formatSourceLocation(frameSpan, currentFileLabels)
       : null;
 
-    const tdLabel = document.createElement('td');
-    tdLabel.className = 'pp-mono';
-    tdLabel.textContent = frame.label;
+    const tdLabel = createParserCell(frame.label);
 
     const tdPos = document.createElement('td');
     tdPos.className = 'pp-mono';
@@ -2565,13 +2612,13 @@ function renderDebugInspector(r: RunResult, step: RunDebugStepPayload): void {
     tdActions.appendChild(
       createRowActionIcons({
         onDebug: () => setActiveDebugStep(frame.stepIndex),
-        debugTooltip: 'Open in debugger',
+        debugTooltip: 'Jump to this invocation in the Debug tab',
         onOpenCode: frameSpan
           ? () => vscode.postMessage({ type: 'jumpToSpan', span: frameSpan })
           : undefined,
         codeTooltip: codeLoc
-          ? `Open in code editor (${codeLoc.tooltip})`
-          : 'Open in code editor',
+          ? `Reveal parser definition in the code editor (${codeLoc.tooltip})`
+          : 'Reveal parser definition in the code editor',
       }),
     );
 
@@ -2587,6 +2634,10 @@ function syncActiveTraceHighlight(options: { scrollIntoView: boolean }): void {
     activeTraceRowEl.classList.remove('pp-trace-row-active');
     activeTraceRowEl = null;
   }
+  if (activeTraceItemEl) {
+    activeTraceItemEl.removeAttribute('aria-selected');
+    activeTraceItemEl = null;
+  }
   const steps = latestResult?.debugSteps ?? [];
   if (!latestResult || activeDebugStepIndex === null) return;
   const step = steps[activeDebugStepIndex];
@@ -2595,9 +2646,11 @@ function syncActiveTraceHighlight(options: { scrollIntoView: boolean }): void {
   if (!entry) return;
   entry.expandAncestors();
   entry.row.classList.add('pp-trace-row-active');
+  entry.item.setAttribute('aria-selected', 'true');
   activeTraceRowEl = entry.row;
+  activeTraceItemEl = entry.item;
   if (options.scrollIntoView && activeTab === 'trace') {
-    entry.row.scrollIntoView({ block: 'nearest' });
+    entry.row.scrollIntoView({ block: 'center', inline: 'nearest' });
   }
 }
 
@@ -2784,7 +2837,7 @@ function createJumpButton(span: SpanPayload): HTMLButtonElement {
   btn.type = 'button';
   btn.className = 'pp-link-btn pp-mono';
   btn.textContent = loc.text;
-  btn.title = loc.tooltip;
+  btn.title = `Reveal in code editor (${loc.tooltip})`;
   btn.addEventListener('click', () => {
     vscode.postMessage({ type: 'jumpToSpan', span });
   });

@@ -583,18 +583,22 @@ export function mapProgressXToStep(
 }
 
 /**
- * Maps a pointer `clientX` inside a `preserveAspectRatio="xMidYMid meet"` SVG
- * bounding box back to viewBox X coordinates (accurately handling letterboxing
- * when the container aspect ratio differs from `vbW / vbH`).
+ * Maps a pointer `clientX` inside a Progress SVG bounding box back to viewBox
+ * X coordinates, supporting both stretched (`'none'`) and letterboxed
+ * (`'meet'`) `preserveAspectRatio` modes.
  */
 export function clientXToProgressSvgX(
   clientX: number,
   rect: { left: number; width: number; height: number },
   vbW: number,
   vbH: number,
+  preserveAspectRatio: 'none' | 'meet' = 'none',
 ): number {
   if (rect.width <= 0 || rect.height <= 0 || vbW <= 0 || vbH <= 0) {
     return 0;
+  }
+  if (preserveAspectRatio === 'none') {
+    return ((clientX - rect.left) / rect.width) * vbW;
   }
   const scale = Math.min(rect.width / vbW, rect.height / vbH);
   const renderedWidth = vbW * scale;

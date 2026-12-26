@@ -531,6 +531,19 @@ describe('Webview CSP, [hidden] CSS rule, HTML escaping, and SVG theme bindings'
       nonce: 'n1',
       scriptUri: 'vscode-webview://test/run.js',
     });
+    assert.ok(runHtml.includes('table.pp-table.pp-parser-table'));
+    assert.ok(runHtml.includes('max-width: 0;'));
+    assert.ok(runHtml.includes('.pp-parser-label'));
+    assert.ok(runHtml.includes('text-overflow: ellipsis'));
+    assert.equal(runHtml.includes('max-width: 36ch'), false);
+    assert.equal(runHtml.includes('max-width: 600px;'), false);
+    assert.ok(runHtml.includes('height: 96px;'));
+    assert.equal(runHtml.includes('.pp-dbg-stack {\n  display: block;\n  overflow-x: auto;\n  border-top:'), false);
+    assert.ok(runHtml.includes('.pp-result-container {\n  flex: 1 1 auto;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0;\n  padding: 0;'));
+    assert.equal(runHtml.includes('.pp-result-box {\n  position: relative;\n  flex: 1 1 auto;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  border:'), false);
+    assert.equal(runHtml.includes('.pp-result-value-fill {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow: auto;\n  padding: 8px 10px;\n  margin: 0;\n  border:'), false);
+    assert.ok(runHtml.includes('.pp-result-value-fill > p {\n  margin: 0;'));
+    assert.equal(runHtml.includes('style="'), false);
     assert.ok(runHtml.includes('id="run-input-backdrop"'));
     assert.ok(runHtml.includes('field-sizing: content;'));
     assert.ok(runHtml.includes('min-block-size: calc(1lh + 10px);'));
@@ -552,6 +565,25 @@ describe('Webview CSP, [hidden] CSS rule, HTML escaping, and SVG theme bindings'
     assert.ok(!cleaned.includes('@import'));
     assert.ok(!cleaned.includes('javascript:'));
     assert.ok(cleaned.includes('stroke: var(--pp-track)'));
+  });
+
+  it('gives every interactive control in Webview HTML templates a non-empty title tooltip', () => {
+    const templates = [
+      ['run', buildRunHtml({ cspSource: 'vscode-webview://test', nonce: 'n1', scriptUri: 'vscode-webview://test/run.js' })],
+      ['railroad', buildRailroadHtml({ cspSource: 'vscode-webview://test', nonce: 'n2', scriptUri: 'vscode-webview://test/railroad.js' })],
+      ['dependencies', buildDependenciesHtml({ cspSource: 'vscode-webview://test', nonce: 'n3', scriptUri: 'vscode-webview://test/dependencies.js' })],
+    ] as const;
+    for (const [name, html] of templates) {
+      for (const match of html.matchAll(/<(button|select|input|textarea)\b([^>]*)>/g)) {
+        const tag = match[1];
+        const attrs = match[2];
+        const titleMatch = /\btitle="([^"]*)"/.exec(attrs);
+        assert.ok(
+          titleMatch !== null && titleMatch[1].trim().length > 0,
+          `Missing non-empty title tooltip on <${tag}${attrs}> in ${name} template`,
+        );
+      }
+    }
   });
 });
 
@@ -1760,13 +1792,21 @@ describe('Run location formatting, sortable table helpers, and package.json edit
       },
     );
 
-    // Letterboxed Progress SVG clientX -> viewBox X conversion
+    // Stretched (default 'none') and letterboxed ('meet') Progress SVG clientX -> viewBox X conversion
     assert.equal(
-      clientXToProgressSvgX(400, { left: 0, width: 800, height: 180 }, 560, 180),
+      clientXToProgressSvgX(500, { left: 0, width: 1000, height: 96 }, 560, 100),
       280,
     );
     assert.equal(
-      clientXToProgressSvgX(120, { left: 0, width: 800, height: 180 }, 560, 180),
+      clientXToProgressSvgX(0, { left: 0, width: 1000, height: 96 }, 560, 100),
+      0,
+    );
+    assert.equal(
+      clientXToProgressSvgX(400, { left: 0, width: 800, height: 180 }, 560, 180, 'meet'),
+      280,
+    );
+    assert.equal(
+      clientXToProgressSvgX(120, { left: 0, width: 800, height: 180 }, 560, 180, 'meet'),
       0,
     );
 
@@ -1929,10 +1969,11 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(html.includes('@container (min-width: 540px)'));
     assert.ok(html.includes('container-type: inline-size;'));
     assert.ok(html.includes('height: 100%;'));
-    // Verify Debug layout: controls -> progress (max-width: 600px) -> top-aligned step body
+    // Verify Debug layout: controls -> full-width fixed-height progress -> top-aligned step body
     assert.equal(html.includes('id="run-dbg-note"'), false);
     assert.equal(html.includes('id="run-tab-progress"'), false);
-    assert.ok(html.includes('max-width: 600px;'));
+    assert.equal(html.includes('max-width: 600px;'), false);
+    assert.ok(html.includes('height: 96px;'));
     assert.ok(
       html.indexOf('id="run-dbg-controls"') <
         html.indexOf('id="run-dbg-progress"'),
@@ -1970,7 +2011,11 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         `Expected tooltip on #run-tab-${tabId}`,
       );
     }
-    assert.ok(html.includes('title="Debug in Dart with current input"'));
+    assert.ok(
+      html.includes(
+        'title="Launch the Dart debugger on this parser with the current input so you can set breakpoints in Dart code"',
+      ),
+    );
     assert.ok(html.includes('>Expand all</button>'));
     assert.ok(html.includes('>Collapse all</button>'));
 
@@ -2133,7 +2178,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
         heatmap: [{ start: 0, end: 3, intensity: 2, redundantVisits: 3 }],
         progress: [{ step: 1, position: 3, isSuccess: true, ruleLabel: 'start' }],
         progressSvg:
-          '<svg viewBox="0 0 560 160" data-vb-w="560" data-vb-h="160" data-pad-left="44" data-pad-right="16" data-pad-top="14" data-pad-bottom="14" data-max-step="2" data-max-pos="3"></svg>',
+          '<svg viewBox="0 0 560 100" data-vb-w="560" data-vb-h="100" data-pad-left="8" data-pad-right="8" data-pad-top="10" data-pad-bottom="10" data-max-step="2" data-max-pos="3"></svg>',
         debugLabels: ['start', 'number'],
         debugSteps: [
           {
@@ -2190,17 +2235,20 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(backdrop.textContent, '1+2');
 
     // Result tab defaults to Tree view, with Tree icon FIRST and Text icon SECOND
-    // pinned consistently to the upper-right of the bordered .pp-result-box
+    // pinned consistently to the upper-right of the borderless full-bleed .pp-result-box
     const resultContainer = env.byId.get('run-content-result')!;
     assert.ok(resultContainer.querySelector('.pp-result-box') !== null);
     assert.ok(resultContainer.querySelector('.pp-result-value-fill') !== null);
     assert.ok(resultContainer.querySelector('.pp-result-view-toggle') !== null);
+    for (const btn of resultContainer.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Result button: ${btn.textContent}`);
+    }
     assert.ok(resultContainer.querySelector('[role="tree"]') !== null);
     assert.ok(resultContainer.textContent.includes('Record(3)'));
     const viewButtons = resultContainer.querySelectorAll('.pp-view-icon-btn');
     assert.equal(viewButtons.length, 2);
-    assert.equal(viewButtons[0].title, 'Tree view');
-    assert.equal(viewButtons[1].title, 'Text view');
+    assert.equal(viewButtons[0].title, 'Inspect the parsed output value as an expandable tree');
+    assert.equal(viewButtons[1].title, 'Display the parsed output value as plain text');
     assert.equal(viewButtons[0].getAttribute('aria-checked'), 'true');
     assert.equal(viewButtons[1].getAttribute('aria-checked'), 'false');
     // Toggle to Text view
@@ -2228,10 +2276,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
 
     // Switch to Debug tab: flat controls + status icon & stack directly below (no progress SVG or orange note),
     // First/Prev/Next/Last Success/Failure icons, tooltips on all controls, and NEVER posts debugStepChanged/debugClear!
-    assert.equal(env.byId.get('run-dbg-first-ok')?.title, 'First success');
-    assert.equal(env.byId.get('run-dbg-last-ok')?.title, 'Last success');
-    assert.equal(env.byId.get('run-dbg-first-fail')?.title, 'First failure');
-    assert.equal(env.byId.get('run-dbg-last-fail')?.title, 'Last failure');
+    assert.equal(env.byId.get('run-dbg-first-ok')?.title, 'Jump to the first successful parser exit');
+    assert.equal(env.byId.get('run-dbg-last-ok')?.title, 'Jump to the last successful parser exit');
+    assert.equal(env.byId.get('run-dbg-first-fail')?.title, 'Jump to the first failing parser exit');
+    assert.equal(env.byId.get('run-dbg-last-fail')?.title, 'Jump to the last failing parser exit');
     const postedBeforeDebug = env.postedMessages.length;
     env.byId.get('run-tablist')!.dispatch('click', {
       target: env.byId.get('run-tab-debug'),
@@ -2260,7 +2308,20 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const stackEl = env.byId.get('run-dbg-stack')!;
     assert.equal(stackEl.hidden, false);
     assert.equal(stackEl.textContent.includes('Stack:'), false);
-    assert.ok(stackEl.querySelector('table.pp-table') !== null);
+    const stackTable = stackEl.querySelector('table.pp-table');
+    assert.ok(stackTable !== null);
+    for (const btn of stackTable!.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Debug stack button: ${btn.textContent}`);
+    }
+    assert.equal(stackTable!.classList.contains('pp-parser-table'), true);
+    assert.equal(
+      stackTable!.tHead?.rows[0]?.cells[0]?.classList.contains('pp-parser-col'),
+      true,
+    );
+    const stackParserCell = stackTable!.tBodies[0].rows[0].cells[0];
+    assert.equal(stackParserCell.classList.contains('pp-parser-col'), true);
+    assert.ok(stackParserCell.querySelector('.pp-parser-label') !== null);
+    assert.equal(stackParserCell.title, 'start');
     assert.ok(stackEl.textContent.includes('start'));
     assert.ok(stackEl.textContent.includes('line 1, col 1'));
     const stackActions = stackEl.querySelector('.pp-row-actions');
@@ -2299,7 +2360,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(traceContainer.querySelector('[role="tree"]') !== null, true);
     const traceTwisties = traceContainer.querySelectorAll('.pp-tree-twistie');
     assert.ok(traceTwisties.length >= 1);
-    assert.equal(traceTwisties[0].title, 'Collapse');
+    assert.equal(traceTwisties[0].title, 'Collapse nested parser calls');
     assert.ok(traceContainer.querySelectorAll('.pp-tree-twistie-spacer').length >= 1);
     assert.equal(traceContainer.querySelectorAll('.pp-bp-gutter').length, 0);
     assert.ok(traceContainer.querySelectorAll('.pp-status-icon-ok').length >= 2);
@@ -2309,10 +2370,33 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     for (const row of traceRows) {
       assert.equal(row.title, '');
     }
+    const traceItems = traceContainer.querySelectorAll('[role="treeitem"]');
+    assert.ok(traceItems.length >= 2);
     const parentTraceRow = traceRows[0];
     const leafTraceRow = traceRows[1];
+    // Debug is currently on step 2 (traceId: 2), so Trace highlights and selects it automatically.
+    assert.equal(leafTraceRow.classList.contains('pp-trace-row-active'), true);
+    assert.equal(traceItems[1].getAttribute('aria-selected'), 'true');
+    assert.equal(parentTraceRow.classList.contains('pp-trace-row-active'), false);
+    assert.equal(traceItems[0].getAttribute('aria-selected'), null);
     assert.equal(parentTraceRow.classList.contains('pp-trace-row-static'), false);
     assert.equal(leafTraceRow.classList.contains('pp-trace-row-static'), true);
+    // Collapse all in Trace, step to step 1 (traceId: 1) in Debug, switch back to Trace:
+    // Debug -> Trace sync updates selection and expands ancestors even when Trace isn't dirty.
+    env.byId.get('run-trace-collapse')!.dispatch('click');
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-debug'),
+    });
+    env.byId.get('run-dbg-first')!.dispatch('click');
+    assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('1 / 2'));
+    env.byId.get('run-tablist')!.dispatch('click', {
+      target: env.byId.get('run-tab-trace'),
+    });
+    assert.equal(parentTraceRow.classList.contains('pp-trace-row-active'), true);
+    assert.equal(traceItems[0].getAttribute('aria-selected'), 'true');
+    assert.equal(leafTraceRow.classList.contains('pp-trace-row-active'), false);
+    assert.equal(traceItems[1].getAttribute('aria-selected'), null);
+    env.byId.get('run-trace-expand')!.dispatch('click');
     // Clicking a parent Trace row toggles expand/collapse without navigating to Debug
     parentTraceRow.dispatch('click');
     assert.equal(traceTwisties[0].getAttribute('aria-expanded'), 'false');
@@ -2332,8 +2416,11 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     // Clicking the hover-only Debug action button still opens the Debug tab
     const traceDebugBtn = traceRows[0]
       .querySelectorAll('.pp-row-action-btn')
-      .find((b) => b.title === 'Open in debugger');
+      .find((b) => b.title === 'Jump to this invocation in the Debug tab');
     assert.ok(traceDebugBtn !== undefined);
+    for (const btn of traceContainer.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Trace button: ${btn.textContent}`);
+    }
     traceDebugBtn.dispatch('click');
     assert.equal(env.byId.get('run-tab-debug')?.getAttribute('aria-selected'), 'true');
     // Switch back to Trace tab before continuing
@@ -2347,11 +2434,22 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     });
     const profileContainer = env.byId.get('run-content-profile')!;
     const profileTable = profileContainer.querySelector('table')!;
+    for (const btn of profileTable.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Profile button: ${btn.textContent}`);
+    }
+    assert.equal(profileTable.classList.contains('pp-parser-table'), true);
+    assert.equal(
+      profileTable.tHead?.rows[0]?.cells[0]?.classList.contains('pp-parser-col'),
+      true,
+    );
+    const profileParserCell = profileTable.tBodies[0].rows[0].cells[0];
+    assert.equal(profileParserCell.classList.contains('pp-parser-col'), true);
+    assert.ok(profileParserCell.querySelector('.pp-parser-label') !== null);
     assert.equal(profileTable.querySelectorAll('.pp-profile-bar').length, 2);
     assert.equal(profileTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.equal(
       profileTable.querySelectorAll('.pp-sort-btn')[1].title,
-      'Sort by Calls',
+      'Sort table by Calls',
     );
     assert.equal(
       profileTable.tBodies[0].rows[0].className.includes('pp-row-clickable'),
@@ -2367,7 +2465,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.postedMessages.length, beforeProfileRowClick);
     const profileCodeBtn = profileTable.tBodies[0].rows[0]
       .querySelectorAll('.pp-row-action-btn')
-      .find((b) => b.title.startsWith('Open in code editor'));
+      .find((b) => b.title.startsWith('Reveal parser definition in the code editor'));
     assert.ok(profileCodeBtn !== undefined);
     profileCodeBtn.dispatch('click');
     assert.equal(
@@ -2390,6 +2488,18 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(diagContainer.textContent.includes('line 1, col 3'));
     assert.ok(diagContainer.textContent.includes('start → … → number'));
     const diagTable = diagContainer.querySelector('table')!;
+    for (const btn of diagTable.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Diagnose button: ${btn.textContent}`);
+    }
+    assert.equal(diagTable.classList.contains('pp-parser-table'), true);
+    assert.equal(
+      diagTable.tHead?.rows[0]?.cells[0]?.classList.contains('pp-parser-col'),
+      true,
+    );
+    const diagParserCell = diagTable.tBodies[0].rows[0].cells[0];
+    assert.equal(diagParserCell.classList.contains('pp-parser-col'), true);
+    assert.ok(diagParserCell.querySelector('.pp-parser-label') !== null);
+    assert.equal(diagParserCell.title, 'digit');
     assert.equal(diagTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.equal(
       diagTable.tBodies[0].rows[0].className.includes('pp-row-clickable'),
@@ -2401,7 +2511,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.postedMessages.length, beforeDiagRowClick);
     const diagCodeBtn = diagTable.tBodies[0].rows[0]
       .querySelectorAll('.pp-row-action-btn')
-      .find((b) => b.title.startsWith('Open in code editor'));
+      .find((b) => b.title.startsWith('Reveal parser definition in the code editor'));
     assert.ok(diagCodeBtn !== undefined);
     diagCodeBtn.dispatch('click');
     assert.equal(
@@ -2411,9 +2521,9 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const firstStackCell = diagTable.tBodies[0].rows[0].cells[3];
     assert.equal(firstStackCell.textContent, 'start → … → number');
     assert.equal(firstStackCell.title, 'start → expr → term → number');
-    const posSortBtn = diagTable.querySelectorAll('.pp-sort-btn')[0];
+    const posSortBtn = diagTable.querySelectorAll('.pp-sort-btn')[1];
     posSortBtn.dispatch('click');
-    const diagRowsAsc = diagTable.tBodies[0].rows.map((r) => r.cells[0].textContent);
+    const diagRowsAsc = diagTable.tBodies[0].rows.map((r) => r.cells[1].textContent);
     assert.deepEqual(diagRowsAsc, ['line 1, col 1', 'line 1, col 3']);
 
     // Clicking Diagnose row's open-in-debugger icon switches to Debug tab
@@ -2429,6 +2539,17 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const btContainer = env.byId.get('run-content-backtrack')!;
     assert.equal(btContainer.querySelector('.pp-heatmap-box'), null);
     const btTable = btContainer.querySelector('table')!;
+    for (const btn of btTable.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on Backtrack button: ${btn.textContent}`);
+    }
+    assert.equal(btTable.classList.contains('pp-parser-table'), true);
+    assert.equal(
+      btTable.tHead?.rows[0]?.cells[0]?.classList.contains('pp-parser-col'),
+      true,
+    );
+    const btParserCell = btTable.tBodies[0].rows[0].cells[0];
+    assert.equal(btParserCell.classList.contains('pp-parser-col'), true);
+    assert.ok(btParserCell.querySelector('.pp-parser-label') !== null);
     assert.equal(btTable.querySelectorAll('.pp-row-actions').length, 2);
     assert.ok(btTable.textContent.includes('Max at Position'));
     assert.equal(btTable.textContent.includes('Max @ Offset'), false);
@@ -2442,7 +2563,7 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(env.postedMessages.length, beforeBtRowClick);
     const btCodeBtn = btTable.tBodies[0].rows[0]
       .querySelectorAll('.pp-row-action-btn')
-      .find((b) => b.title.startsWith('Open in code editor'));
+      .find((b) => b.title.startsWith('Reveal parser definition in the code editor'));
     assert.ok(btCodeBtn !== undefined);
     btCodeBtn.dispatch('click');
     assert.equal(
@@ -2468,10 +2589,11 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     const dbgProgress = env.byId.get('run-dbg-progress')!;
     const dbgProgressWrap = env.byId.get('run-dbg-progress-wrap')!;
     assert.equal(dbgProgress.hidden, false);
-    assert.equal(dbgProgress.title, 'Click or drag to scrub steps');
+    assert.equal(dbgProgress.title, 'Click or drag horizontally across the chart to scrub execution steps');
     assert.equal(env.byId.get('run-dbg-scroll')?.hidden, false);
     assert.equal(env.byId.get('run-dbg-body')?.hidden, false);
     const progressSvg = dbgProgressWrap.querySelector('svg')!;
+    assert.equal(progressSvg.getAttribute('preserveAspectRatio'), 'none');
     assert.ok(progressSvg.classList.contains('pp-progress-scrubbable'));
     assert.ok(progressSvg.querySelector('.pp-prog-cursor-line') !== null);
     assert.ok(progressSvg.querySelector('.pp-prog-cursor-dot') !== null);
@@ -2479,10 +2601,10 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('start'));
     assert.ok(backdrop.querySelector('.pp-input-caret') !== null);
 
-    // Scrub chart toward step 2 (right edge of plot area: padLeft=44, plotW=500)
-    progressSvg.clientWidth = 560;
-    progressSvg.clientHeight = 160;
-    progressSvg.dispatch('pointerdown', { clientX: 544, pointerId: 1 });
+    // Scrub chart toward step 2 across a stretched full-width chart (1000x96).
+    progressSvg.clientWidth = 1000;
+    progressSvg.clientHeight = 96;
+    progressSvg.dispatch('pointerdown', { clientX: 990, pointerId: 1 });
     assert.ok(env.byId.get('run-dbg-counter')?.textContent.includes('2 / 2'));
     assert.ok(env.byId.get('run-dbg-meta')?.textContent.includes('number'));
     assert.ok(backdrop.querySelector('.pp-hl-matched') !== null);
@@ -2859,6 +2981,9 @@ describe('Compiled Webview bundles execute cleanly against actual panel HTML tem
     assert.equal(liveNotice.hidden, false);
     assert.ok(liveNotice.textContent.includes('_replaceTemplateParser'));
     assert.ok(liveNotice.textContent.includes('Configure Factory...'));
+    for (const btn of liveNotice.querySelectorAll('button')) {
+      assert.ok(btn.title.trim().length > 0, `Missing title on live notice button: ${btn.textContent}`);
+    }
 
     env.sendMessage({
       type: 'result',

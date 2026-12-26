@@ -211,6 +211,21 @@ void main() {
         check(liveRes['debugStepsTruncated']).equals(false);
         check(liveSteps).isNotEmpty;
         check(liveLabels).isNotEmpty;
+        final liveProgress = (liveRes['progress'] as List)
+            .cast<Map<String, Object?>>();
+        check(liveProgress).isNotEmpty;
+        check(liveProgress.first['step']).equals(0);
+        check(liveProgress.last['step']).equals(liveSteps.length - 1);
+        for (var i = 0; i < liveSteps.length; i++) {
+          check(liveSteps[i]['step']).equals(i);
+        }
+        final livePolyMatch = RegExp(
+          r'<polyline class="pp-prog-line" points="([^"]+)"',
+        ).firstMatch(liveRes['progressSvg'] as String);
+        check(livePolyMatch).isNotNull();
+        final livePolyPts = livePolyMatch!.group(1)!.split(' ');
+        check(livePolyPts.first).startsWith('8.0,');
+        check(livePolyPts.last).startsWith('552.0,');
         check(liveLabels.length).isLessThan(liveSteps.length);
         check(liveSpans).isNotEmpty;
         for (final step in liveSteps) {

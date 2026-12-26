@@ -72,6 +72,7 @@ Keep the root `lib/` directory clean (`lib/main.dart` and `lib/petitparser_tools
 - Write strict TypeScript (`npm run typecheck` with zero errors) using 2-space indentation.
 - Keep pure logic decoupled from the `vscode` runtime API (e.g., `onboardingCore.ts`, `codeLensFormat.ts`, `cursorMatch.ts`, `livePolicy.ts`, `debugLaunchConfig.ts`, `webview/canvasController.ts`, `webview/timeTravel.ts`) so it can be unit-tested directly with Node's test runner.
 - Maintain strict Webview security: nonce-based CSP (`default-src 'none'`), zero inline `style="..."` or inline scripts, sanitized SVG CSS, and `--vscode-*` to `--pp-*` theme bindings.
+- Every interactive button and control in Webview templates and scripts must define a clear, non-empty tooltip (`title` attribute), enforced by `vscode/test/webview_and_navigation.test.ts`.
 - Never mutate read-only extension bundle directories at runtime; resolve bundled server dependencies and `.dill` kernel snapshots exclusively inside `globalStorageUri`.
 - Never implement linters, diagnostic rules, or Problems-panel error/warning/info reporting in TypeScript (no `DiagnosticCollection` publishing in `vscode/`). All grammar diagnostics, warnings, lints, quick fixes, and assists must live exclusively in the Dart `analysis_server_plugin` (`lib/src/plugin/`) as the single source of truth.
 - Keep all Dart ↔ TypeScript JSON-RPC and MCP payload contracts verified by `vscode/test/server_integration.test.ts`.

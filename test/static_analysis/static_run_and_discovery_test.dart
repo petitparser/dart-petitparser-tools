@@ -354,7 +354,7 @@ class BacktrackGrammar extends GrammarDefinition {
       check(wordEnters[0].traceId).isNotNull();
 
       // Verify Progress SVG carries scrub plot metadata and zero inline hex colors.
-      check(ok.progressSvg).contains('data-pad-left="44.0"');
+      check(ok.progressSvg).contains('data-pad-left="8.0"');
       check(ok.progressSvg).contains('data-max-step="');
       check(ok.progressSvg).contains('data-max-pos="6"');
       check(ok.progressSvg).contains('data-input-length="6"');
@@ -505,18 +505,24 @@ class EdgeGrammar extends GrammarDefinition {
       final eval = SymbolicParserEvaluator.evaluate(units.single.unit);
       final grammar = eval.grammars.single;
 
-      // 1. Empty input: heatmap must be empty and Progress SVG Y-axis must NOT
-      // duplicate "1" labels.
+      // 1. Empty input: heatmap must be empty and Progress SVG has no axis labels,
+      // no rounded-corner border, and a single full-bleed baseline gridline.
       final emptyRes = StaticRunner.runGrammar(grammar, '');
       check(emptyRes.isSuccess).isFalse;
       check(emptyRes.heatmap).isEmpty;
-      final emptyAxisLabels = [
+      check(emptyRes.progressSvg.contains('pp-prog-axis')).isFalse;
+      check(
+        emptyRes.progressSvg.contains(
+          '<rect class="pp-prog-bg" x="0" y="0" width="560.0" height="100.0"/>',
+        ),
+      ).isTrue;
+      final emptyGridYs = [
         for (final m in RegExp(
-          r'text-anchor="end">([^<]+)<',
+          r'class="pp-prog-grid" x1="0\.0" y1="([^"]+)" x2="560\.0"',
         ).allMatches(emptyRes.progressSvg))
           m.group(1)!,
       ];
-      check(emptyAxisLabels).deepEquals(['0']);
+      check(emptyGridYs).deepEquals(['90.0']);
 
       // 2. Backtracking at EOF on input of length 2: all heatmap runs stay
       // strictly within [0, input.length].
@@ -549,7 +555,7 @@ class EdgeGrammar extends GrammarDefinition {
       check(truncated.traceTruncated).isTrue;
       check(truncated.trace).isNotEmpty;
 
-      // 5. Single-point Progress SVG aligns circle cx with (step / maxStep) * plotW.
+      // 5. Single-point Progress SVG aligns ellipse cx with (step / maxStep) * plotW.
       final singlePointSvg = renderProgressSvg(
         const [
           RunProgressPoint(
@@ -562,11 +568,58 @@ class EdgeGrammar extends GrammarDefinition {
         inputLength: 3,
         totalSteps: 5,
       );
-      // padLeft = 44, padRight = 16, width = 560 => plotW = 500; step 5/5 => cx = 544.0.
+      // padLeft = 8, padRight = 8, width = 560 => plotW = 544; step 5/5 => cx = 552.0.
+      check(singlePointSvg).contains('preserveAspectRatio="none"');
+      check(singlePointSvg).contains('data-pad-left="8.0"');
       check(singlePointSvg).contains('data-max-step="5"');
-      check(singlePointSvg).contains('data-pad-bottom="14.0"');
+      check(singlePointSvg).contains('data-pad-bottom="10.0"');
       check(singlePointSvg.contains('vs. Input Offset')).isFalse;
-      check(singlePointSvg).contains('cx="544.0"');
+      check(singlePointSvg.contains('pp-prog-axis')).isFalse;
+      check(singlePointSvg.contains('rx="6"')).isFalse;
+      check(singlePointSvg)
+          .contains('<ellipse class="pp-prog-end-ok" cx="552.0"');
+
+      // 6. Progress SVG full-bleed gridlines sit at exact integer positions without labels.
+      final tick3Ys = [
+        for (final m in RegExp(
+          r'class="pp-prog-grid" x1="0\.0" y1="([^"]+)" x2="560\.0"',
+        ).allMatches(singlePointSvg))
+          m.group(1)!,
+      ];
+      check(tick3Ys).deepEquals(['90.0', '63.3', '36.7', '10.0']);
+
+      final len5Svg = renderProgressSvg(
+        const [],
+        inputLength: 5,
+        totalSteps: 0,
+      );
+      check(len5Svg).contains('preserveAspectRatio="xMidYMid meet"');
+      check(len5Svg.contains('pp-prog-axis')).isFalse;
+      final tick5Ys = [
+        for (final m in RegExp(
+          r'class="pp-prog-grid" x1="0\.0" y1="([^"]+)" x2="560\.0"',
+        ).allMatches(len5Svg))
+          m.group(1)!,
+      ];
+      check(tick5Ys).deepEquals(['90.0', '58.0', '10.0']);
+
+      // 7. Immediate failure at position 0 still spans full timeline (0 .. N-1).
+      final failAtZero = StaticRunner.runGrammar(grammar, 'zzz');
+      check(failAtZero.isSuccess).isFalse;
+      check(failAtZero.debugSteps.length).isGreaterThan(2);
+      for (var i = 0; i < failAtZero.debugSteps.length; i++) {
+        check(failAtZero.debugSteps[i].step).equals(i);
+      }
+      check(failAtZero.progress.first.step).equals(0);
+      check(failAtZero.progress.last.step)
+          .equals(failAtZero.debugSteps.length - 1);
+      final polyMatch = RegExp(
+        r'<polyline class="pp-prog-line" points="([^"]+)"',
+      ).firstMatch(failAtZero.progressSvg);
+      check(polyMatch).isNotNull();
+      final polyPts = polyMatch!.group(1)!.split(' ');
+      check(polyPts.first).equals('8.0,90.0');
+      check(polyPts.last).equals('552.0,90.0');
     });
   });
 

@@ -249,7 +249,7 @@ final class RunDebugStep {
   /// Zero-based chronological index in [StaticRunResult.debugSteps].
   final int index;
 
-  /// Parser activation step counter when this event occurred.
+  /// Zero-based chronological tracked event index on the progress timeline.
   final int step;
 
   /// Corresponding [RunTraceNode.id], if the activation was retained in
@@ -1014,21 +1014,23 @@ String renderProgressSvg(
   required int totalSteps,
   String idPrefix = 'pp-prog',
   double width = 560,
-  double height = 160,
+  double height = 100,
 }) {
-  const padLeft = 44.0;
-  const padRight = 16.0;
-  const padTop = 14.0;
-  const padBottom = 14.0;
+  const padLeft = 8.0;
+  const padRight = 8.0;
+  const padTop = 10.0;
+  const padBottom = 10.0;
   final plotW = math.max(10.0, width - padLeft - padRight);
   final plotH = math.max(10.0, height - padTop - padBottom);
   final maxPos = math.max(1, inputLength);
   final maxStep = points.isEmpty ? 1 : math.max(1, points.last.step);
+  final aspect = points.isEmpty ? 'xMidYMid meet' : 'none';
 
   final buf = StringBuffer()
     ..writeln(
       '<svg xmlns="http://www.w3.org/2000/svg" '
       'class="pp-prog-svg" '
+      'preserveAspectRatio="$aspect" '
       'viewBox="0 0 ${width.toStringAsFixed(1)} ${height.toStringAsFixed(1)}" '
       'width="${width.toStringAsFixed(1)}" '
       'height="${height.toStringAsFixed(1)}" '
@@ -1050,28 +1052,24 @@ String renderProgressSvg(
     ..writeln(
       '<rect class="pp-prog-bg" x="0" y="0" '
       'width="${width.toStringAsFixed(1)}" '
-      'height="${height.toStringAsFixed(1)}" rx="6"/>',
+      'height="${height.toStringAsFixed(1)}"/>',
     );
 
-  // Horizontal grid lines (0%, 50%, 100% of inputLength, avoiding duplicate
-  // integer labels when inputLength <= 1).
-  final gridFractions = inputLength == 0
-      ? const [0.0]
-      : inputLength == 1
-      ? const [0.0, 1.0]
-      : const [0.0, 0.5, 1.0];
-  for (final frac in gridFractions) {
-    final y = padTop + plotH * (1.0 - frac);
-    final posLabel = inputLength == 0 ? 0 : (inputLength * frac).round();
+  double yOf(int pos) =>
+      padTop + plotH * (1.0 - (pos.clamp(0, maxPos) / maxPos));
+
+  // Horizontal grid lines at exact integer input positions, full-bleed across width.
+  final gridTicks = inputLength == 0
+      ? const [0]
+      : inputLength <= 3
+      ? [for (var i = 0; i <= inputLength; i++) i]
+      : [0, inputLength ~/ 2, inputLength];
+  for (final pos in gridTicks) {
+    final y = yOf(pos);
     buf.writeln(
       '<line class="pp-prog-grid" '
-      'x1="${padLeft.toStringAsFixed(1)}" y1="${y.toStringAsFixed(1)}" '
-      'x2="${(padLeft + plotW).toStringAsFixed(1)}" y2="${y.toStringAsFixed(1)}"/>',
-    );
-    buf.writeln(
-      '<text class="pp-prog-axis" '
-      'x="${(padLeft - 6).toStringAsFixed(1)}" '
-      'y="${(y + 3).toStringAsFixed(1)}" text-anchor="end">$posLabel</text>',
+      'x1="0.0" y1="${y.toStringAsFixed(1)}" '
+      'x2="${width.toStringAsFixed(1)}" y2="${y.toStringAsFixed(1)}"/>',
     );
   }
 
@@ -1088,8 +1086,6 @@ String renderProgressSvg(
   }
 
   double xOf(int step) => padLeft + (step / maxStep) * plotW;
-  double yOf(int pos) =>
-      padTop + plotH * (1.0 - (pos.clamp(0, maxPos) / maxPos));
 
   final polyPoints = StringBuffer();
   for (var i = 0; i < points.length; i++) {
@@ -1120,9 +1116,9 @@ String renderProgressSvg(
   final endClass = last.isSuccess ? 'pp-prog-end-ok' : 'pp-prog-end-fail';
   buf
     ..writeln(
-      '<circle class="$endClass" '
+      '<ellipse class="$endClass" '
       'cx="${xOf(last.step).toStringAsFixed(1)}" '
-      'cy="${yOf(last.position).toStringAsFixed(1)}" r="3.5"/>',
+      'cy="${yOf(last.position).toStringAsFixed(1)}" rx="3.5" ry="3.5"/>',
     )
     ..writeln('</svg>');
   return buf.toString();
@@ -1136,16 +1132,13 @@ const String _progressSvgStyles = '''
 }
 .pp-prog-bg {
   fill: var(--pp-surface-bg, #ffffff);
-  stroke: var(--pp-border, #e2e8f0);
-  stroke-width: 1;
+  stroke: none;
 }
 .pp-prog-grid {
   stroke: var(--pp-grid, #e2e8f0);
   stroke-width: 1;
   stroke-dasharray: 3 3;
-}
-.pp-prog-axis {
-  fill: var(--pp-muted-fg, #64748b);
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-empty {
   fill: var(--pp-muted-fg, #64748b);
@@ -1157,11 +1150,13 @@ const String _progressSvgStyles = '''
   stroke-width: 1.75;
   stroke-linejoin: round;
   stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-backtrack {
   stroke: var(--pp-danger, #dc2626);
   stroke-width: 2;
   stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-end-ok {
   fill: var(--pp-success, #16a34a);
@@ -1174,12 +1169,14 @@ const String _progressSvgStyles = '''
   stroke-width: 1.5;
   stroke-dasharray: 4 2;
   pointer-events: none;
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-cursor-dot {
   fill: var(--pp-accent, #0284c7);
   stroke: var(--pp-surface-bg, #ffffff);
   stroke-width: 1.5;
   pointer-events: none;
+  vector-effect: non-scaling-stroke;
 }
 .pp-prog-cursor-dot-fail {
   fill: var(--pp-danger, #dc2626);
@@ -1341,6 +1338,7 @@ final class _RunSession {
   final Stopwatch stopwatch = Stopwatch();
 
   int steps = 0;
+  int _trackedEventCount = 0;
   int lastPosition = 0;
   int _nextTraceId = 1;
   int _traceNodeCount = 0;
@@ -1363,6 +1361,7 @@ final class _RunSession {
 
   int? _recordDebugStep({
     required _NodeMeta meta,
+    required int step,
     required int? traceId,
     required RunDebugStepPhase phase,
     required int startPosition,
@@ -1385,7 +1384,7 @@ final class _RunSession {
     _debugSteps.add(
       RunDebugStep(
         index: index,
-        step: steps,
+        step: step,
         traceId: traceId,
         phase: phase,
         label: meta.label,
@@ -1473,8 +1472,10 @@ final class _RunSession {
       } else {
         traceTruncated = true;
       }
+      final enterStep = _trackedEventCount++;
       final enterIndex = _recordDebugStep(
         meta: meta,
+        step: enterStep,
         traceId: frame?.id,
         phase: RunDebugStepPhase.enter,
         startPosition: startPos,
@@ -1483,6 +1484,14 @@ final class _RunSession {
         outcome: RunDebugStepOutcome.pending,
         parentIndex: parentStepIndex,
         visitCount: visitCount,
+      );
+      rawProgress.add(
+        RunProgressPoint(
+          step: enterStep,
+          position: startPos,
+          isSuccess: true,
+          ruleLabel: meta.label,
+        ),
       );
       _stepIndexStack.add(enterIndex);
     }
@@ -1533,10 +1542,16 @@ final class _RunSession {
         }
       }
 
+      if (result != null) {
+        lastPosition = result.position;
+      }
+
       if (meta.isTracked) {
+        final exitStep = _trackedEventCount++;
         if (result is Success<R>) {
           _recordDebugStep(
             meta: meta,
+            step: exitStep,
             traceId: frame?.id,
             phase: RunDebugStepPhase.exit,
             startPosition: startPos,
@@ -1551,6 +1566,7 @@ final class _RunSession {
         } else if (result is Failure) {
           _recordDebugStep(
             meta: meta,
+            step: exitStep,
             traceId: frame?.id,
             phase: RunDebugStepPhase.exit,
             startPosition: startPos,
@@ -1565,6 +1581,7 @@ final class _RunSession {
         } else {
           _recordDebugStep(
             meta: meta,
+            step: exitStep,
             traceId: frame?.id,
             phase: RunDebugStepPhase.exit,
             startPosition: startPos,
@@ -1576,26 +1593,21 @@ final class _RunSession {
             durationMicros: durationUs,
           );
         }
+        rawProgress.add(
+          RunProgressPoint(
+            step: exitStep,
+            position: result != null ? result.position : lastPosition,
+            isSuccess: result is Success,
+            ruleLabel: meta.label,
+          ),
+        );
         if (_stepIndexStack.isNotEmpty) {
           _stepIndexStack.removeLast();
         }
       }
 
-      if (result != null) {
-        lastPosition = result.position;
-        if (meta.isTracked) {
-          rawProgress.add(
-            RunProgressPoint(
-              step: steps,
-              position: result.position,
-              isSuccess: result is Success,
-              ruleLabel: meta.label,
-            ),
-          );
-        }
-        if (result is Failure && meta.isLeaf) {
-          _recordFailure(result, meta);
-        }
+      if (result is Failure && meta.isLeaf) {
+        _recordFailure(result, meta);
       }
 
       if (meta.isRule && _ruleStack.isNotEmpty) {
