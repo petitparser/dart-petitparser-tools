@@ -1679,6 +1679,70 @@ class AstInspectorGrammar extends GrammarDefinition<AstNode> {
       },
     );
 
+    test(
+      'Live Mode dispatches rule switches and maps rule spans on implicit '
+      'non-GrammarDefinition parser classes while reusing the warm runner',
+      () async {
+        final implicitFile = p.join(
+          pkgDir.path,
+          'lib',
+          'implicit_class_parsers.dart',
+        );
+        File(implicitFile).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+class MultiParserClass {
+  Parser<String> alpha() => letter().plusString();
+  Parser<int> digits() => digit().plusString().map(int.parse);
+  Parser<List<Object?>> both() => seq2(ref0(alpha), ref0(digits)).map2((a, d) => [a, d]);
+}
+''');
+
+        final service = PetitParserIdeService();
+        addTearDown(service.dispose);
+
+        final first = await service.runParser(
+          filePath: implicitFile,
+          grammarName: 'MultiParserClass',
+          ruleName: 'alpha',
+          input: 'abc',
+          mode: 'live',
+          allowLive: true,
+        );
+        check(first['isSuccess']).equals(true);
+        check(first['valuePreview']).equals('abc');
+
+        // Switching to another rule on the same implicit class must execute
+        // `digits` (not silently re-run the initial `alpha` default rule) and
+        // attach Dart source definition spans for the class's rules.
+        final second = await service.runParser(
+          filePath: implicitFile,
+          grammarName: 'MultiParserClass',
+          ruleName: 'digits',
+          input: '123',
+          mode: 'live',
+          allowLive: true,
+        );
+        check(second['isSuccess']).equals(true);
+        check(second['valuePreview']).equals('123');
+        check(second['warmRunnerReused']).equals(true);
+
+        final bothRun = await service.runParser(
+          filePath: implicitFile,
+          grammarName: 'MultiParserClass',
+          ruleName: 'both',
+          input: 'ab12',
+          mode: 'live',
+          allowLive: true,
+        );
+        check(bothRun['isSuccess']).equals(true);
+        final debugSpans = (bothRun['debugSpans'] as List)
+            .cast<Map<String, Object?>>();
+        check(debugSpans).isNotEmpty;
+        check(debugSpans.any((s) => s['filePath'] == implicitFile)).isTrue;
+      },
+    );
+
     test('LiveRunnerPool cancels queued and cold-boot waiters without killing '
         'healthy concurrent requests', () async {
       final slowFile = p.join(pkgDir.path, 'lib', 'delayed_grammar.dart');
@@ -1761,6 +1825,79 @@ class DelayedGrammar extends GrammarDefinition<String> {
       );
       check(followUp['isSuccess']).equals(true);
       check(followUp['warmRunnerReused']).equals(true);
+    });
+
+    test('LiveEligibilityChecker classifies standalone functions, class '
+        'members, and local parsers accurately', () async {
+      final standaloneCases = p.join(
+        pkgDir.path,
+        'lib',
+        'standalone_eligibility.dart',
+      );
+      File(standaloneCases).writeAsStringSync(r'''
+import 'package:petitparser/petitparser.dart';
+
+Parser<String> get topGetter => char('g');
+Parser<String> topNoArgFn() => char('f');
+Parser<String> topParamFn(String s) => string(s);
+
+class StaticAndInstanceHost {
+  static final Parser<String> staticField = char('s');
+  static Parser<String> staticMethod() => char('m');
+  static Parser<String> staticParamMethod(int n) => digit().timesString(n);
+  final Parser<String> instanceField = char('i');
+  Parser<String> get instanceGetter => char('k');
+  Parser<String> instanceMethod() => char('j');
+}
+
+class ParamHost {
+  ParamHost(this.tag);
+  final String tag;
+  Parser<String> tagged() => string(tag);
+}
+''');
+
+      final service = PetitParserIdeService();
+      addTearDown(service.dispose);
+
+      Future<Map<String, Object?>> checkTarget(String parserName) =>
+          service.checkLiveEligibility(
+            filePath: standaloneCases,
+            parserName: parserName,
+          );
+
+      check((await checkTarget('topGetter'))['eligible']).equals(true);
+      check((await checkTarget('topNoArgFn'))['eligible']).equals(true);
+
+      final paramFn = await checkTarget('topParamFn');
+      check(paramFn['eligible']).equals(false);
+      check(paramFn['reasonKind']).equals('parametrized_function');
+
+      check(
+        (await checkTarget('StaticAndInstanceHost.staticField'))['eligible'],
+      ).equals(true);
+      check(
+        (await checkTarget('StaticAndInstanceHost.staticMethod'))['eligible'],
+      ).equals(true);
+      check(
+        (await checkTarget('StaticAndInstanceHost.instanceField'))['eligible'],
+      ).equals(true);
+      check(
+        (await checkTarget('StaticAndInstanceHost.instanceGetter'))['eligible'],
+      ).equals(true);
+      check(
+        (await checkTarget('StaticAndInstanceHost.instanceMethod'))['eligible'],
+      ).equals(true);
+
+      final staticParam = await checkTarget(
+        'StaticAndInstanceHost.staticParamMethod',
+      );
+      check(staticParam['eligible']).equals(false);
+      check(staticParam['reasonKind']).equals('parametrized_function');
+
+      final paramHost = await checkTarget('ParamHost.tagged');
+      check(paramHost['eligible']).equals(false);
+      check(paramHost['reasonKind']).equals('non_zero_arg_constructor');
     });
   });
 }

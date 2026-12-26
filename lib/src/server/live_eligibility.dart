@@ -1215,31 +1215,67 @@ abstract final class LiveEligibilityChecker {
         );
       }
 
-      // Check if parserName refers to a parametrized top-level function
-      // skipped by SymbolicParserEvaluator.
+      // Check if parserName refers to a parametrized top-level function or
+      // class method skipped by SymbolicParserEvaluator.
       if (parserName != null) {
-        for (final fn in bundle.libraryElement.topLevelFunctions) {
-          if (fn.name == parserName &&
-              fn.formalParameters.any((p) => p.isRequired)) {
-            final stub = _formatCallStub(parserName, fn.formalParameters);
-            return LiveEligibilityResult(
-              eligible: false,
-              reasonKind: 'parametrized_function',
-              message:
-                  "Function '$parserName' requires parameters and cannot be "
-                  'invoked automatically. Configure a factory in '
-                  'petitparser.live.factories (e.g. $stub).',
-              targetKind: 'standalone',
-              targetLabel: parserName,
-              libraryImportUri: importUri,
-              factoryKey: fallbackFactoryKey,
-              suggestedFactories: [stub],
-              hasUnsavedChanges: hasUnsavedChanges,
-              unsavedFiles: unsavedFiles,
-              hasFlutterImport: false,
-              packageConfigPath: packageConfigPath,
-              packageConfigRoot: packageConfigRoot,
-            );
+        final dotIndex = parserName.indexOf('.');
+        if (dotIndex > 0 && dotIndex < parserName.length - 1) {
+          final clsName = parserName.substring(0, dotIndex);
+          final methodName = parserName.substring(dotIndex + 1);
+          final cls = _findClassElement(bundle.libraryElement, clsName);
+          if (cls != null) {
+            for (final method in cls.methods) {
+              if (method.name == methodName &&
+                  method.formalParameters.any((p) => p.isRequired)) {
+                final receiver = method.isStatic ? clsName : '$clsName()';
+                final stub = _formatCallStub(
+                  '$receiver.$methodName',
+                  method.formalParameters,
+                );
+                return LiveEligibilityResult(
+                  eligible: false,
+                  reasonKind: 'parametrized_function',
+                  message:
+                      "Method '$parserName' requires parameters. Configure a "
+                      'factory in petitparser.live.factories (e.g. $stub).',
+                  targetKind: 'standalone',
+                  targetLabel: parserName,
+                  libraryImportUri: importUri,
+                  factoryKey: fallbackFactoryKey,
+                  suggestedFactories: [stub],
+                  hasUnsavedChanges: hasUnsavedChanges,
+                  unsavedFiles: unsavedFiles,
+                  hasFlutterImport: false,
+                  packageConfigPath: packageConfigPath,
+                  packageConfigRoot: packageConfigRoot,
+                );
+              }
+            }
+          }
+        } else {
+          for (final fn in bundle.libraryElement.topLevelFunctions) {
+            if (fn.name == parserName &&
+                fn.formalParameters.any((p) => p.isRequired)) {
+              final stub = _formatCallStub(parserName, fn.formalParameters);
+              return LiveEligibilityResult(
+                eligible: false,
+                reasonKind: 'parametrized_function',
+                message:
+                    "Function '$parserName' requires parameters and cannot be "
+                    'invoked automatically. Configure a factory in '
+                    'petitparser.live.factories (e.g. $stub).',
+                targetKind: 'standalone',
+                targetLabel: parserName,
+                libraryImportUri: importUri,
+                factoryKey: fallbackFactoryKey,
+                suggestedFactories: [stub],
+                hasUnsavedChanges: hasUnsavedChanges,
+                unsavedFiles: unsavedFiles,
+                hasFlutterImport: false,
+                packageConfigPath: packageConfigPath,
+                packageConfigRoot: packageConfigRoot,
+              );
+            }
           }
         }
       }

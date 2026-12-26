@@ -742,7 +742,7 @@ final class PetitParserIdeService {
       eligibility: eligibility,
       input: input,
       grammarName: grammarName,
-      ruleName: eligibility.isGrammarTarget
+      ruleName: eligibility.isGrammarTarget || eligibility.isImplicitClassTarget
           ? eligibility.resolvedRuleName
           : null,
       optimized: optimized,
@@ -762,7 +762,9 @@ final class PetitParserIdeService {
     // Backtrack jump buttons and live editor debugger decorations.
     final ruleSpans = <String, Map<String, Object?>>{};
     Map<String, Object?>? fallbackSpan;
-    if (eligibility.isGrammarTarget && bundle.evaluation.grammars.isNotEmpty) {
+    final isClassGrammar =
+        eligibility.isGrammarTarget || eligibility.isImplicitClassTarget;
+    if (isClassGrammar && bundle.evaluation.grammars.isNotEmpty) {
       try {
         final grammar = _selectGrammar(bundle, grammarName);
         fallbackSpan = bundle.serializeSpan(grammar.declarationSpan);
@@ -775,7 +777,7 @@ final class PetitParserIdeService {
       } catch (_) {
         // Fall back without rule span enrichment if grammar wasn't matched.
       }
-    } else if (!eligibility.isGrammarTarget &&
+    } else if (!isClassGrammar &&
         bundle.evaluation.standaloneParsers.isNotEmpty) {
       try {
         final standalone = _selectStandalone(bundle, parserName);
