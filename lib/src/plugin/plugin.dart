@@ -63,6 +63,9 @@ import 'rules/graph/unused_result.dart';
 
 /// First-party Dart `analysis_server_plugin` for PetitParser grammars.
 final class PetitParserPlugin extends Plugin {
+  /// Creates a [PetitParserPlugin] instance for the Dart Analysis Server.
+  PetitParserPlugin();
+
   @override
   String get name => 'petitparser_tools';
 

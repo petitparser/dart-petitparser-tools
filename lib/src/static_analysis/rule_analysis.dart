@@ -11,30 +11,42 @@ import 'symbolic_evaluator.dart';
 /// Explicitly distinguishes parametrized parsers (`ref1`..`ref9`) and
 /// unknown rule names rather than silently falling back to `start()`.
 sealed class RuleLookupResult {
+  /// Base constructor for [RuleLookupResult] subtypes.
   const RuleLookupResult();
 }
 
 /// The rule exists and is a callable non-parametrized parser.
 final class RuleLookupFound extends RuleLookupResult {
+  /// Creates a [RuleLookupFound] result for [key] and [wrapper].
   const RuleLookupFound(this.key, this.wrapper);
 
+  /// Matched rule key.
   final RuleKey key;
+
+  /// Evaluator-owned [LabeledParser] boundary wrapper for the rule.
   final LabeledParser<Object?> wrapper;
 }
 
 /// The rule exists but is a parametrized parser (`ref1`..`ref9`) and
 /// cannot be executed or inspected as a standalone entry rule.
 final class RuleLookupParametrized extends RuleLookupResult {
+  /// Creates a [RuleLookupParametrized] result.
   const RuleLookupParametrized({
     required this.key,
     required this.parameterCount,
     required this.callSiteCount,
   });
 
+  /// Matched parametrized rule key.
   final RuleKey key;
+
+  /// Number of required parameters declared on the helper method.
   final int parameterCount;
+
+  /// Number of `refN(...)` call sites referencing this helper in the grammar.
   final int callSiteCount;
 
+  /// Actionable diagnostic explaining why the rule cannot run standalone.
   String get message =>
       "Parser '${key.name}' is a parametrized parser taking "
       '$parameterCount parameter${parameterCount == 1 ? '' : 's'} '
@@ -44,14 +56,19 @@ final class RuleLookupParametrized extends RuleLookupResult {
 
 /// No rule with the requested name exists in the grammar.
 final class RuleLookupNotFound extends RuleLookupResult {
+  /// Creates a [RuleLookupNotFound] result.
   const RuleLookupNotFound({
     required this.requestedName,
     required this.availableRules,
   });
 
+  /// Requested rule name that could not be found.
   final String requestedName;
+
+  /// Sorted list of available non-parametrized rule names in the grammar.
   final List<String> availableRules;
 
+  /// Actionable diagnostic listing available rules.
   String get message =>
       "Parser '$requestedName' was not found. Available parsers: "
       '${availableRules.join(', ')}.';
@@ -60,6 +77,7 @@ final class RuleLookupNotFound extends RuleLookupResult {
 /// A terminal parser in a rule's FIRST or FOLLOW set, attributed to its owning
 /// Dart parser and source span.
 final class AttributedTerminal {
+  /// Creates an [AttributedTerminal].
   const AttributedTerminal({
     required this.parser,
     required this.label,
@@ -87,6 +105,7 @@ final class AttributedTerminal {
 /// Lightweight summary for a single parser rule (safe for CodeLens and
 /// Parsers TreeView badges without forcing FIRST/FOLLOW fixpoints).
 final class RuleSummary {
+  /// Creates a [RuleSummary].
   const RuleSummary({
     required this.key,
     required this.isNullable,
@@ -100,15 +119,34 @@ final class RuleSummary {
     this.returnType,
   });
 
+  /// Rule key summarized by this entry.
   final RuleKey key;
+
+  /// Whether this rule can match empty input.
   final bool isNullable;
+
+  /// Whether this rule is reachable from `start()`.
   final bool isReachableFromStart;
+
+  /// Whether this rule participates in a direct or mutual recursion cycle.
   final bool isCyclic;
+
+  /// Whether this rule participates in a left-recursion cycle.
   final bool isLeftRecursive;
+
+  /// Whether this rule's own body contains an [OpaqueParser].
   final bool hasOpaque;
+
+  /// Rules directly referenced by this rule.
   final List<RuleKey> callees;
+
+  /// Rules that directly reference this rule.
   final List<RuleKey> callers;
+
+  /// Source span of the rule declaration, if recorded.
   final AstSpan? definitionSpan;
+
+  /// Static Dart return type display string, if available.
   final String? returnType;
 }
 
@@ -120,10 +158,14 @@ final class RuleSummary {
 /// queried); attributed [firstSet] and [followSet] lists are computed and
 /// memoized per rule on demand.
 final class RuleAnalysis {
+  /// Creates a [RuleAnalysis] inspector for [grammar].
   RuleAnalysis(this.grammar, {GrammarGraphAnalysis? graphAnalysis})
     : graphAnalysis = graphAnalysis ?? GrammarGraphAnalysis.build(grammar);
 
+  /// Evaluated grammar inspected by this instance.
   final EvaluatedGrammar grammar;
+
+  /// Backing single-`Analyzer` graph analysis for [grammar].
   final GrammarGraphAnalysis graphAnalysis;
 
   final Map<RuleKey, bool> _nullableCache = {};

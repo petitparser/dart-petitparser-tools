@@ -1,4 +1,4 @@
-export 'dart_exporter.dart';
+export 'dart_exporter.dart' hide toUpperCamelClassName;
 export 'grammar_compiler.dart';
 export 'grammar_model.dart';
 export 'importers/abnf_importer.dart' hide AbnfGrammarDefinition;
@@ -7,4 +7,3 @@ export 'importers/grammar_importer.dart';
 export 'importers/tree_sitter_importer.dart' hide TreeSitterJsGrammarDefinition;
 export 'importers/yacc_importer.dart' hide YaccGrammarDefinition;
 export 'left_recursion.dart';
-export 'regex_parser.dart' hide JsRegexGrammarDefinition;

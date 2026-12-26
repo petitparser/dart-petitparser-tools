@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import 'live_eligibility.dart';
@@ -9,9 +10,13 @@ import 'worker_isolate.dart';
 
 /// Exception thrown when a Live harness fails to compile or start.
 final class LiveRunnerException implements Exception {
+  /// Creates a [LiveRunnerException] with a human-readable [message].
   LiveRunnerException(this.message, {this.stderrOutput});
 
+  /// Human-readable diagnostic describing the compile or runtime failure.
   final String message;
+
+  /// Raw `stderr` output captured from the failed Live runner process, if any.
   final String? stderrOutput;
 
   @override
@@ -20,6 +25,7 @@ final class LiveRunnerException implements Exception {
 
 /// Raw execution result returned by a warm resident Live runner process.
 final class LiveRunOutput {
+  /// Creates a [LiveRunOutput].
   const LiveRunOutput({
     required this.payload,
     required this.warmRunnerReused,
@@ -41,6 +47,7 @@ final class LiveRunOutput {
 /// and invalidated whenever any watched Dart file or `package_config.json`
 /// changes on disk.
 final class LiveRunnerPool {
+  /// Creates a [LiveRunnerPool] managing up to [maxRunners] warm processes.
   LiveRunnerPool({
     String? dartExecutable,
     this.maxRunners = 3,
@@ -70,6 +77,7 @@ final class LiveRunnerPool {
   bool _disposed = false;
 
   /// Number of currently live warm resident runner processes.
+  @visibleForTesting
   int get activeRunnerCount => _runners.length;
 
   /// Executes [input] against [eligibility] using a warm resident Dart process.

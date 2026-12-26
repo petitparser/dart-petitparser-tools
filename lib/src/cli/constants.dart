@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 /// Classification of a `petitparser_tools` diagnostic rule.
 enum AnalyzerRuleKind {
   /// Enabled automatically whenever the plugin is active.
@@ -9,6 +11,7 @@ enum AnalyzerRuleKind {
 
 /// Metadata for an individual `petitparser_tools` diagnostic rule.
 final class AnalyzerRuleDescriptor {
+  /// Creates an [AnalyzerRuleDescriptor].
   const AnalyzerRuleDescriptor({
     required this.code,
     required this.kind,
@@ -17,10 +20,19 @@ final class AnalyzerRuleDescriptor {
     this.expensive = false,
   });
 
+  /// Unprefixed diagnostic code name (e.g., `left_recursion`).
   final String code;
+
+  /// Whether this rule is a default-on warning or an opt-in lint.
   final AnalyzerRuleKind kind;
+
+  /// Concise one-line human description of what the rule checks.
   final String summary;
+
+  /// Whether this lint is included in the curated `recommended` preset.
   final bool recommended;
+
+  /// Whether this lint is relatively expensive and computed lazily.
   final bool expensive;
 }
 
@@ -36,6 +48,7 @@ abstract final class ToolConstants {
   static const String vscodeExtensionId = 'lukas-renggli.petitparser-tools';
 
   /// Default `pub.dev` package API base URI.
+  @internal
   static final Uri pubDevApiBaseUri = Uri.parse('https://pub.dev/api/packages');
 
   /// Minimum Dart SDK version supported by `petitparser_tools`.
@@ -277,6 +290,7 @@ abstract final class ToolConstants {
   }
 
   /// Supported VS Code-compatible editor CLIs in preference order.
+  @internal
   static const List<String> editorClis = [
     'code',
     'code-insiders',
@@ -286,6 +300,7 @@ abstract final class ToolConstants {
   ];
 
   /// Directory names skipped during workspace/package scans.
+  @internal
   static const Set<String> ignoredDirectories = {
     '.dart_tool',
     '.git',

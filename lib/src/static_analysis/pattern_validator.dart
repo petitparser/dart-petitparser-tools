@@ -19,9 +19,13 @@ enum PatternIssueKind {
 
 /// A validation finding for a `pattern(...)`, `range(...)`, or `char(...)` call.
 final class PatternIssue {
+  /// Creates a [PatternIssue] with [kind] and human-readable [message].
   const PatternIssue(this.kind, this.message);
 
+  /// Category of pattern validation defect.
   final PatternIssueKind kind;
+
+  /// Actionable human-readable diagnostic message.
   final String message;
 
   @override

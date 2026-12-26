@@ -8,10 +8,23 @@ import 'rule_analysis.dart';
 import 'symbolic_evaluator.dart';
 
 /// Supported 2D layout strategies for the grammar dependency graph.
-enum DependencyGraphLayoutKind { layered, stress, tree, radial }
+enum DependencyGraphLayoutKind {
+  /// Top-to-bottom Sugiyama-style layered hierarchy.
+  layered,
+
+  /// Compact force/stress-minimized layout.
+  stress,
+
+  /// Spanning-tree hierarchy rooted at `start()`.
+  tree,
+
+  /// Concentric radial layout radiating from `start()` or the focused rule.
+  radial,
+}
 
 /// A vertex in a grammar's rule dependency graph.
 final class DependencyGraphNode {
+  /// Creates a [DependencyGraphNode].
   const DependencyGraphNode({
     required this.key,
     required this.isStart,
@@ -22,33 +35,54 @@ final class DependencyGraphNode {
     this.definitionSpan,
   });
 
+  /// Rule identifier for this vertex.
   final RuleKey key;
+
+  /// Whether this node is the grammar's `start` rule.
   final bool isStart;
+
+  /// Whether this node is reachable from `start` (or part of a mixin).
   final bool isReachable;
+
+  /// Whether this node participates in a direct or mutual recursion cycle.
   final bool isCyclic;
+
+  /// Whether this rule can match empty input.
   final bool isNullable;
+
+  /// Whether this rule's body contains an [OpaqueParser].
   final bool hasOpaque;
+
+  /// Source span of the rule declaration, if known.
   final AstSpan? definitionSpan;
 
+  /// Unqualified rule name (`key.name`).
   String get name => key.name;
 }
 
 /// A directed `caller -> callee` reference edge in the dependency graph.
 final class DependencyGraphEdge {
+  /// Creates a [DependencyGraphEdge].
   const DependencyGraphEdge({
     required this.from,
     required this.to,
     required this.isCycleEdge,
   });
 
+  /// Calling rule key.
   final RuleKey from;
+
+  /// Called rule key.
   final RuleKey to;
+
+  /// Whether both endpoints belong to the same cyclic SCC (or form a self-loop).
   final bool isCycleEdge;
 }
 
 /// Rendered Dependency Graph SVG with intrinsic dimensions and click-to-jump
 /// origin spans.
 final class DependencyGraphSvgResult {
+  /// Creates a [DependencyGraphSvgResult].
   const DependencyGraphSvgResult({
     required this.svg,
     required this.width,
@@ -56,15 +90,23 @@ final class DependencyGraphSvgResult {
     required this.originSpans,
   });
 
+  /// Self-contained theme-aware SVG markup.
   final String svg;
+
+  /// Intrinsic diagram width in pixels.
   final double width;
+
+  /// Intrinsic diagram height in pixels.
   final double height;
+
+  /// Map from SVG `data-origin-id` attributes to Dart [AstSpan]s.
   final Map<String, AstSpan> originSpans;
 }
 
 /// Rule-to-rule dependency graph with Tarjan SCC cycle analysis, `±k`-hop
 /// neighborhood scoping, scalable layout rendering, and DOT/Mermaid export.
 final class DependencyGraphModel {
+  /// Creates a [DependencyGraphModel].
   const DependencyGraphModel({
     required this.grammarName,
     required this.nodes,
@@ -144,11 +186,22 @@ final class DependencyGraphModel {
     );
   }
 
+  /// Name of the grammar represented by this graph.
   final String grammarName;
+
+  /// Vertices indexed by their [RuleKey].
   final Map<RuleKey, DependencyGraphNode> nodes;
+
+  /// Directed caller-to-callee edges between rules in [nodes].
   final List<DependencyGraphEdge> edges;
+
+  /// Tarjan strongly connected components of the rule dependency graph.
   final List<Set<RuleKey>> stronglyConnectedComponents;
+
+  /// Key of the grammar's `start` rule, if present.
   final RuleKey? startRuleKey;
+
+  /// Focused rule key when this model was scoped via [scope], or `null`.
   final RuleKey? focusRuleKey;
 
   /// Returns the induced subgraph within [hops] (`1` or `2`) undirected steps
@@ -906,6 +959,7 @@ abstract final class DependencyGraphSvgRenderer {
 }
 ''';
 
+  /// Renders [model] as a theme-aware SVG using the requested [layoutKind].
   static DependencyGraphSvgResult render(
     DependencyGraphModel model, {
     DependencyGraphLayoutKind layoutKind = DependencyGraphLayoutKind.layered,

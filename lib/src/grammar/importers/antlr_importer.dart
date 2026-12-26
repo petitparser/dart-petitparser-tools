@@ -674,7 +674,7 @@ GrammarModel importAntlrGrammar(
 
 /// Imports one or more ANTLR4 (`.g4`) sources — including split lexer/parser
 /// grammars (`tokenVocab`) and delegated grammars (`import`) — into a unified
-/// [GrammarModel] using [AntlrGrammarDefinition].
+/// [GrammarModel] using `AntlrGrammarDefinition`.
 GrammarModel importAntlrGrammars(
   List<GrammarImportSource> sources, {
   GrammarSourceResolver? resolver,

@@ -9,6 +9,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/file_system/overlay_file_system.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/source/line_info.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
@@ -18,6 +19,7 @@ import '../static_analysis/static_analysis.dart';
 /// cross-library dependency units (mixins, superclasses, helper libraries),
 /// per-file [LineInfo] maps, and cached [SymbolicEvaluationResult].
 final class ResolvedGrammarBundle {
+  /// Creates a [ResolvedGrammarBundle].
   ResolvedGrammarBundle({
     required this.libraryPath,
     required this.contextRoot,
@@ -87,6 +89,8 @@ final class ResolvedGrammarBundle {
 /// [OverlayResourceProvider] edits, async cross-library mixin resolution, and
 /// multi-file PetitParser discovery.
 final class WorkspaceAnalysisManager {
+  /// Creates a [WorkspaceAnalysisManager] with optional library and file scan
+  /// limits.
   WorkspaceAnalysisManager({
     this.maxImportedLibraries = 32,
     this.maxDirectoryFiles = 500,
@@ -107,13 +111,9 @@ final class WorkspaceAnalysisManager {
   final OverlayResourceProvider _overlayProvider;
   final Map<String, AnalysisContextCollection> _collectionsByRoot = {};
   final Map<String, ResolvedGrammarBundle> _bundleCache = {};
-  final Map<String, LineInfo> _knownLineInfos = {};
+  final Map<String, String> _overlayContents = {};
   int _overlayStamp = 1;
   bool _disposed = false;
-
-  /// Currently active in-memory overlay file paths.
-  Set<String> get activeOverlayPaths => Set.unmodifiable(_overlayContents.keys);
-  final Map<String, String> _overlayContents = {};
 
   /// Returns the in-memory overlay content for [filePath], or `null` if no
   /// overlay is active.
@@ -121,6 +121,7 @@ final class WorkspaceAnalysisManager {
       _overlayContents[_normalizePath(filePath)];
 
   /// Currently instantiated scoped context root paths.
+  @visibleForTesting
   Set<String> get scopedRoots => Set.unmodifiable(_collectionsByRoot.keys);
 
   /// Updates an unsaved in-memory buffer for [filePath] and notifies the
@@ -182,7 +183,6 @@ final class WorkspaceAnalysisManager {
       for (final unitResult in resolvedLib.units) {
         primaryUnits.add(unitResult.unit);
         lineInfos[unitResult.path] = unitResult.lineInfo;
-        _knownLineInfos[unitResult.path] = unitResult.lineInfo;
       }
 
       // Transitively resolve imported/exported project libraries (skipping
@@ -214,7 +214,6 @@ final class WorkspaceAnalysisManager {
             for (final unitResult in depResult.units) {
               supplementaryUnits.add(unitResult.unit);
               lineInfos[unitResult.path] = unitResult.lineInfo;
-              _knownLineInfos[unitResult.path] = unitResult.lineInfo;
             }
             queue.add(depResult.element);
           }
@@ -342,10 +341,6 @@ final class WorkspaceAnalysisManager {
     );
   }
 
-  /// Looks up a previously loaded [LineInfo] for [filePath], if known.
-  LineInfo? lineInfoFor(String filePath) =>
-      _knownLineInfos[_normalizePath(filePath)];
-
   /// Walks upward from [targetPath] to locate the narrowly scoped Dart package
   /// root (or enclosing Pub Workspace root when `resolution: workspace` is set).
   String resolveContextRoot(String targetPath) {
@@ -359,10 +354,11 @@ final class WorkspaceAnalysisManager {
       final pubspecPath = p.join(dir, 'pubspec.yaml');
       if (_fileExists(pubspecPath)) {
         nearestPackageRoot ??= dir;
-        if (_isWorkspaceRoot(pubspecPath)) {
+        final pubspec = _readPubspecMap(pubspecPath);
+        if (pubspec != null && pubspec['workspace'] is YamlList) {
           return dir;
         }
-        if (!_usesWorkspaceResolution(pubspecPath)) {
+        if (pubspec == null || pubspec['resolution'] != 'workspace') {
           return dir;
         }
       }
@@ -382,7 +378,6 @@ final class WorkspaceAnalysisManager {
     if (_disposed) return;
     _disposed = true;
     _bundleCache.clear();
-    _knownLineInfos.clear();
     final collections = _collectionsByRoot.values.toList(growable: false);
     _collectionsByRoot.clear();
     for (final collection in collections) {
@@ -601,25 +596,14 @@ final class WorkspaceAnalysisManager {
 
   bool _fileExists(String path) => _overlayProvider.getFile(path).exists;
 
-  bool _isWorkspaceRoot(String pubspecPath) {
+  YamlMap? _readPubspecMap(String pubspecPath) {
     final text = _readText(pubspecPath);
-    if (text == null) return false;
+    if (text == null) return null;
     try {
       final doc = loadYaml(text);
-      return doc is YamlMap && doc['workspace'] is YamlList;
+      return doc is YamlMap ? doc : null;
     } catch (_) {
-      return false;
-    }
-  }
-
-  bool _usesWorkspaceResolution(String pubspecPath) {
-    final text = _readText(pubspecPath);
-    if (text == null) return false;
-    try {
-      final doc = loadYaml(text);
-      return doc is YamlMap && doc['resolution'] == 'workspace';
-    } catch (_) {
-      return false;
+      return null;
     }
   }
 

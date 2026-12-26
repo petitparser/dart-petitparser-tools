@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/cli/cli_runner.dart'
+    show runPetitParserToolsWithOverrides;
 import 'package:petitparser_tools/src/cli/doctor.dart';
 import 'package:petitparser_tools/src/cli/root_resolver.dart';
 import 'package:petitparser_tools/src/cli/vscode_helper.dart';
@@ -57,7 +59,7 @@ linter:
     final err = StringBuffer();
 
     // Run init from inside the member package — should target workspace root!
-    final exit = await runPetitParserTools(
+    final exit = await runPetitParserToolsWithOverrides(
       ['init', '--path', appDir.path],
       output: CliOutput(out: out, err: err),
       dartVersionOverride: '3.14.3',
@@ -80,7 +82,7 @@ linter:
     // Run init --fix-nested to wire relative includes into nested files.
     final outFix = StringBuffer();
     final errFix = StringBuffer();
-    final fixExit = await runPetitParserTools(
+    final fixExit = await runPetitParserToolsWithOverrides(
       ['init', '--fix-nested', '--path', appDir.path],
       output: CliOutput(out: outFix, err: errFix),
       dartVersionOverride: '3.14.3',
@@ -114,7 +116,7 @@ dependencies:
 
       final out = StringBuffer();
       final err = StringBuffer();
-      final exit = await runPetitParserTools(
+      final exit = await runPetitParserToolsWithOverrides(
         ['init', '--all', '--path', tempDir.path],
         output: CliOutput(out: out, err: err),
         dartVersionOverride: '3.14.3',
@@ -136,7 +138,7 @@ dependencies:
 
     final out = StringBuffer();
     final err = StringBuffer();
-    final exit = await runPetitParserTools(
+    final exit = await runPetitParserToolsWithOverrides(
       ['init', '--dry-run', '--vscode', '--path', tempDir.path],
       output: CliOutput(out: out, err: err),
       dartVersionOverride: '3.14.3',
@@ -158,7 +160,7 @@ dependencies:
 
     final out = StringBuffer();
     final err = StringBuffer();
-    final exit = await runPetitParserTools(
+    final exit = await runPetitParserToolsWithOverrides(
       ['init', '--path', tempDir.path],
       output: CliOutput(out: out, err: err),
       dartVersionOverride: '3.13.2',
@@ -207,7 +209,7 @@ dependencies:
       final out = StringBuffer();
       final err = StringBuffer();
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['init', '--vscode', '--path', tempDir.path],
           output: CliOutput(out: out, err: err),
           dartVersionOverride: '3.14.3',

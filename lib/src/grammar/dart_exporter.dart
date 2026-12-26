@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 import 'char_class_utils.dart';
 import 'grammar_model.dart';
 
@@ -165,6 +167,7 @@ String exportDartGrammar(
 
 /// Converts an arbitrary grammar name into a valid UpperCamelCase Dart class
 /// name.
+@internal
 String toUpperCamelClassName(String raw) {
   final cleaned = raw.replaceAll(RegExp(r'[^A-Za-z0-9_]+'), ' ').trim();
   if (cleaned.isEmpty) return 'ImportedGrammarDefinition';

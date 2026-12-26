@@ -28,6 +28,7 @@ abstract final class EvaluationBudgets {
 
 /// An evaluated `GrammarDefinition` subclass or `mixin ... on GrammarDefinition`.
 final class EvaluatedGrammar {
+  /// Creates an [EvaluatedGrammar].
   EvaluatedGrammar({
     required this.name,
     required this.filePath,
@@ -76,7 +77,7 @@ final class EvaluatedGrammar {
 
   /// Evaluated non-parametrized parsers mapped to their [LabeledParser]
   /// boundary wrappers.
-  final Map<RuleKey, LabeledParser<dynamic>> rules;
+  final Map<RuleKey, LabeledParser<Object?>> rules;
 
   /// Key of the `start` parser, or `null` if absent (e.g., mixins or
   /// abstract base classes).
@@ -111,7 +112,7 @@ final class EvaluatedGrammar {
 
   /// User-written `undefined()` [SettableParser]s that were never `.set(...)`
   /// prior to `GrammarDefinition` placeholder resolution.
-  final List<SettableParser<dynamic>> unresolvedUserSettables;
+  final List<SettableParser<Object?>> unresolvedUserSettables;
 
   /// Action/opaque kinds encountered during evaluation (`.map`, `.where`,
   /// `.callCC`, `.optionalWith`, `opaque`).
@@ -121,24 +122,38 @@ final class EvaluatedGrammar {
   final ParserOriginMap origins;
 
   /// The root `start` parser wrapper, if present.
-  LabeledParser<dynamic>? get startParser =>
+  LabeledParser<Object?>? get startParser =>
       startRuleKey == null ? null : rules[startRuleKey];
 }
 
 /// Structural declaration or instantiation site of an
 /// [EvaluatedStandaloneParser].
 enum StandaloneParserKind {
+  /// Top-level `Parser` variable or getter.
   topLevelVariable,
+
+  /// Top-level function returning a `Parser`.
   topLevelFunction,
+
+  /// Class or mixin `Parser` field or getter.
   classField,
+
+  /// Class or mixin method returning a `Parser`.
   classMethod,
+
+  /// Local `Parser` variable inside a function or method body.
   localVariable,
+
+  /// Inline parser constructed and invoked directly (for example `.parse()`).
   inlineInvocation,
+
+  /// Inline `GrammarDefinition.build()` / `buildFrom()` invocation.
   grammarBuildCall,
 }
 
 /// An evaluated standalone `Parser` root outside `GrammarDefinition`.
 final class EvaluatedStandaloneParser {
+  /// Creates an [EvaluatedStandaloneParser].
   EvaluatedStandaloneParser({
     required this.name,
     required this.filePath,
@@ -164,7 +179,7 @@ final class EvaluatedStandaloneParser {
   final AstSpan origin;
 
   /// Evaluated root [Parser] instance.
-  final Parser<dynamic> parser;
+  final Parser<Object?> parser;
 
   /// `true` when `unnecessary_resolvable` should be skipped for this root
   /// (e.g., a factory returning `SettableParser` by design or a top-level
@@ -174,11 +189,11 @@ final class EvaluatedStandaloneParser {
 
   /// Specific [ResolvableParser]s skipped by `unnecessary_resolvable` (such as
   /// direct self-cycles where `resolve(...)` was called and threw `StateError`).
-  final Set<ResolvableParser<dynamic>> ignoredUnnecessaryResolvables;
+  final Set<ResolvableParser<Object?>> ignoredUnnecessaryResolvables;
 
   /// User-written `undefined()` [SettableParser]s observed as unset before any
   /// `resolve(...)` call stripped them.
-  final List<SettableParser<dynamic>> unresolvedUserSettables;
+  final List<SettableParser<Object?>> unresolvedUserSettables;
 
   /// Action/opaque kinds encountered during evaluation.
   final Set<String> skippedActionKinds;
@@ -200,6 +215,7 @@ final class EvaluatedStandaloneParser {
 /// Result of symbolically evaluating all PetitParser grammars and standalone
 /// parsers in a Dart library/unit.
 final class SymbolicEvaluationResult {
+  /// Creates a [SymbolicEvaluationResult].
   SymbolicEvaluationResult({
     required this.grammars,
     required this.standaloneParsers,
@@ -221,7 +237,7 @@ final class SymbolicEvaluationResult {
 /// Symbolically evaluates resolved Dart PetitParser ASTs directly into live
 /// `package:petitparser` [Parser] graphs plus a collision-free
 /// [ParserOriginMap].
-final class SymbolicParserEvaluator {
+abstract final class SymbolicParserEvaluator {
   /// Evaluates [unit] (and optional sibling [allUnits] from `RuleContext` so
   /// `part` files and same-library mixins resolve completely).
   ///

@@ -10,6 +10,7 @@ import 'symbolic_evaluator.dart';
 /// Rendered Railroad SVG together with its intrinsic dimensions and clickable
 /// `data-origin-id` -> [AstSpan] lookup table.
 final class RailroadSvgResult {
+  /// Creates a [RailroadSvgResult].
   const RailroadSvgResult({
     required this.svg,
     required this.width,
@@ -17,9 +18,16 @@ final class RailroadSvgResult {
     required this.originSpans,
   });
 
+  /// Self-contained theme-aware SVG markup.
   final String svg;
+
+  /// Intrinsic diagram width in pixels.
   final double width;
+
+  /// Intrinsic diagram height in pixels.
   final double height;
+
+  /// Map from SVG `data-origin-id` attributes to Dart [AstSpan]s.
   final Map<String, AstSpan> originSpans;
 }
 

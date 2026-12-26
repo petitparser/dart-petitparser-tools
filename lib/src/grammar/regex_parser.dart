@@ -1,3 +1,4 @@
+import 'package:meta/meta.dart';
 import 'package:petitparser/petitparser.dart';
 
 import 'char_class_utils.dart';
@@ -340,11 +341,12 @@ final Parser<Object?> _jsRegexParser = JsRegexGrammarDefinition().build();
 /// Translates a JavaScript regular expression pattern [source] with optional
 /// [flags] (`i`, `s`, `u`, `m`) into a [GrammarExpr].
 ///
-/// Uses [JsRegexGrammarDefinition] (PetitParser) and [CodePointSet] to
+/// Uses `JsRegexGrammarDefinition` (PetitParser) and [CodePointSet] to
 /// guarantee duplicate-free, `PatternValidator`-clean `pattern(...)` output,
 /// properly expands `\d`/`\D`/`\w`/`\W`/`\s`/`\S` inside character classes,
 /// respects `/s` (`dotAll`) for `.`, and emits warnings on unsupported features
 /// (anchors, lookbehind, backreferences, `\p{...}`).
+@internal
 GrammarExpr parseJsRegex(
   String source, {
   String flags = '',

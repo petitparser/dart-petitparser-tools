@@ -4,11 +4,16 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
+import 'package:meta/meta.dart';
+
 import '../static_analysis/static_analysis.dart';
 
 /// Cooperative/preemptive cancellation signal propagated from JSON-RPC
 /// `$/cancelRequest` to [CancelableWorkerPool].
 final class CancellationToken {
+  /// Creates an active, uncancelled [CancellationToken].
+  CancellationToken();
+
   final Completer<String> _completer = Completer<String>();
 
   /// Whether [cancel] has been invoked.
@@ -31,8 +36,10 @@ final class CancellationToken {
 
 /// Thrown when a worker job is cancelled via [CancellationToken].
 final class WorkerCancelledException implements Exception {
+  /// Creates a [WorkerCancelledException] with an optional [message].
   const WorkerCancelledException([this.message = 'Worker job cancelled']);
 
+  /// Reason the worker job was cancelled.
   final String message;
 
   @override
@@ -42,8 +49,10 @@ final class WorkerCancelledException implements Exception {
 /// Thrown when a worker job exceeds its wall-clock timeout and its isolate is
 /// killed.
 final class WorkerTimeoutException implements Exception {
+  /// Creates a [WorkerTimeoutException] for [timeout].
   const WorkerTimeoutException(this.timeout);
 
+  /// Elapsed wall-clock timeout that triggered worker termination.
   final Duration timeout;
 
   @override
@@ -56,8 +65,11 @@ final class WorkerTimeoutException implements Exception {
 /// **immediately killed and respawned** on `$/cancelRequest` or wall-clock
 /// timeout without blocking the main JSON-RPC / MCP isolate.
 final class CancelableWorkerPool {
+  /// Creates a [CancelableWorkerPool] with an optional [defaultTimeout].
   CancelableWorkerPool({this.defaultTimeout = const Duration(seconds: 10)});
 
+  /// Default wall-clock execution timeout applied when a job does not specify
+  /// one explicitly.
   final Duration defaultTimeout;
 
   Isolate? _isolate;
@@ -72,6 +84,7 @@ final class CancelableWorkerPool {
 
   /// Number of worker isolates spawned over this pool's lifetime (useful for
   /// verifying warm reuse and kill-and-respawn behavior in tests).
+  @visibleForTesting
   int get spawnCount => _spawnCount;
 
   /// Runs a Static Mode pass on [grammar] inside the worker isolate.

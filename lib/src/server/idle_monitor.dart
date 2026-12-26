@@ -20,17 +20,11 @@ final class IdleMonitor {
   bool _hasActiveEditor = false;
   bool _disposed = false;
 
-  /// Number of currently executing RPC/MCP requests.
-  int get inFlightRequests => _inFlightRequests;
-
   /// Number of open PetitParser Webviews reported by the IDE client.
   int get activeViews => _activeViews;
 
   /// Whether the IDE client reports an active PetitParser `.dart` editor.
   bool get hasActiveEditor => _hasActiveEditor;
-
-  /// Whether the idle countdown is currently armed.
-  bool get isTimerArmed => _timer?.isActive ?? false;
 
   /// Resets the idle countdown (called on every incoming message).
   void touch() {

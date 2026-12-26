@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser_tools/petitparser_tools.dart';
+import 'package:petitparser_tools/src/cli/cli_runner.dart'
+    show runPetitParserToolsWithOverrides;
 import 'package:petitparser_tools/src/cli/options_patcher.dart';
 import 'package:petitparser_tools/src/cli/pub_dev_client.dart';
 import 'package:test/test.dart';
@@ -354,7 +356,7 @@ plugins:
       // 1. Choose option 1 (recommended preset).
       final answers1 = ['1'].iterator;
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: StringBuffer()),
           readLine: () => answers1.moveNext() ? answers1.current : null,
@@ -366,7 +368,7 @@ plugins:
       // 2. Choose option 3 (toggle #1 avoid_dynamic_parser_type off, and duplicate_parser on).
       final answers2 = ['3', '1, duplicate_parser'].iterator;
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: StringBuffer()),
           readLine: () => answers2.moveNext() ? answers2.current : null,
@@ -379,7 +381,7 @@ plugins:
       // 3. Choose option 4 (custom severity).
       final answers3 = ['4', 'left_recursion=error'].iterator;
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: StringBuffer()),
           readLine: () => answers3.moveNext() ? answers3.current : null,
@@ -392,7 +394,7 @@ plugins:
       // toggling again resets it back to default (removed).
       final answersWarnOff = ['3', 'unused_parser'].iterator;
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: StringBuffer()),
           readLine: () =>
@@ -404,7 +406,7 @@ plugins:
 
       final answersWarnOn = ['3', 'unused_parser'].iterator;
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: StringBuffer()),
           readLine: () =>
@@ -419,7 +421,7 @@ plugins:
       final answers4 = ['6'].iterator;
       final cancelOut = StringBuffer();
       check(
-        await runPetitParserTools(
+        await runPetitParserToolsWithOverrides(
           ['configure', '--path', tempDir.path],
           output: CliOutput(out: cancelOut, err: StringBuffer()),
           readLine: () => answers4.moveNext() ? answers4.current : null,
@@ -459,7 +461,7 @@ plugins:
       final err = StringBuffer();
 
       // Dry-run prints diff without mutating file.
-      final dryCode = await runPetitParserTools(
+      final dryCode = await runPetitParserToolsWithOverrides(
         ['upgrade', '--dry-run', '--path', tempDir.path],
         output: CliOutput(out: out, err: err),
         latestReleaseFetcher: (pkg, {includePrerelease = false}) async =>
@@ -476,7 +478,7 @@ plugins:
 
       // Actual upgrade writes updated constraint and keeps diagnostics.
       final out2 = StringBuffer();
-      final code = await runPetitParserTools(
+      final code = await runPetitParserToolsWithOverrides(
         ['upgrade', '--path', tempDir.path],
         output: CliOutput(out: out2, err: err),
         latestReleaseFetcher: (pkg, {includePrerelease = false}) async =>
@@ -517,7 +519,7 @@ plugins:
 
         // Simulated pub.dev 404 returns exit code 1 with actionable message.
         final err404 = StringBuffer();
-        final failCode = await runPetitParserTools(
+        final failCode = await runPetitParserToolsWithOverrides(
           ['upgrade', '--path', tempDir.path],
           output: CliOutput(out: StringBuffer(), err: err404),
           latestReleaseFetcher: (pkg, {includePrerelease = false}) async =>

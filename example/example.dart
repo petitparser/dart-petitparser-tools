@@ -19,7 +19,6 @@
 library;
 
 import 'package:petitparser/petitparser.dart';
-import 'package:petitparser/reflection.dart';
 import 'package:petitparser_tools/petitparser_tools.dart';
 
 void main() {
@@ -29,21 +28,6 @@ void main() {
   ).flatten(message: 'identifier expected');
 
   final origins = ParserOriginMap();
-  final issues = GraphCorrectnessLinter.lintAnalyzer(
-    Analyzer(identifier),
-    origins: origins,
-  );
-  print('Correctness warnings: ${issues.length}');
-
-  final railroad = RailroadSvgRenderer.renderParser(
-    identifier,
-    origins: origins,
-  );
-  print(
-    'Railroad SVG: ${railroad.width.round()}x${railroad.height.round()} '
-    '(${railroad.svg.length} bytes)',
-  );
-
   final standalone = EvaluatedStandaloneParser(
     name: 'identifier',
     filePath: 'example/example.dart',
@@ -57,6 +41,23 @@ void main() {
     unresolvedUserSettables: const [],
     skippedActionKinds: const {},
   );
+  final evaluation = SymbolicEvaluationResult(
+    grammars: const [],
+    standaloneParsers: [standalone],
+    origins: origins,
+  );
+  final issues = GraphCorrectnessLinter.lint(evaluation);
+  print('Correctness warnings: ${issues.length}');
+
+  final railroad = RailroadSvgRenderer.renderParser(
+    identifier,
+    origins: origins,
+  );
+  print(
+    'Railroad SVG: ${railroad.width.round()}x${railroad.height.round()} '
+    '(${railroad.svg.length} bytes)',
+  );
+
   final result = StaticRunner.runStandalone(
     standalone,
     'hello42',

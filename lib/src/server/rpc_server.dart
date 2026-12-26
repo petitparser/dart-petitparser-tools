@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:json_rpc_2/json_rpc_2.dart' as rpc;
+import 'package:meta/meta.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import 'ide_service.dart';
@@ -26,6 +27,7 @@ const int rpcInvalidParamsErrorCode = -32602;
 /// visualization and cancelable Static / Live runner
 /// endpoints over a [StreamChannel<String>].
 final class PetitParserRpcServer {
+  /// Creates a [PetitParserRpcServer] bound to [channel].
   PetitParserRpcServer(
     StreamChannel<String> channel, {
     PetitParserIdeService? service,
@@ -57,10 +59,8 @@ final class PetitParserRpcServer {
   bool _closed = false;
   bool _shutdownByIdle = false;
 
-  /// Idle monitor tracking active views, editors, and in-flight requests.
-  IdleMonitor get idleMonitor => _idleMonitor;
-
   /// Whether the server was closed due to idle timeout.
+  @visibleForTesting
   bool get shutdownByIdle => _shutdownByIdle;
 
   /// Whether the server has been closed.

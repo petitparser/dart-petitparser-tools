@@ -8,7 +8,7 @@ import 'symbolic_evaluator.dart';
 /// Converts a pure-Dart [CompiledGrammar] into a [SymbolicEvaluationResult]
 /// so existing `petitparser_tools` static engines (`GraphCorrectnessLinter`,
 /// `RuleAnalysis`, `DependencyGraphModel`, `RailroadSvgRenderer`, and
-/// `StaticRunEngine`) can inspect imported grammars directly.
+/// `StaticRunner`) can inspect imported grammars directly.
 SymbolicEvaluationResult compileGrammarToEvaluatedGrammar(
   CompiledGrammar compiled,
 ) {
@@ -19,7 +19,7 @@ SymbolicEvaluationResult compileGrammarToEvaluatedGrammar(
     for (final rule in model.rules) rule.name: rule,
   };
 
-  final evaluatedRules = <RuleKey, LabeledParser<dynamic>>{};
+  final evaluatedRules = <RuleKey, LabeledParser<Object?>>{};
   final declaredKeys = <RuleKey>{};
   RuleKey? startRuleKey;
 
@@ -39,11 +39,7 @@ SymbolicEvaluationResult compileGrammarToEvaluatedGrammar(
     );
     evaluatedRules[key] = wrapper;
     declaredKeys.add(key);
-    origins.labeledRules[key] = wrapper;
-    origins.ruleWrappers.add(wrapper);
-    origins.ruleKeyForWrapper[wrapper] = key;
-    origins.ruleDefinitions[key] = span;
-    origins.nodeOrigins[wrapper] = span;
+    origins.registerRuleWrapper(key, wrapper, span);
     if (ruleName == compiled.startRule) {
       startRuleKey = key;
     }

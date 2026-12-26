@@ -1,8 +1,10 @@
 import 'package:analyzer/dart/ast/syntactic_entity.dart';
+import 'package:meta/meta.dart';
 import 'package:petitparser/petitparser.dart';
 
 /// Exact UTF-16 source span in a Dart file.
 final class AstSpan {
+  /// Creates an [AstSpan] at [offset] of [length] in [filePath].
   const AstSpan({
     required this.filePath,
     required this.offset,
@@ -53,6 +55,7 @@ final class AstSpan {
 
 /// Stable identifier for a parser rule or standalone parser declaration.
 final class RuleKey {
+  /// Creates a [RuleKey] identifying a parser rule or declaration.
   const RuleKey({required this.name, this.enclosingName, this.filePath});
 
   /// Method or variable name of the rule.
@@ -93,27 +96,36 @@ final class RuleKey {
 /// `resolve()` mutations, and `.copy()` clones from overwriting or dropping
 /// source spans.
 final class ParserOriginMap {
+  /// Creates an empty [ParserOriginMap].
+  ParserOriginMap();
+
   /// Span of the Dart expression that constructed a [Parser] node.
-  final Map<Parser<dynamic>, AstSpan> nodeOrigins = Map.identity();
+  @internal
+  final Map<Parser<Object?>, AstSpan> nodeOrigins = Map.identity();
 
   /// Span of each parser method's or variable's declaring name.
+  @internal
   final Map<RuleKey, AstSpan> ruleDefinitions = {};
 
   /// Canonical [LabeledParser] wrapper for each evaluated parser rule.
-  final Map<RuleKey, LabeledParser<dynamic>> labeledRules = {};
+  @internal
+  final Map<RuleKey, LabeledParser<Object?>> labeledRules = {};
 
   /// Identity set of evaluator-created parser boundary wrappers.
   ///
   /// Tracking boundary wrappers by exact identity guarantees that user-written
   /// `.labeled('foo')` calls inside another parser can never hijack rule
   /// attribution.
-  final Set<LabeledParser<dynamic>> ruleWrappers = Set.identity();
+  @internal
+  final Set<LabeledParser<Object?>> ruleWrappers = Set.identity();
 
   /// Reverse lookup from evaluator-created [LabeledParser] wrapper to its
   /// [RuleKey].
-  final Map<LabeledParser<dynamic>, RuleKey> ruleKeyForWrapper = Map.identity();
+  @internal
+  final Map<LabeledParser<Object?>, RuleKey> ruleKeyForWrapper = Map.identity();
 
   /// Every `refN(...)` call-site span referencing each [RuleKey].
+  @internal
   final Map<RuleKey, List<AstSpan>> refCallSites = {};
 
   /// Parent→child edge spans keyed by `(parent identity, childIndex)`.
@@ -121,75 +133,81 @@ final class ParserOriginMap {
   /// For example, records the exact AST argument span of each `ChoiceParser`
   /// branch or `LimitedRepeatingParser` limit argument even when the child
   /// parser object itself is shared across multiple sites.
-  final Map<Parser<dynamic>, Map<int, AstSpan>> childOrigins = Map.identity();
+  @internal
+  final Map<Parser<Object?>, Map<int, AstSpan>> childOrigins = Map.identity();
 
   /// Declaration/call-site spans for user-written `undefined()` / `.settable()`
   /// [SettableParser]s.
-  final Map<SettableParser<dynamic>, AstSpan> settableOrigins = Map.identity();
+  @internal
+  final Map<SettableParser<Object?>, AstSpan> settableOrigins = Map.identity();
 
   /// Call-site spans for user-written [ResolvableParser]s (`undefined()`,
   /// `.settable()`, or standalone `refN(...)`).
-  final Map<ResolvableParser<dynamic>, AstSpan> resolvableOrigins =
+  @internal
+  final Map<ResolvableParser<Object?>, AstSpan> resolvableOrigins =
       Map.identity();
 
   /// Evaluator-synthesized adapter parsers (such as internal `.cast<String>()`
   /// or `.castList<Object?>()` wrappers) that were not explicitly written in
   /// user Dart code and should be excluded from diagnostics like
   /// `unused_result`.
-  final Set<Parser<dynamic>> syntheticNodes = Set.identity();
+  @internal
+  final Set<Parser<Object?>> syntheticNodes = Set.identity();
 
   /// Parsers constructed with an explicit non-`null` `message:` argument in
   /// source code, including dynamic expressions that constant evaluation cannot
   /// fold to a `String`.
-  final Set<Parser<dynamic>> customMessageNodes = Set.identity();
+  @internal
+  final Set<Parser<Object?>> customMessageNodes = Set.identity();
 
   /// Parser nodes resolved from a formal parameter or pattern variable (for
   /// example, inside a parametrized helper `Parser<T> tok(Parser<T> p)`).
-  final Set<Parser<dynamic>> parameterDerivedNodes = Set.identity();
+  @internal
+  final Set<Parser<Object?>> parameterDerivedNodes = Set.identity();
 
   /// Marks [parser] as an evaluator-synthesized adapter node.
-  T markSynthetic<T extends Parser<dynamic>>(T parser) {
+  T markSynthetic<T extends Parser<Object?>>(T parser) {
     syntheticNodes.add(parser);
     return parser;
   }
 
   /// Returns `true` if [parser] was synthesized internally by the evaluator.
-  bool isSynthetic(Parser<dynamic> parser) => syntheticNodes.contains(parser);
+  bool isSynthetic(Parser<Object?> parser) => syntheticNodes.contains(parser);
 
   /// Records that [parser] had an explicit non-`null` `message:` argument.
-  void markCustomMessage(Parser<dynamic> parser) {
+  void markCustomMessage(Parser<Object?> parser) {
     customMessageNodes.add(parser);
   }
 
   /// Returns `true` if [parser] had an explicit non-`null` `message:` argument.
-  bool hasCustomMessage(Parser<dynamic> parser) =>
+  bool hasCustomMessage(Parser<Object?> parser) =>
       customMessageNodes.contains(parser);
 
   /// Records that [parser] was received via a formal parameter or pattern
   /// variable.
-  void markParameterDerived(Parser<dynamic> parser) {
+  void markParameterDerived(Parser<Object?> parser) {
     parameterDerivedNodes.add(parser);
   }
 
   /// Returns `true` if [parser] originated from a formal parameter or pattern
   /// variable.
-  bool isParameterDerived(Parser<dynamic> parser) =>
+  bool isParameterDerived(Parser<Object?> parser) =>
       parameterDerivedNodes.contains(parser);
 
   /// Records the construction span for [parser].
-  void recordNode(Parser<dynamic> parser, AstSpan span) {
+  void recordNode(Parser<Object?> parser, AstSpan span) {
     nodeOrigins[parser] = span;
   }
 
   /// Records the span of child [index] inside [parent].
-  void recordChild(Parser<dynamic> parent, int index, AstSpan span) {
+  void recordChild(Parser<Object?> parent, int index, AstSpan span) {
     (childOrigins[parent] ??= {})[index] = span;
   }
 
   /// Copies recorded child spans from [source] onto [target] (used when
   /// PetitParser combinators like `or` / `seq` / `then` flatten a list parser
   /// into a new instance).
-  void copyChildren(Parser<dynamic> source, Parser<dynamic> target) {
+  void copyChildren(Parser<Object?> source, Parser<Object?> target) {
     final sourceMap = childOrigins[source];
     if (sourceMap == null) return;
     final targetMap = childOrigins[target] ??= {};
@@ -199,7 +217,7 @@ final class ParserOriginMap {
   /// Registers an evaluator-owned [LabeledParser] boundary wrapper for [key].
   void registerRuleWrapper(
     RuleKey key,
-    LabeledParser<dynamic> wrapper,
+    LabeledParser<Object?> wrapper,
     AstSpan definitionSpan,
   ) {
     ruleDefinitions[key] = definitionSpan;
@@ -216,21 +234,21 @@ final class ParserOriginMap {
 
   /// Returns `true` if [parser] is an evaluator-created parser boundary
   /// wrapper (and NOT a user-written `.labeled(...)` call).
-  bool isRuleWrapper(Parser<dynamic> parser) =>
+  bool isRuleWrapper(Parser<Object?> parser) =>
       parser is LabeledParser && ruleWrappers.contains(parser);
 
-  /// Returns the [RuleKey] for [wrapper] if it is an evaluator-created
+  /// Returns the [RuleKey] for [parser] if it is an evaluator-created
   /// parser wrapper, or `null` otherwise.
-  RuleKey? ruleKeyOf(Parser<dynamic> parser) =>
+  RuleKey? ruleKeyOf(Parser<Object?> parser) =>
       parser is LabeledParser ? ruleKeyForWrapper[parser] : null;
 
   /// Unwraps any evaluator-created [ruleWrappers] around [parser] (guarding
   /// against direct cycles) so structural checks like `shadowed_choice` and
   /// `repeated_choice` see through `ref0(rule)` wrappers just like runtime
   /// `GrammarDefinition.build()`.
-  Parser<dynamic> unwrapRuleWrappers(Parser<dynamic> parser) {
+  Parser<Object?> unwrapRuleWrappers(Parser<Object?> parser) {
     var current = parser;
-    final visited = Set<Parser<dynamic>>.identity();
+    final visited = Set<Parser<Object?>>.identity();
     while (current is LabelParser &&
         ruleWrappers.contains(current) &&
         visited.add(current)) {
@@ -240,7 +258,7 @@ final class ParserOriginMap {
   }
 
   /// Returns the best available [AstSpan] for [parser].
-  AstSpan? spanFor(Parser<dynamic> parser) {
+  AstSpan? spanFor(Parser<Object?> parser) {
     if (parser is SettableParser) {
       final settable = settableOrigins[parser];
       if (settable != null) return settable;
@@ -256,11 +274,11 @@ final class ParserOriginMap {
   /// (for example inside `ExpressionBuilder.build()`), performs a bounded
   /// breadth-first search through its unattributed children to locate the
   /// nearest user-authored [AstSpan].
-  AstSpan? findSpanOrDescendant(Parser<dynamic> parser) {
+  AstSpan? findSpanOrDescendant(Parser<Object?> parser) {
     final direct = spanFor(parser);
     if (direct != null) return direct;
-    final visited = Set<Parser<dynamic>>.identity()..add(parser);
-    final queue = <Parser<dynamic>>[...parser.children];
+    final visited = Set<Parser<Object?>>.identity()..add(parser);
+    final queue = <Parser<Object?>>[...parser.children];
     for (var i = 0; i < queue.length && i < 64; i++) {
       final current = queue[i];
       if (!visited.add(current)) continue;
@@ -276,7 +294,7 @@ final class ParserOriginMap {
   /// the child's own origin span (or nearest descendant span for synthesized
   /// nodes like `ExpressionBuilder` wrappers) and finally [parent]'s origin
   /// span.
-  AstSpan? childSpanFor(Parser<dynamic> parent, int index) {
+  AstSpan? childSpanFor(Parser<Object?> parent, int index) {
     final edge = childOrigins[parent]?[index];
     if (edge != null) return edge;
     if (index >= 0 && index < parent.children.length) {
@@ -292,6 +310,7 @@ final class ParserOriginMap {
   /// Dart's `Isolate` message transfer preserves object identity (`identical`)
   /// across the copied graph, but `Map.identity()` and `Set.identity()` retain
   /// stale bucket indices from the sending isolate's identity hash codes.
+  @internal
   void rehashAfterIsolateTransfer() {
     _rehashMap(nodeOrigins);
     _rehashSet(ruleWrappers);

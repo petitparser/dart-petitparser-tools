@@ -46,11 +46,6 @@ final class UnitGraphCache {
   bool _duplicateLintComputed = false;
   bool _overlappingLintComputed = false;
 
-  /// Warning issues indexed by [GraphIssueKind] (plus any lazily computed lint
-  /// kinds already requested).
-  Map<GraphIssueKind, List<GraphIssue>> get issuesByKind =>
-      Map.unmodifiable(_issuesByKind);
-
   /// Returns (computing and caching on first access) the [UnitGraphCache] for
   /// [cacheKeyUnit].
   ///

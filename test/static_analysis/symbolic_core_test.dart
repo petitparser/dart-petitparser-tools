@@ -63,9 +63,24 @@ void main() {
       check(analyzer.isNullable(a)).isFalse;
       check(analyzer.isNullable(b)).isFalse;
 
-      final issues = GraphCorrectnessLinter.lintAnalyzer(
-        analyzer,
+      final evaluation = SymbolicEvaluationResult(
+        grammars: const [],
+        standaloneParsers: [
+          EvaluatedStandaloneParser(
+            name: 'root',
+            filePath: 'test.dart',
+            origin: const AstSpan(filePath: 'test.dart', offset: 0, length: 4),
+            parser: root,
+            skipUnnecessaryResolvable: false,
+            unresolvedUserSettables: const [],
+            skippedActionKinds: const {},
+          ),
+        ],
         origins: ParserOriginMap(),
+      );
+      final issues = GraphCorrectnessLinter.lint(
+        evaluation,
+        standaloneAnalyzers: {evaluation.standaloneParsers.single: analyzer},
       );
       check(issues).isEmpty;
     });
@@ -96,48 +111,6 @@ void main() {
         "Dynamic parser 'customTag' cannot run in Static mode; switch to Live mode",
       );
     });
-
-    test(
-      'characterPredicateSubsumes handles standard and negated predicates',
-      () {
-        final letterP = letter() as SingleCharacterParser;
-        final lowerP = lowercase() as SingleCharacterParser;
-        final charAP = char('a') as SingleCharacterParser;
-        final digitP = digit() as SingleCharacterParser;
-        final wordP = word() as SingleCharacterParser;
-
-        check(
-          GraphCorrectnessLinter.characterPredicateSubsumes(
-            letterP.predicate,
-            charAP.predicate,
-          ),
-        ).isTrue;
-        check(
-          GraphCorrectnessLinter.characterPredicateSubsumes(
-            letterP.predicate,
-            lowerP.predicate,
-          ),
-        ).isTrue;
-        check(
-          GraphCorrectnessLinter.characterPredicateSubsumes(
-            wordP.predicate,
-            digitP.predicate,
-          ),
-        ).isTrue;
-        check(
-          GraphCorrectnessLinter.characterPredicateSubsumes(
-            charAP.predicate,
-            letterP.predicate,
-          ),
-        ).isFalse;
-        check(
-          GraphCorrectnessLinter.characterPredicateSubsumes(
-            digitP.predicate,
-            letterP.predicate,
-          ),
-        ).isFalse;
-      },
-    );
   });
 
   group('SymbolicParserEvaluator, ParserOriginMap & UnitGraphCache', () {

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:analyzer/dart/element/element.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
@@ -10,6 +11,7 @@ import 'workspace_manager.dart';
 /// Resolved static eligibility and build-plan metadata for running a target in
 /// Live Mode without executing any user Dart code upfront.
 final class LiveEligibilityResult {
+  /// Creates a [LiveEligibilityResult].
   const LiveEligibilityResult({
     required this.eligible,
     required this.targetKind,
@@ -89,39 +91,49 @@ final class LiveEligibilityResult {
 
   /// Dart expression evaluated in the generated harness to instantiate the
   /// `GrammarDefinition` or `Parser`.
+  @internal
   final String? instantiationExpression;
 
   /// Whether the target is a `GrammarDefinition` subclass (or custom factory
   /// targeting a grammar).
+  @internal
   final bool isGrammarTarget;
 
   /// Whether the target is an implicit non-`GrammarDefinition` parser class
   /// whose public parser methods/fields can be dispatched via
   /// `_resolveWithLabels`.
+  @internal
   final bool isImplicitClassTarget;
 
   /// Whether the target `GrammarDefinition` overrides `build()` or `buildFrom()`.
+  @internal
   final bool overridesBuild;
 
   /// All public zero-arg parser method names on the target grammar (used to
   /// build a static parser-dispatch switch and label map in the warm runner).
+  @internal
   final List<String> publicRuleNames;
 
   /// All public `Parser` field/getter names on the target grammar that were
   /// promoted to auxiliary parsers (dispatched via `def.buildFrom(def.name)`).
+  @internal
   final List<String> publicFieldRuleNames;
 
   /// Additional Dart `import` directives injected into generated harnesses
   /// (such as the package barrel library when evaluating a custom factory).
+  @internal
   final List<String> extraImports;
 
   /// Resolved rule name to run when targeting a grammar.
+  @internal
   final String? resolvedRuleName;
 
   /// Canonical defining library file path on disk.
+  @internal
   final String? libraryPath;
 
   /// Disk file paths whose content hash invalidates the warm resident runner.
+  @internal
   final List<String> watchedFiles;
 
   /// Serializes the public JSON-RPC contract payload.

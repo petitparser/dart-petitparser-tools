@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import '../grammar/grammar.dart';
@@ -15,6 +16,7 @@ import 'root_resolver.dart';
 import 'vscode_helper.dart';
 
 /// Function signature for fetching the latest release of a package from pub.dev.
+@visibleForTesting
 typedef LatestReleaseFetcher = Future<PubPackageRelease> Function(
   String packageName, {
   bool includePrerelease,
@@ -22,17 +24,26 @@ typedef LatestReleaseFetcher = Future<PubPackageRelease> Function(
 
 /// Output sink abstraction for testable CLI execution.
 final class CliOutput {
+  /// Creates a CLI output sink pair defaulting to [stdout] and [stderr].
   CliOutput({StringSink? out, StringSink? err})
     : out = out ?? stdout,
       err = err ?? stderr;
 
+  /// Standard output sink.
   final StringSink out;
+
+  /// Standard error sink.
   final StringSink err;
 }
 
 /// Runs `petitparser_tools` CLI commands
 /// (`init`, `configure`, `doctor`, `upgrade`, `remove`, `import`).
-Future<int> runPetitParserTools(
+Future<int> runPetitParserTools(List<String> args, {CliOutput? output}) =>
+    runPetitParserToolsWithOverrides(args, output: output);
+
+/// Runs `petitparser_tools` CLI commands with injectable test overrides.
+@visibleForTesting
+Future<int> runPetitParserToolsWithOverrides(
   List<String> args, {
   CliOutput? output,
   String? dartVersionOverride,

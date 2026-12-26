@@ -13,41 +13,86 @@ import 'type_checker.dart';
 
 /// Kind of parser entity discovered in a Dart library or program.
 enum DiscoveredParserKind {
+  /// Concrete or abstract `GrammarDefinition` subclass.
   grammarClass,
+
+  /// `mixin ... on GrammarDefinition` declaration.
   grammarMixin,
+
+  /// Top-level `Parser` variable or getter.
   topLevelVariable,
+
+  /// Top-level function returning a `Parser`.
   topLevelFunction,
+
+  /// Class or mixin `Parser` field or getter.
   classField,
+
+  /// Class or mixin method returning a `Parser`.
   classMethod,
+
+  /// Local `Parser` variable inside a function or method body.
   localVariable,
+
+  /// Inline parser constructed and invoked directly (e.g., `.parse()`).
   inlineInvocation,
+
+  /// Inline `GrammarDefinition.build()` or `buildFrom()` invocation.
   grammarBuildCall,
 }
 
 /// Relationship between two discovered parsers (or an external dependency).
 enum ParserDependencyKind {
+  /// Subclass extends a base `GrammarDefinition`.
   extendsGrammar,
+
+  /// Class mixes in a `GrammarDefinition` mixin.
   mixesInGrammar,
+
+  /// Mixin `on` superclass constraint targeting another grammar.
   mixinConstraint,
+
+  /// Expression instantiates and builds a `GrammarDefinition`.
   instantiatesGrammar,
+
+  /// Parser composes another standalone or helper parser.
   composesParser,
+
+  /// Parser references a rule from another grammar.
   referencesRule,
 }
 
 /// High-level category for a [ParserRecommendation].
 enum RecommendationCategory {
+  /// Grammar correctness hazard (cycles, unreachable branches, unset settables).
   correctness,
+
+  /// Performance optimization opportunity (loop/per-call rebuilds, sharing).
   performance,
+
+  /// Structural or architectural organization suggestion.
   architecture,
+
+  /// Static verification or Live Mode fidelity notice.
   verification,
 }
 
 /// Severity level for a [ParserRecommendation].
-enum RecommendationSeverity { error, warning, info }
+enum RecommendationSeverity {
+  /// Severe issue likely causing runtime failure or infinite recursion.
+  error,
+
+  /// Notable correctness or performance hazard.
+  warning,
+
+  /// Advisory improvement or fidelity note.
+  info,
+}
 
 /// A single discovered parser entity (a `GrammarDefinition`, a `mixin`, a
 /// standalone declaration, or an inline code-instantiated parser).
 final class DiscoveredParser {
+  /// Creates a [DiscoveredParser].
   const DiscoveredParser({
     required this.id,
     required this.name,
@@ -120,6 +165,7 @@ final class DiscoveredParser {
 /// Directed dependency edge between two discovered parsers (or to an unresolved
 /// external library symbol).
 final class ParserDependencyEdge {
+  /// Creates a [ParserDependencyEdge].
   const ParserDependencyEdge({
     required this.fromId,
     required this.kind,
@@ -150,6 +196,7 @@ final class ParserDependencyEdge {
 /// An independent connected component (cluster) of related parsers in a library
 /// or program.
 final class ParserCluster {
+  /// Creates a [ParserCluster].
   const ParserCluster({
     required this.id,
     required this.memberIds,
@@ -158,16 +205,26 @@ final class ParserCluster {
     required this.recommendationCount,
   });
 
+  /// Stable cluster identifier within the discovery report.
   final String id;
+
+  /// IDs of all [DiscoveredParser]s belonging to this connected component.
   final List<String> memberIds;
+
+  /// IDs of entry-point parsers with no incoming internal edges in the cluster.
   final List<String> entryPointIds;
+
+  /// Whether this cluster contains a dependency cycle.
   final bool hasCycles;
+
+  /// Number of recommendations targeting members of this cluster.
   final int recommendationCount;
 }
 
 /// Actionable recommendation targeting a discovered parser (or spanning
 /// multiple parsers, e.g., cross-parser shared sub-parser deduplication).
 final class ParserRecommendation {
+  /// Creates a [ParserRecommendation].
   const ParserRecommendation({
     required this.code,
     required this.category,
@@ -180,20 +237,38 @@ final class ParserRecommendation {
     this.relatedSpans = const [],
   });
 
+  /// Machine-readable recommendation code.
   final String code;
+
+  /// High-level recommendation category.
   final RecommendationCategory category;
+
+  /// Advisory severity level.
   final RecommendationSeverity severity;
+
+  /// Target [DiscoveredParser.id].
   final String parserId;
+
+  /// Human-readable target parser display name.
   final String parserName;
+
+  /// Concise description of the detected issue or opportunity.
   final String message;
+
+  /// Actionable refactoring or mitigation guidance.
   final String suggestion;
+
+  /// Primary Dart source span for this recommendation, if available.
   final AstSpan? span;
+
+  /// Additional related Dart source spans (such as duplicate sub-parser sites).
   final List<AstSpan> relatedSpans;
 }
 
 /// Complete program/library-wide parser discovery, dependency resolution, and
 /// recommendation report.
 final class ParserDiscoveryReport {
+  /// Creates a [ParserDiscoveryReport].
   const ParserDiscoveryReport({
     required this.evaluation,
     required this.parsers,
@@ -225,11 +300,6 @@ final class ParserDiscoveryReport {
 
   /// Prioritized, actionable recommendations across all discovered parsers.
   final List<ParserRecommendation> recommendations;
-
-  /// Lookup map from [DiscoveredParser.id] to [DiscoveredParser].
-  Map<String, DiscoveredParser> get parsersById => {
-    for (final p in parsers) p.id: p,
-  };
 }
 
 /// Discovers all independent and inline-instantiated PetitParser instances

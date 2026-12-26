@@ -596,6 +596,7 @@ final class ExpressionGroupSpec {
 /// Base class for all grammar expression IR nodes.
 @immutable
 sealed class GrammarExpr {
+  /// Base constructor for [GrammarExpr] subtypes.
   const GrammarExpr();
 
   /// Decodes a [GrammarExpr] from its JSON representation.

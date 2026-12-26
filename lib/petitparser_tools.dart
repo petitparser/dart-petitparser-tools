@@ -1,7 +1,7 @@
 /// Static analysis, analyzer plugin, IDE/MCP server, and CLI for PetitParser.
 library;
 
-export 'src/cli/cli_runner.dart';
+export 'src/cli/cli_runner.dart' show CliOutput, runPetitParserTools;
 export 'src/cli/constants.dart';
 export 'src/grammar/grammar.dart';
 export 'src/plugin/plugin.dart' show PetitParserPlugin;

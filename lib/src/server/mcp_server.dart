@@ -16,6 +16,7 @@ import 'worker_isolate.dart';
 /// executing arbitrary user Dart code unless explicitly opted in via
 /// [allowLive] / `--allow-live`).
 final class PetitParserMcpServer extends MCPServer with ToolsSupport {
+  /// Creates a [PetitParserMcpServer] connected to [channel].
   PetitParserMcpServer.fromStreamChannel(
     super.channel, {
     PetitParserIdeService? service,

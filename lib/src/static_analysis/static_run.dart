@@ -12,6 +12,7 @@ import 'symbolic_evaluator.dart';
 
 /// Configuration options for [StaticRunner].
 final class StaticRunConfig {
+  /// Creates a [StaticRunConfig].
   const StaticRunConfig({
     this.maxSteps = 100000,
     this.labeledOnly = true,
@@ -62,6 +63,7 @@ final class StaticRunConfig {
 
 /// A fatal static grammar error that blocks execution in Stage 1.
 final class RunFatalError {
+  /// Creates a [RunFatalError].
   const RunFatalError({
     required this.kind,
     required this.message,
@@ -84,6 +86,7 @@ final class RunFatalError {
 
 /// A single node in the collapsible execution trace tree.
 final class RunTraceNode {
+  /// Creates a [RunTraceNode].
   const RunTraceNode({
     required this.id,
     required this.label,
@@ -100,23 +103,49 @@ final class RunTraceNode {
     this.children = const [],
   });
 
+  /// Unique sequential trace node identifier.
   final int id;
+
+  /// Human-readable rule or combinator label.
   final String label;
+
+  /// Evaluator-owned parser [RuleKey], if [isRule] is `true`.
   final RuleKey? ruleKey;
+
+  /// Whether this node represents an evaluator-owned parser rule.
   final bool isRule;
+
+  /// Inclusive UTF-16 start offset in the input string.
   final int startPosition;
+
+  /// Resulting UTF-16 offset after the activation completed.
   final int endPosition;
+
+  /// Whether the activation succeeded.
   final bool isSuccess;
+
+  /// Inclusive activation duration in microseconds.
   final int durationMicros;
+
+  /// Failure diagnostic message when [isSuccess] is `false`.
   final String? failureMessage;
+
+  /// Truncated matched value preview when [isSuccess] is `true`.
   final String? valuePreview;
+
+  /// Source span of the parser expression, if recorded.
   final AstSpan? originSpan;
+
+  /// Whether this activation was aborted by the step budget.
   final bool aborted;
+
+  /// Nested child activations recorded under this node.
   final List<RunTraceNode> children;
 }
 
 /// A farthest-failure diagnostic candidate with its active parser stack.
 final class RunFailureCandidate {
+  /// Creates a [RunFailureCandidate].
   const RunFailureCandidate({
     required this.position,
     required this.line,
@@ -127,18 +156,32 @@ final class RunFailureCandidate {
     this.originSpan,
   });
 
+  /// UTF-16 input offset where the failure occurred.
   final int position;
+
+  /// 1-based input line number at [position].
   final int line;
+
+  /// 1-based input column number at [position].
   final int column;
+
+  /// Failure diagnostic message emitted by the parser.
   final String message;
+
+  /// Label of the failing leaf or rule parser.
   final String parserLabel;
+
+  /// Active parser rule stack from root to leaf at the failure site.
   final List<String> ruleStack;
+
+  /// Source span of the failing parser expression, if recorded.
   final AstSpan? originSpan;
 }
 
 /// Inclusive profile entry computed without recursive double-counting
 /// (`activeDepth == 0` outer-entry timing).
 final class RunProfileEntry {
+  /// Creates a [RunProfileEntry].
   const RunProfileEntry({
     required this.label,
     required this.invocations,
@@ -149,18 +192,32 @@ final class RunProfileEntry {
     this.originSpan,
   });
 
+  /// Human-readable parser label.
   final String label;
+
+  /// Evaluator-owned [RuleKey], if this entry represents a grammar rule.
   final RuleKey? ruleKey;
+
+  /// Total number of times the parser was entered.
   final int invocations;
+
+  /// Number of invocations that succeeded.
   final int successes;
+
+  /// Number of invocations that failed.
   final int failures;
+
+  /// Total outer-entry inclusive time in microseconds.
   final int inclusiveMicros;
+
+  /// Source span of the profiled parser, if recorded.
   final AstSpan? originSpan;
 }
 
 /// Per-parser backtracking hotspot measuring redundant re-parses at the same
 /// input offset (`visitsAtOffset > 1`).
 final class RunBacktrackHotspot {
+  /// Creates a [RunBacktrackHotspot].
   const RunBacktrackHotspot({
     required this.label,
     required this.redundantVisits,
@@ -171,17 +228,31 @@ final class RunBacktrackHotspot {
     this.originSpan,
   });
 
+  /// Human-readable parser label.
   final String label;
+
+  /// Evaluator-owned [RuleKey], if this hotspot represents a grammar rule.
   final RuleKey? ruleKey;
+
+  /// Sum of excess re-visits across all input offsets (`visits - 1`).
   final int redundantVisits;
+
+  /// Peak visit count observed at a single input offset.
   final int maxVisitsAtSingleOffset;
+
+  /// Input offset at which [maxVisitsAtSingleOffset] occurred.
   final int worstOffset;
+
+  /// Total invocations of this parser across the entire run.
   final int totalInvocations;
+
+  /// Source span of the hotspot parser, if recorded.
   final AstSpan? originSpan;
 }
 
 /// Coalesced contiguous input span with identical backtrack heatmap intensity.
 final class RunHeatmapRun {
+  /// Creates a [RunHeatmapRun].
   const RunHeatmapRun({
     required this.start,
     required this.end,
@@ -204,6 +275,7 @@ final class RunHeatmapRun {
 
 /// A single point on the cursor progress timeline.
 final class RunProgressPoint {
+  /// Creates a [RunProgressPoint].
   const RunProgressPoint({
     required this.step,
     required this.position,
@@ -212,22 +284,50 @@ final class RunProgressPoint {
     this.depth = 0,
   });
 
+  /// Zero-based tracked event step index.
   final int step;
+
+  /// Input cursor position at [step].
   final int position;
+
+  /// Whether the event at [step] succeeded.
   final bool isSuccess;
+
+  /// Label of the active rule or parser at [step].
   final String ruleLabel;
+
+  /// Call-stack nesting depth at [step].
   final int depth;
 }
 
 /// Phase of a chronological time-travel debugger step event.
-enum RunDebugStepPhase { enter, exit }
+enum RunDebugStepPhase {
+  /// Parser activation entry event.
+  enter,
+
+  /// Parser activation exit event.
+  exit,
+}
 
 /// Outcome of a chronological time-travel debugger step event.
-enum RunDebugStepOutcome { pending, success, failure, aborted }
+enum RunDebugStepOutcome {
+  /// Activation entered and not yet exited.
+  pending,
+
+  /// Activation completed with a match.
+  success,
+
+  /// Activation failed to match.
+  failure,
+
+  /// Activation was aborted by the step budget.
+  aborted,
+}
 
 /// A single chronological activation event recorded for the Level 1 time-travel
 /// parser debugger.
 final class RunDebugStep {
+  /// Creates a [RunDebugStep].
   const RunDebugStep({
     required this.index,
     required this.step,
@@ -310,6 +410,7 @@ final class RunDebugStep {
 
 /// A language-affecting or non-executable construct encountered in Static mode.
 final class RunStaticLimitation {
+  /// Creates a [RunStaticLimitation].
   const RunStaticLimitation({
     required this.kind,
     required this.label,
@@ -333,6 +434,7 @@ final class RunStaticLimitation {
 /// Full six-view result produced by a single fused pass of
 /// [StaticRunner].
 final class StaticRunResult {
+  /// Creates a [StaticRunResult].
   const StaticRunResult({
     required this.targetLabel,
     required this.inputLength,
@@ -370,39 +472,108 @@ final class StaticRunResult {
     this.durationMicros,
   });
 
+  /// Human-readable name of the executed grammar rule or standalone parser.
   final String targetLabel;
+
+  /// Length of the parsed input string in UTF-16 code units.
   final int inputLength;
+
+  /// Whether parsing succeeded.
   final bool isSuccess;
+
+  /// Whether parsing succeeded and consumed the entire input string.
   final bool isFullMatch;
+
+  /// Final input offset reached by a successful parse (`0` on failure).
   final int matchedPosition;
+
+  /// Unconsumed trailing characters after [matchedPosition].
   final int trailingLength;
+
+  /// Truncated string representation of the matched value, if [isSuccess].
   final String? valuePreview;
+
+  /// Runtime type name of the matched value, if [isSuccess].
   final String? valueType;
+
+  /// Structured tree representation of the matched value, if [isSuccess].
   final Map<String, Object?>? valueTree;
+
+  /// Failure diagnostic message when [isSuccess] is `false`.
   final String? failureMessage;
+
+  /// UTF-16 offset where parsing failed when [isSuccess] is `false`.
   final int? failurePosition;
+
+  /// 1-based line number of [failurePosition].
   final int? failureLine;
+
+  /// 1-based column number of [failurePosition].
   final int? failureColumn;
+
+  /// Whether execution stopped early because [StaticRunConfig.maxSteps] was hit.
   final bool abortedByStepBudget;
+
+  /// Total parser activations counted during the instrumented pass.
   final int totalSteps;
+
+  /// Whether the run executed against an optimized clone of the parser graph.
   final bool optimized;
+
+  /// Whether trace/profile/backtrack focused on evaluator-owned labeled rules.
   final bool labeledOnly;
+
+  /// Whether the target parser contained any labeled rules.
   final bool hasLabeledParsers;
+
+  /// Whether any reachable node was an [OpaqueParser].
   final bool hasOpaque;
+
+  /// Runtime action kinds skipped during static evaluation (`.map`, `.where`,
+  /// `.callCC`, `.optionalWith`, `opaque`).
   final Set<String> skippedActionKinds;
+
+  /// Reachable language-affecting or custom constructs limiting Static mode.
   final List<RunStaticLimitation> staticLimitations;
+
+  /// Fatal static errors (such as left recursion or nullable repeaters) that
+  /// blocked execution.
   final List<RunFatalError> fatalErrors;
+
+  /// Clean uninstrumented parse duration in microseconds, if measured.
   final int? durationMicros;
+
+  /// Root nodes of the collapsible execution trace tree.
   final List<RunTraceNode> trace;
+
+  /// Whether [trace] was capped at [StaticRunConfig.maxTraceNodes].
   final bool traceTruncated;
+
+  /// Deepest input offset reached by any leaf failure during the parse.
   final int? farthestFailurePosition;
+
+  /// Deduplicated failure candidates recorded at [farthestFailurePosition].
   final List<RunFailureCandidate> diagnose;
+
+  /// Inclusive parser timing and invocation counts.
   final List<RunProfileEntry> profile;
+
+  /// Parsers exhibiting redundant re-parses at the same input offsets.
   final List<RunBacktrackHotspot> backtrackHotspots;
+
+  /// Coalesced input heatmap runs highlighting backtracking density.
   final List<RunHeatmapRun> heatmap;
+
+  /// Extrema-preserving cursor progress points over the execution timeline.
   final List<RunProgressPoint> progress;
+
+  /// Rendered SVG timeline chart of [progress].
   final String progressSvg;
+
+  /// Chronological activation events for the Level 1 time-travel debugger.
   final List<RunDebugStep> debugSteps;
+
+  /// Whether [debugSteps] was capped at [StaticRunConfig.maxDebugSteps].
   final bool debugStepsTruncated;
 
   /// Reconstructs the active parser rule stack at [stepIndex] by walking
@@ -469,16 +640,37 @@ final class CompiledStaticRun {
     required this._sessionSlot,
   });
 
+  /// Human-readable label for the compiled parser or rule target.
   final String targetLabel;
-  final Parser<dynamic> cleanTarget;
-  final Parser<dynamic> instrumentedTarget;
+
+  /// Uninstrumented target parser used for clean Stage 3 timing measurements.
+  final Parser<Object?> cleanTarget;
+
+  /// Single-pass `callCC`-instrumented parser used for Stage 2 trace/debug runs.
+  final Parser<Object?> instrumentedTarget;
+
+  /// Origin map attributing parser nodes back to Dart source spans.
   final ParserOriginMap origins;
+
+  /// Whether trace/profile/backtrack focus on evaluator-owned labeled rules.
   final bool labeledOnly;
+
+  /// Whether the compiled target contains any labeled rules.
   final bool hasLabeledParsers;
+
+  /// Whether [cleanTarget] was compiled from an optimized clone of the graph.
   final bool optimized;
+
+  /// Whether any reachable node is an [OpaqueParser].
   final bool hasOpaque;
+
+  /// Runtime action kinds skipped during static evaluation.
   final Set<String> skippedActionKinds;
+
+  /// Reachable language-affecting or custom constructs limiting Static mode.
   final List<RunStaticLimitation> staticLimitations;
+
+  /// Fatal static errors blocking execution in Stage 1.
   final List<RunFatalError> fatalErrors;
   final List<_NodeMeta> _metaById;
   final _SessionSlot _sessionSlot;
@@ -792,7 +984,7 @@ abstract final class StaticRunner {
   /// Compiles a reusable [CompiledStaticRun] directly from any [Parser]
   /// root (performing Stage 1 static fatal-lint checks upfront).
   static CompiledStaticRun compileParser(
-    Parser<dynamic> root, {
+    Parser<Object?> root, {
     String targetLabel = 'parser',
     ParserOriginMap? origins,
     Set<String> skippedActionKinds = const {},

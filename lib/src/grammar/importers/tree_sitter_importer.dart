@@ -522,7 +522,7 @@ final class _CallOp {
 final Parser<Object?> _treeSitterJsParser = TreeSitterJsGrammarDefinition()
     .build();
 
-/// Imports a Tree-sitter `grammar.js` file using [TreeSitterJsGrammarDefinition]
+/// Imports a Tree-sitter `grammar.js` file using `TreeSitterJsGrammarDefinition`
 /// and a pure-Dart bounded static evaluator (zero Node.js required; safe in
 /// untrusted workspaces).
 GrammarModel importTreeSitterGrammar(

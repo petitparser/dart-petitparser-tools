@@ -4,6 +4,7 @@ import 'package:analyzer/source/line_info.dart';
 import 'package:path/path.dart' as p;
 import 'package:petitparser/reflection.dart';
 
+import '../grammar/dart_exporter.dart' show toUpperCamelClassName;
 import '../grammar/grammar.dart' as grammar;
 import '../static_analysis/static_analysis.dart';
 import 'grammar_file_loader.dart';
@@ -39,20 +40,29 @@ final class PetitParserIdeService {
     'importGrammar',
   ];
 
+  /// Creates a [PetitParserIdeService] backed by optional custom pools.
   PetitParserIdeService({
     WorkspaceAnalysisManager? workspace,
     CancelableWorkerPool? workerPool,
     LiveRunnerPool? livePool,
-    LiveDebugHarnessManager? debugHarnessManager,
+    Duration debugHarnessMaxAge = const Duration(hours: 2),
   }) : workspace = workspace ?? WorkspaceAnalysisManager(),
        workerPool = workerPool ?? CancelableWorkerPool(),
        livePool = livePool ?? LiveRunnerPool(),
-       debugHarnessManager = debugHarnessManager ?? LiveDebugHarnessManager();
+       _debugHarnessManager = LiveDebugHarnessManager(
+         staleScriptMaxAge: debugHarnessMaxAge,
+       );
 
+  /// Scoped Dart workspace analyzer and overlay manager.
   final WorkspaceAnalysisManager workspace;
+
+  /// Cancelable background worker isolate pool for Static Mode runs.
   final CancelableWorkerPool workerPool;
+
+  /// Warm resident Dart process pool for opt-in Live Mode runs.
   final LiveRunnerPool livePool;
-  final LiveDebugHarnessManager debugHarnessManager;
+
+  final LiveDebugHarnessManager _debugHarnessManager;
 
   /// Updates an unsaved in-memory buffer overlay.
   Future<Map<String, Object?>> setOverlay({
@@ -580,7 +590,7 @@ final class PetitParserIdeService {
       factoryExpression: factoryExpression,
       factories: factories,
     );
-    final prepared = debugHarnessManager.prepare(
+    final prepared = _debugHarnessManager.prepare(
       eligibility: eligibility,
       input: input,
       grammarName: grammarName,
@@ -593,7 +603,7 @@ final class PetitParserIdeService {
   /// Deletes a generated debug harness script (after its debug session ends)
   /// or all tracked debug scripts when [scriptPath] is omitted.
   Future<Map<String, Object?>> cleanupDebugHarness({String? scriptPath}) async {
-    final removed = debugHarnessManager.cleanup(scriptPath: scriptPath);
+    final removed = _debugHarnessManager.cleanup(scriptPath: scriptPath);
     return {'ok': true, 'removed': removed};
   }
 
@@ -1113,7 +1123,7 @@ final class PetitParserIdeService {
   /// Disposes workspace analysis contexts, worker isolates, warm Live
   /// runners, and ephemeral debug harnesses.
   Future<void> dispose() async {
-    debugHarnessManager.dispose();
+    _debugHarnessManager.dispose();
     await livePool.dispose();
     await workerPool.dispose();
     await workspace.dispose();
@@ -1637,7 +1647,7 @@ final class PetitParserIdeService {
           eliminateLeftRecursion: eliminateLeftRecursion,
         ),
       );
-      final effectiveClassName = grammar.toUpperCamelClassName(
+      final effectiveClassName = toUpperCamelClassName(
         className ?? '${model.name}GrammarDefinition',
       );
       final dartCode = includeDartCode

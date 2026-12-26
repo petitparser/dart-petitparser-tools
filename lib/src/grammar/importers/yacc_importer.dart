@@ -426,7 +426,7 @@ GrammarModel importYaccGrammar(
 ], options: options);
 
 /// Imports one or more Yacc / Bison sources into a [GrammarModel] using
-/// [YaccGrammarDefinition].
+/// `YaccGrammarDefinition`.
 GrammarModel importYaccGrammars(
   List<GrammarImportSource> sources, {
   GrammarImportOptions options = const GrammarImportOptions(),

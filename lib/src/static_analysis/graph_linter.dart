@@ -21,29 +21,64 @@ enum GraphIssueTier {
 /// Classification of Tier 2 graph warnings and lints backed by
 /// `package:petitparser`'s [Analyzer].
 enum GraphIssueKind {
-  // Default-on correctness warnings.
+  /// Direct or indirect left-recursion cycle.
   leftRecursion('left_recursion', GraphIssueTier.warning),
+
+  /// Repeater, separated repeater separator, or `.trim()` over a nullable
+  /// parser.
   nullableRepeater('nullable_repeater', GraphIssueTier.warning),
+
+  /// `undefined()` parser whose `.set(...)` is never called.
   unresolvedSettable('unresolved_settable', GraphIssueTier.warning),
+
+  /// Unresolved `ResolvableParser` / `undefined()` left outside `build()`.
   unnecessaryResolvable('unnecessary_resolvable', GraphIssueTier.warning),
+
+  /// Dead choice branches following a nullable earlier alternative.
   unreachableChoice('unreachable_choice', GraphIssueTier.warning),
+
+  /// Earlier choice branch subsumes a later branch.
   shadowedChoice('shadowed_choice', GraphIssueTier.warning),
+
+  /// Structurally identical branches in the same choice.
   repeatedChoice('repeated_choice', GraphIssueTier.warning),
+
+  /// `lazy(limit)` / `greedy(limit)` where `limit` can match empty input.
   nullableLimit('nullable_limit', GraphIssueTier.warning),
+
+  /// `.and()` or `.not()` over a nullable parser.
   nullableLookahead('nullable_lookahead', GraphIssueTier.warning),
+
+  /// `.optional()` / `.optionalWith(...)` wrapping an already-nullable parser.
   unreachableOptional('unreachable_optional', GraphIssueTier.warning),
+
+  /// Concrete `GrammarDefinition` parser unreachable from `start()`.
   unusedParser('unused_parser', GraphIssueTier.warning),
 
-  // Fast opt-in graph lints.
+  /// `.flatten()` wrapping a direct `String`-producing parser.
   unnecessaryFlatten('unnecessary_flatten', GraphIssueTier.lint),
+
+  /// Nested `ChoiceParser` with compatible `failureJoiner`.
   nestedChoice('nested_choice', GraphIssueTier.lint),
+
+  /// Adjacent single-character choice alternatives mergeable into `anyOf()` /
+  /// `pattern()`.
   unmergedCharacterChoice('unmerged_character_choice', GraphIssueTier.lint),
+
+  /// Flattened sequence of `char`/`string` literals collapsible into
+  /// `string(...)`.
   mergeStringSequence('merge_string_sequence', GraphIssueTier.lint),
+
+  /// Inner transformation result discarded by an outer parser.
   unusedResult('unused_result', GraphIssueTier.lint),
+
+  /// No-op `.skip()` or redundant nested `.trim()`.
   redundantSkipOrTrim('redundant_skip_or_trim', GraphIssueTier.lint),
 
-  // Opt-in lazy/expensive graph lints.
+  /// Structurally identical non-trivial parser subtree built multiple times.
   duplicateParser('duplicate_parser', GraphIssueTier.expensiveLint),
+
+  /// Inline `SequentialParser` choice branches sharing a leading prefix.
   overlappingChoice('overlapping_choice', GraphIssueTier.expensiveLint);
 
   const GraphIssueKind(this.ruleName, this.tier);
@@ -60,9 +95,13 @@ enum GraphIssueKind {
 /// Secondary clickable source location attached to a [GraphIssue] (surfaced as
 /// `DiagnosticMessage` `contextMessages` in `petitparser_tools`).
 final class GraphRelatedLocation {
+  /// Creates a [GraphRelatedLocation] pointing at [span] with [message].
   const GraphRelatedLocation({required this.span, required this.message});
 
+  /// Related Dart source span.
   final AstSpan span;
+
+  /// Context message shown alongside [span].
   final String message;
 
   @override
@@ -77,6 +116,7 @@ final class GraphRelatedLocation {
 
 /// A structured graph-level diagnostic emitted by [GraphCorrectnessLinter].
 final class GraphIssue {
+  /// Creates a [GraphIssue].
   const GraphIssue({
     required this.kind,
     required this.parser,
@@ -428,63 +468,6 @@ abstract final class GraphCorrectnessLinter {
       );
     }
 
-    return _deduplicateIssues(issues);
-  }
-
-  /// Runs all correctness checks (and optionally opt-in lints) on a single
-  /// [Analyzer] graph (useful for direct unit testing).
-  static List<GraphIssue> lintAnalyzer(
-    Analyzer analyzer, {
-    required ParserOriginMap origins,
-    RuleKey? Function(Parser<dynamic>)? owningRuleOf,
-    bool checkUnnecessaryResolvable = false,
-    Set<ResolvableParser<dynamic>> ignoredUnnecessaryResolvables = const {},
-    AstSpan? rootSpan,
-    Iterable<SettableParser<dynamic>> preResolvedUnsetSettables = const [],
-    bool includePerformanceLints = false,
-    bool includeDuplicates = false,
-    bool includeOverlappingChoices = false,
-  }) {
-    final issues = <GraphIssue>[];
-    final ownerFn = owningRuleOf ?? (_) => null;
-    _runChecksOnAnalyzer(
-      analyzer,
-      origins: origins,
-      owningRuleOf: ownerFn,
-      checkUnnecessaryResolvable: checkUnnecessaryResolvable,
-      ignoredUnnecessaryResolvables: ignoredUnnecessaryResolvables,
-      rootSpan: rootSpan,
-      preResolvedUnsetSettables: preResolvedUnsetSettables,
-      reportedParsers: Set<Parser<dynamic>>.identity(),
-      reportedCycles: [],
-      output: issues,
-    );
-    if (includePerformanceLints) {
-      _runPerformanceLintsOnAnalyzer(
-        analyzer,
-        origins: origins,
-        owningRuleOf: ownerFn,
-        visitedParsers: Set<Parser<dynamic>>.identity(),
-        output: issues,
-      );
-    }
-    if (includeDuplicates) {
-      _checkDuplicateParsers(
-        analyzer,
-        origins: origins,
-        owningRuleOf: ownerFn,
-        output: issues,
-      );
-    }
-    if (includeOverlappingChoices) {
-      _checkOverlappingChoicesOnAnalyzer(
-        analyzer,
-        origins: origins,
-        owningRuleOf: ownerFn,
-        visitedParsers: Set<Parser<dynamic>>.identity(),
-        output: issues,
-      );
-    }
     return _deduplicateIssues(issues);
   }
 
@@ -1954,25 +1937,6 @@ abstract final class GraphCorrectnessLinter {
       .replaceAll('\n', r'\n')
       .replaceAll('\r', r'\r')
       .replaceAll('\t', r'\t');
-
-  /// Pure public-API subsumption test over any two UTF-16 [CharacterPredicate]s:
-  /// returns `true` iff every code unit matched by [inner] is also matched by
-  /// [outer].
-  static bool characterPredicateSubsumes(
-    CharacterPredicate outer,
-    CharacterPredicate inner,
-  ) {
-    if (outer.isEqualTo(inner)) return true;
-    // Fast ASCII rejection path (`0x00..0x7F`) catches nearly all non-subsuming
-    // pairs immediately before scanning the full BMP.
-    for (var code = 0; code < 0x80; code++) {
-      if (inner.test(code) && !outer.test(code)) return false;
-    }
-    for (var code = 0x80; code <= 0xffff; code++) {
-      if (inner.test(code) && !outer.test(code)) return false;
-    }
-    return true;
-  }
 
   static List<GraphIssue> _deduplicateIssues(List<GraphIssue> issues) {
     final seenSpans = <(GraphIssueKind, AstSpan)>{};
