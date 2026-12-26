@@ -63,6 +63,7 @@ final class CancelableWorkerPool {
   Isolate? _isolate;
   SendPort? _workerSendPort;
   ReceivePort? _exitPort;
+  Completer<SendPort>? _pendingHandshakeCompleter;
   Future<void> _queueTail = Future<void>.value();
   void Function(Object error)? _activeTerminationHandler;
   final Set<void Function(Object error)> _queuedTerminationHandlers = {};
@@ -215,9 +216,10 @@ final class CancelableWorkerPool {
 
     final replyPort = ReceivePort();
     final resultCompleter = Completer<T>();
+    var finished = false;
 
     void failActive(Object error) {
-      if (!resultCompleter.isCompleted) {
+      if (!finished && !resultCompleter.isCompleted) {
         resultCompleter.completeError(error);
       }
     }
@@ -226,7 +228,7 @@ final class CancelableWorkerPool {
 
     late final StreamSubscription<dynamic> sub;
     sub = replyPort.listen((message) {
-      if (resultCompleter.isCompleted) return;
+      if (finished || resultCompleter.isCompleted) return;
       if (message is _WorkerSuccess) {
         resultCompleter.complete(message.value as T);
       } else if (message is _WorkerFailure) {
@@ -246,7 +248,7 @@ final class CancelableWorkerPool {
     Timer? timer;
     if (timeout > Duration.zero) {
       timer = Timer(timeout, () {
-        if (resultCompleter.isCompleted) return;
+        if (finished || resultCompleter.isCompleted) return;
         _killWorker();
         resultCompleter.completeError(WorkerTimeoutException(timeout));
       });
@@ -255,7 +257,7 @@ final class CancelableWorkerPool {
     if (cancelToken != null) {
       unawaited(
         cancelToken.onCancelled.then((reason) {
-          if (resultCompleter.isCompleted) return;
+          if (finished || resultCompleter.isCompleted) return;
           _killWorker();
           resultCompleter.completeError(WorkerCancelledException(reason));
         }),
@@ -265,6 +267,7 @@ final class CancelableWorkerPool {
     try {
       sendPort.send(_WorkerRequest(job, replyPort.sendPort));
     } catch (e, s) {
+      finished = true;
       if (identical(_activeTerminationHandler, failActive)) {
         _activeTerminationHandler = null;
       }
@@ -277,6 +280,7 @@ final class CancelableWorkerPool {
     try {
       return await resultCompleter.future;
     } finally {
+      finished = true;
       if (identical(_activeTerminationHandler, failActive)) {
         _activeTerminationHandler = null;
       }
@@ -294,18 +298,46 @@ final class CancelableWorkerPool {
 
     final handshakePort = ReceivePort();
     final exitPort = ReceivePort();
-    _exitPort = exitPort;
+    final handshakeCompleter = Completer<SendPort>();
     _spawnCount++;
 
-    final isolate = await Isolate.spawn<SendPort>(
-      _workerEntryPoint,
-      handshakePort.sendPort,
-      onExit: exitPort.sendPort,
-      debugName: 'petitparser_ide_worker_$_spawnCount',
-    );
+    final Isolate isolate;
+    try {
+      isolate = await Isolate.spawn<SendPort>(
+        _workerEntryPoint,
+        handshakePort.sendPort,
+        onExit: exitPort.sendPort,
+        debugName: 'petitparser_ide_worker_$_spawnCount',
+      );
+    } catch (_) {
+      handshakePort.close();
+      exitPort.close();
+      rethrow;
+    }
+
+    if (_disposed) {
+      handshakePort.close();
+      exitPort.close();
+      isolate.kill(priority: Isolate.immediate);
+      throw StateError('CancelableWorkerPool was disposed during spawn.');
+    }
+
     _isolate = isolate;
+    _exitPort = exitPort;
+    _pendingHandshakeCompleter = handshakeCompleter;
+
+    handshakePort.listen((message) {
+      if (!handshakeCompleter.isCompleted && message is SendPort) {
+        handshakeCompleter.complete(message);
+      }
+    });
 
     exitPort.listen((_) {
+      if (!handshakeCompleter.isCompleted) {
+        handshakeCompleter.completeError(
+          StateError('Worker isolate exited before completing handshake.'),
+        );
+      }
       if (identical(_isolate, isolate)) {
         _isolate = null;
         _workerSendPort = null;
@@ -317,9 +349,21 @@ final class CancelableWorkerPool {
       }
     });
 
-    final port = await handshakePort.first as SendPort;
-    handshakePort.close();
+    final SendPort port;
+    try {
+      port = await handshakeCompleter.future;
+    } finally {
+      if (identical(_pendingHandshakeCompleter, handshakeCompleter)) {
+        _pendingHandshakeCompleter = null;
+      }
+      handshakePort.close();
+    }
     if (_disposed || !identical(_isolate, isolate)) {
+      if (identical(_isolate, isolate)) {
+        _isolate = null;
+        _exitPort?.close();
+        _exitPort = null;
+      }
       isolate.kill(priority: Isolate.immediate);
       throw StateError('CancelableWorkerPool was disposed during spawn.');
     }
@@ -333,9 +377,17 @@ final class CancelableWorkerPool {
     _workerSendPort = null;
     _exitPort?.close();
     _exitPort = null;
+    final handshake = _pendingHandshakeCompleter;
+    _pendingHandshakeCompleter = null;
     final handler = _activeTerminationHandler;
     _activeTerminationHandler = null;
     isolate?.kill(priority: Isolate.immediate);
+    if (handshake != null && !handshake.isCompleted) {
+      handshake.completeError(
+        terminationError ??
+            StateError('Worker isolate was terminated before handshake.'),
+      );
+    }
     if (terminationError != null) {
       handler?.call(terminationError);
     }

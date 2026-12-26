@@ -519,6 +519,18 @@ mixin PartMixin on GrammarDefinition {
         }),
       ).throws<ArgumentError>();
 
+      // 2b. Unsendable job closure fails cleanly, and cancelling its token
+      // afterwards does not kill a subsequent healthy worker job.
+      final badPort = ReceivePort();
+      addTearDown(badPort.close);
+      final staleToken = CancellationToken();
+      await check(
+        pool.execute<int>(() => badPort.hashCode, cancelToken: staleToken),
+      ).throws<Object>();
+      staleToken.cancel('late cancel');
+      await Future<void>.delayed(Duration.zero);
+      check(await pool.execute<int>(() => 99)).equals(99);
+
       // 3. Unexpected worker exit fails active job immediately (not timeout).
       await check(
         pool
@@ -537,6 +549,24 @@ mixin PartMixin on GrammarDefinition {
       await pool.dispose();
       await check(blocking.timeout(const Duration(milliseconds: 500)))
           .throws<StateError>();
+
+      // 5. dispose() during cold spawn / handshake rejects cleanly without
+      // hanging or leaking ReceivePorts.
+      for (final delayMs in [0, 2, 10]) {
+        final coldPool = CancelableWorkerPool();
+        final pending = coldPool.execute<int>(() {
+          final sw = Stopwatch()..start();
+          while (sw.elapsedMilliseconds < 500) {}
+          return 7;
+        });
+        final expectError = check(pending.timeout(const Duration(seconds: 2)))
+            .throws<StateError>();
+        if (delayMs > 0) {
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+        }
+        await coldPool.dispose();
+        await expectError;
+      }
     });
   });
 

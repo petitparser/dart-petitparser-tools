@@ -65,6 +65,7 @@ final class LiveRunnerPool {
 
   final Map<String, _WarmRunnerEntry> _runners = {};
   final Map<String, Future<_WarmRunnerEntry>> _starting = {};
+  final CancellationToken _disposeToken = CancellationToken();
   int _harnessSeq = 0;
   bool _disposed = false;
 
@@ -151,20 +152,18 @@ final class LiveRunnerPool {
     } else {
       final inFlight = _starting[startKey];
       if (inFlight != null) {
-        try {
-          final joined = await inFlight;
-          if (!_disposed &&
-              joined.isAlive &&
-              joined.contentHash == contentHash) {
-            entry = joined;
-            reused = true;
-          }
-        } catch (_) {
-          // If the earlier cold-boot failed (e.g. its caller cancelled), fall
-          // through and start a fresh runner unless our own token cancelled.
-          if (cancelToken?.isCancelled ?? false) {
-            throw WorkerCancelledException(cancelToken!.reason ?? 'Cancelled');
-          }
+        final joined = await _awaitInFlightStart(inFlight, cancelToken);
+        if (_disposed) {
+          throw StateError('LiveRunnerPool has been disposed.');
+        }
+        if (cancelToken?.isCancelled ?? false) {
+          throw WorkerCancelledException(cancelToken!.reason ?? 'Cancelled');
+        }
+        if (joined != null &&
+            joined.isAlive &&
+            joined.contentHash == contentHash) {
+          entry = joined;
+          reused = true;
         }
       }
     }
@@ -229,6 +228,7 @@ final class LiveRunnerPool {
         idleTimeout: runnerIdleTimeout,
         startupTimeout: effectiveTimeout,
         cancelToken: cancelToken,
+        disposeToken: _disposeToken,
         onIdleOrExit: (self) {
           if (identical(_runners[targetKey], self)) {
             _runners.remove(targetKey);
@@ -276,24 +276,50 @@ final class LiveRunnerPool {
         warmRunnerReused: reused,
         harnessPath: entry.harnessPath,
       );
-    } on WorkerCancelledException {
-      if (identical(_runners[targetKey], entry)) {
-        _runners.remove(targetKey);
-      }
-      unawaited(entry.dispose(forceKill: true));
-      rethrow;
-    } on WorkerTimeoutException {
-      if (identical(_runners[targetKey], entry)) {
-        _runners.remove(targetKey);
-      }
-      unawaited(entry.dispose(forceKill: true));
-      rethrow;
     } catch (_) {
       if (!entry.isAlive && identical(_runners[targetKey], entry)) {
         _runners.remove(targetKey);
       }
       rethrow;
     }
+  }
+
+  Future<_WarmRunnerEntry?> _awaitInFlightStart(
+    Future<_WarmRunnerEntry> inFlight,
+    CancellationToken? cancelToken,
+  ) {
+    final completer = Completer<_WarmRunnerEntry?>();
+    unawaited(
+      inFlight.then(
+        (joined) {
+          if (!completer.isCompleted) {
+            completer.complete(joined);
+          }
+        },
+        onError: (Object _, StackTrace _) {
+          if (!completer.isCompleted) {
+            completer.complete(null);
+          }
+        },
+      ),
+    );
+    if (cancelToken != null) {
+      unawaited(
+        cancelToken.onCancelled.then((reason) {
+          if (!completer.isCompleted) {
+            completer.completeError(WorkerCancelledException(reason));
+          }
+        }),
+      );
+    }
+    unawaited(
+      _disposeToken.onCancelled.then((reason) {
+        if (!completer.isCompleted) {
+          completer.completeError(StateError(reason));
+        }
+      }),
+    );
+    return completer.future;
   }
 
   /// Stops and disposes all warm resident runners and deletes ephemeral harness
@@ -310,6 +336,7 @@ final class LiveRunnerPool {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _disposeToken.cancel('LiveRunnerPool has been disposed.');
     await disposeAll();
   }
 
@@ -430,6 +457,7 @@ final class _WarmRunnerEntry {
     required Duration idleTimeout,
     required Duration startupTimeout,
     required CancellationToken? cancelToken,
+    required CancellationToken disposeToken,
     required void Function(_WarmRunnerEntry self) onIdleOrExit,
   }) async {
     final process = await Process.start(dartExecutable, [
@@ -524,6 +552,13 @@ final class _WarmRunnerEntry {
         }),
       );
     }
+    unawaited(
+      disposeToken.onCancelled.then((reason) {
+        if (!readyCompleter.isCompleted) {
+          readyCompleter.completeError(StateError(reason));
+        }
+      }),
+    );
     final startTimer = Timer(startupTimeout, () {
       if (!readyCompleter.isCompleted) {
         readyCompleter.completeError(WorkerTimeoutException(startupTimeout));
@@ -548,44 +583,63 @@ final class _WarmRunnerEntry {
     required CancellationToken? cancelToken,
   }) {
     final completer = Completer<Map<String, Object?>>();
+    var dispatched = false;
+
+    // Reject queued (not-yet-dispatched) requests immediately upon cancellation
+    // without touching an active request or killing a healthy warm runner.
+    if (cancelToken != null) {
+      unawaited(
+        cancelToken.onCancelled.then((reason) {
+          if (!dispatched && !completer.isCompleted) {
+            completer.completeError(WorkerCancelledException(reason));
+          }
+        }),
+      );
+    }
+
     _serialQueue = _serialQueue.then((_) async {
+      if (completer.isCompleted) return;
       if (cancelToken?.isCancelled ?? false) {
-        if (!completer.isCompleted) {
-          completer.completeError(
-            WorkerCancelledException(cancelToken!.reason ?? 'Cancelled'),
-          );
-        }
+        completer.completeError(
+          WorkerCancelledException(cancelToken!.reason ?? 'Cancelled'),
+        );
         return;
       }
       if (!isAlive) {
-        if (!completer.isCompleted) {
-          completer.completeError(
-            LiveRunnerException('Live runner is no longer running.'),
-          );
-        }
+        completer.completeError(
+          LiveRunnerException('Live runner is no longer running.'),
+        );
         return;
       }
 
+      dispatched = true;
       _idleTimer?.cancel();
       final id = _nextId++;
       final responseCompleter = Completer<Map<String, Object?>>();
       _pending[id] = responseCompleter;
+      var finished = false;
 
       if (cancelToken != null) {
         unawaited(
           cancelToken.onCancelled.then((reason) {
+            if (finished) return;
             _pending.remove(id);
             if (!responseCompleter.isCompleted) {
               responseCompleter.completeError(WorkerCancelledException(reason));
             }
+            onIdleOrExit(this);
+            unawaited(dispose(forceKill: true));
           }),
         );
       }
       final reqTimer = Timer(timeout, () {
+        if (finished) return;
         _pending.remove(id);
         if (!responseCompleter.isCompleted) {
           responseCompleter.completeError(WorkerTimeoutException(timeout));
         }
+        onIdleOrExit(this);
+        unawaited(dispose(forceKill: true));
       });
 
       try {
@@ -607,6 +661,7 @@ final class _WarmRunnerEntry {
           completer.completeError(err, st);
         }
       } finally {
+        finished = true;
         reqTimer.cancel();
         _pending.remove(id);
         if (isAlive) {

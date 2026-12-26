@@ -1678,5 +1678,89 @@ class AstInspectorGrammar extends GrammarDefinition<AstNode> {
         check(childSecret['summary']).equals('"inner"');
       },
     );
+
+    test('LiveRunnerPool cancels queued and cold-boot waiters without killing '
+        'healthy concurrent requests', () async {
+      final slowFile = p.join(pkgDir.path, 'lib', 'delayed_grammar.dart');
+      File(slowFile).writeAsStringSync(r'''
+import 'dart:io';
+import 'package:petitparser/petitparser.dart';
+
+class DelayedGrammar extends GrammarDefinition<String> {
+  @override
+  Parser<String> start() => letter().plusString().map((s) {
+    if (s == 'slow') {
+      sleep(const Duration(milliseconds: 250));
+    }
+    return s;
+  }).end();
+}
+''');
+
+      final service = PetitParserIdeService();
+      addTearDown(service.dispose);
+
+      // 1. Cold-boot waiter cancels immediately without breaking caller 1.
+      final waiterToken = CancellationToken();
+      final cold1 = service.runParser(
+        filePath: slowFile,
+        grammarName: 'DelayedGrammar',
+        input: 'fast',
+        mode: 'live',
+        allowLive: true,
+      );
+      // Let cold1 register `_starting[startKey]` before cold2 joins it.
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final cold2 = service.runParser(
+        filePath: slowFile,
+        grammarName: 'DelayedGrammar',
+        input: 'fast',
+        mode: 'live',
+        allowLive: true,
+        cancelToken: waiterToken,
+      );
+      waiterToken.cancel('Waiter cancelled during cold boot');
+      await check(cold2).throws<WorkerCancelledException>();
+      final cold1Result = await cold1;
+      check(cold1Result['isSuccess']).equals(true);
+      check(service.livePool.activeRunnerCount).equals(1);
+
+      // 2. Queued request cancels before dispatch without killing the warm
+      // runner or failing the active slow request.
+      final queuedToken = CancellationToken();
+      final activeRun = service.runParser(
+        filePath: slowFile,
+        grammarName: 'DelayedGrammar',
+        input: 'slow',
+        mode: 'live',
+        allowLive: true,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final queuedRun = service.runParser(
+        filePath: slowFile,
+        grammarName: 'DelayedGrammar',
+        input: 'fast',
+        mode: 'live',
+        allowLive: true,
+        cancelToken: queuedToken,
+      );
+      queuedToken.cancel('Cancelled while queued');
+      await check(queuedRun).throws<WorkerCancelledException>();
+      final activeResult = await activeRun;
+      check(activeResult['isSuccess']).equals(true);
+      check(activeResult['valuePreview']).equals('slow');
+      check(service.livePool.activeRunnerCount).equals(1);
+
+      // Warm runner is still alive and reused on the next request.
+      final followUp = await service.runParser(
+        filePath: slowFile,
+        grammarName: 'DelayedGrammar',
+        input: 'ok',
+        mode: 'live',
+        allowLive: true,
+      );
+      check(followUp['isSuccess']).equals(true);
+      check(followUp['warmRunnerReused']).equals(true);
+    });
   });
 }
