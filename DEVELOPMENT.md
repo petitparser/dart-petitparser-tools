@@ -72,7 +72,7 @@ What to try once VS Code opens:
 
 1. Open a grammar file (e.g. `lib/src/json/definition.dart`, `lib/src/uri/uri.dart`, or `lib/src/dart/grammar.dart`).
 2. Click the **PetitParser** icon in the Activity Bar to inspect **Parsers** and **Parser Inspector** (`First consumers`, `Following consumers`, `Incoming references`, `Outgoing references`).
-3. Click CodeLens actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`) above any production.
+3. Click CodeLens actions (`Run`, `Inspect`, `Railroad`, `Dependencies`) above any production.
 4. In **Run**, type input, switch between **Static** and **Live** (in a trusted workspace), toggle **Text**/**Tree** result views, scrub the time-travel **Debug** bar, or click **Debug in Dart** with a breakpoint inside a `.map(...)` callback.
 5. **Edit-and-reload loop:**
    - After editing TypeScript in `vscode/`: run `npm --prefix vscode run build` and press **`Cmd+R`** / run **`Developer: Reload Window`** in the Extension Development Host.

@@ -51,7 +51,7 @@ Collapsing all Dart surfaces into one package eliminates multi-package version c
 
 ## 2. Platform Realities & Process Topology
 
-### 2.1 Dart 3.10+ `analysis_server_plugin` API Surface
+### 2.1 Dart 3.14+ `analysis_server_plugin` API Surface
 
 `petitparser_tools` implements Dart's first-party `analysis_server_plugin` contract via `lib/main.dart`:
 
@@ -76,7 +76,7 @@ Every `LintCode` is a `static const` singleton using an unprefixed rule name (e.
 // ignore_for_file: petitparser_tools/shadowed_choice
 ```
 
-Because Dart 3.10+ resolves analyzer plugins into an isolated synthetic pub package managed by the Dart Analysis Server, consumers enable the plugin solely in root `analysis_options.yaml` with **zero `pubspec.yaml` edits** and **zero dependency version conflicts**:
+Because Dart 3.14+ resolves analyzer plugins into an isolated synthetic pub package managed by the Dart Analysis Server, consumers enable the plugin solely in root `analysis_options.yaml` with **zero `pubspec.yaml` edits** and **zero dependency version conflicts**:
 
 ```yaml
 plugins:
@@ -202,7 +202,7 @@ The static analysis core has zero VS Code or `analysis_server_plugin` dependenci
 
 - **Direct-from-`Parser` Railroad SVG (`railroad_svg.dart`):** Compositional `_Box(width, height, entryY, draw)` layout stopping at identity-tracked `LabeledParser` parser boundaries. All colors use CSS custom properties (`var(--pp-*, fallback)`) with namespaced `<marker>` IDs—zero hardcoded inline hex attributes—so standalone exported SVGs stay clean and VS Code Webviews automatically adapt to Light, Dark, and High Contrast themes.
 - **Scalable Dependency Graph (`dependency_graph.dart`):** Supports `layered` (`FastLayeredLayout` with bounded barycenter sweeps and dummy-node capping for 200+ parser grammars), compact `stress`, `tree`, and `radial` layouts; Tarjan SCC cycle highlighting via `package:more/graph.dart`; `±1 hop` / `±2 hops` / `All parsers` focus scoping; and SVG, Graphviz DOT, and Mermaid export.
-- **Fused Single-Pass Static Run (`static_run.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result with structured `valueTree`, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
+- **Fused Single-Pass Static Run (`static_run.dart`):** Wraps a parser once with a fused `callCC` session collecting all six diagnostic views in one pass (Result with structured `valueTree`, Trace, Farthest-Failure Diagnose, Inclusive `activeDepth == 0` Profile, Backtrack Hotspots + 1..4 Position Heatmap, and Extrema-Preserving Progress SVG) plus chronological Level 1 debugger step events (`debugSteps` + `debugLabels` + `debugSpans`). Runs through a 3-stage safety pipeline: static fatal-lint gate → step-budgeted instrumented pass (`maxSteps = 100,000`, still returning partial trace/heatmap on abort) → clean uninstrumented timing pass. Distinguishes full match (`matchedPosition == input.length`) from partial match.
 
 ---
 
@@ -276,7 +276,7 @@ The extension pairs native VS Code primitives (CodeLens, Sidebar TreeViews, Quic
 ### 5.1 Native VS Code Surfaces
 
 1. **Inline CodeLens (`codeLensProvider.ts` / `codeLensFormat.ts`):**
-   Consistent actions (`Run`, `Debug`, `Inspect`, `Railroad`, `Dependencies`), `parametrized parser (N)` labels, and compact badges (`ε`, `↻`, `N warnings`) above grammars and parsers.
+   Consistent actions (`Run`, `Inspect`, `Railroad`, `Dependencies`), `parametrized parser (N)` labels, and compact badges (`ε`, `↻`, `N warnings`) above grammars and parsers.
 2. **Activity Bar — Two Native TreeViews (`treeViews.ts`):**
    - **Parsers:** Lazily lists workspace Dart files containing PetitParser definitions using a flat two-phase hierarchy (`Files → Grammar definitions → Parsers / Parametrized parsers`, with standalone parser declarations directly under each file), auto-expanding the active editor's file while excluding `test/`, `.dart_tool/`, `build/`, and `.git/`.
    - **Parser Inspector (Cursor-Synced, Pinnable):** Updates automatically as the cursor moves across parsers to show top-level properties (**Name**, **Type**, **Nullable**, **Recursion**, **Reachable**, **Fidelity**), followed by four collapsed-by-default groups (**First consumers**, **Following consumers**, **Incoming references**, and **Outgoing references**) with one-click source jumps and a **Pin** toggle.
@@ -298,7 +298,7 @@ Splitting **Railroad** (`railroadPanel.ts`) and **Dependencies** (`dependenciesP
    - Performs upfront static `ClassElement` eligibility checks—detecting private classes, non-zero-arg/abstract/generic constructors (offering a one-click **Configure Factory...** Quick Pick backed by `petitparser.live.factories`), and `package:flutter` / `dart:ui` imports cleanly before spawning Dart.
    - Runs a warm resident harness in `.dart_tool/petitparser_ide/` keyed by `(packageRoot, libraryUri, contentHash)` for `< 5 ms` warm re-runs, capturing real Dart AST object trees (`valueTree`), `print()` output, and live `Analyzer(liveParser)` reflection, while surfacing a **Save & Refresh** reminder whenever Dart buffers have unsaved edits.
 3. **Six Lazy-Rendered Diagnostic Tabs & Synchronized Input Backdrop:**
-   **Result** (full-height **Tree** / **Text** views + matched/trailing/failure input backdrop), **Debug** (time-travel scrubber + top-aligned scrubbable Progress SVG chart capped at `600px` + active step status summary & call stack + active step input backdrop), **Trace** (compact square status icons + single-line ellipsized `$a:$b · $c µs → $r` rows), **Diagnose** (middle-ellipsized parser stack with full tooltip), **Profile** (sortable metrics + `@container` responsive stacked bar chart), and **Backtrack** (hotspots + input heatmap backdrop).
+   **Result** (full-height **Tree** / **Text** views + matched/trailing/failure input backdrop), **Debug** (time-travel scrubber + top-aligned `200px` scrubbable Progress SVG timeline with stepped stack-depth area background + active step status summary & call stack + active step input backdrop), **Trace** (compact square status icons + single-line ellipsized `$a:$b · $c µs → $r` rows), **Diagnose** (middle-ellipsized parser stack with full tooltip), **Profile** (sortable metrics + `@container` responsive stacked bar chart), and **Backtrack** (hotspots + input heatmap backdrop).
 4. **Two-Level Parser Debugger:**
    - **Level 1 — Grammar-Level Time-Travel Debugger (Static & Live Mode):** Step forward/backward (`Alt+Left` / `Alt+Right`), drag the Debug step scrubber, click a Trace row's Debug icon, or scrub along the **Debug** tab's Progress SVG chart. Synchronizes input cursor + matched/failed range directly in the shared input box, active parser call stack, value/failure preview, and live `.dart` editor decorations via `ParserOriginMap`, with **Farthest Failure**, **Worst Cliff**, and configurable event cap (`petitparser.run.maxDebugSteps`, default `100000`).
    - **Level 2 — Native Dart Breakpoint Debugging (`Debug in Dart`):** Reuses `LiveEligibilityChecker`, Workspace Trust + opt-in gating, and `petitparser.live.factories` to generate an auto-pruned `.dart_tool/petitparser_ide/debug_<hash>.dart` harness (`live_debug_harness.dart`) and invokes `vscode.debug.startDebugging` with a `dart` launch configuration so native `Dart-Code` breakpoints fire inside `.map()`, `.where()`, and `parseOn()`.
@@ -339,7 +339,7 @@ Both the VS Code onboarding manager (`onboardingCore.ts` / `onboarding.ts`) and 
   - `petitparser_tools init [--recommended] [--vscode] [--install-vscode]`
   - `petitparser_tools configure [--preset recommended|strict|minimal] [--enable <rule>] [--disable <rule>] [--severity <rule>=<level>]`
   - `petitparser_tools import <files...> [--format ...] [-o <output>]`
-  - `petitparser_tools upgrade [--check]` (queries `pub.dev` API and updates version constraint)
+  - `petitparser_tools upgrade [--to <version>] [--prerelease] [--dry-run]` (queries `pub.dev` API and updates version constraint)
   - `petitparser_tools doctor` (verifies Dart SDK floor, plugin placement, valid source, and nested shadowing)
   - `petitparser_tools remove [--vscode]`
 

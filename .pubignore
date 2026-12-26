@@ -1,5 +1,5 @@
 .github/
-*.dart.js*
+.vscode/
 *.iml
 AGENTS.md
 DESIGN.md

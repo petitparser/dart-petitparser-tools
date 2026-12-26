@@ -3,9 +3,12 @@
 ## 0.2.0 (Unpublished)
 
 - Require `petitparser` `^7.4.0` and adopt its built-in linter, analyzer equality, and labeled-resolution APIs.
-- Add `prefer_typed_map` lint, quick fix, and assist, expand sequence/choice quick fixes, and sort diagnostics consistently.
+- Add `prefer_typed_map` lint, quick fix, and assist, expand sequence/choice quick fixes (including non-overlapping multi-run character choice merging), and sort diagnostics consistently.
 - Remove the `missing_end_on_start` lint rule and refine the recommended lint preset.
-- Improve static evaluation accuracy (super calls, generic settables, tear-offs, and list sequences) and tighten the public API surface.
+- Improve static evaluation accuracy (`GrammarDefinition.build()` / `buildFrom(...)`, cross-library grammars, super calls, generic settables, tear-offs, list sequences, and bounded `dart:core` string evaluation) and surface Static mode limitations with source links.
+- Use parent links (`parentIndex`) and interned labels (`debugLabels`) for compact debugger step history (bumping IDE protocol version to `6`), raise default `maxDebugSteps` to `100000` (max `500000`), and fix `ExpressionBuilder` results, Live runner shadowing/implicit class rule dispatch, and Debug call stacks.
+- Optimize `GraphCorrectnessLinter` and `GrammarGraphAnalysis` by reusing existing `Analyzer` graphs across choice checks and scoped rules (~4x faster on large cross-library grammars).
+- Tighten and document the public Dart API surface (`Parser<Object?>` signatures, `@internal`/`@visibleForTesting` annotations, and no unexported types in public signatures).
 
 ## 0.1.0
 
