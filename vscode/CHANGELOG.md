@@ -1,3 +1,9 @@
+## 0.2.0
+
+* Bundle `petitparser_tools` `0.2.0` (requiring `petitparser` `^7.4.0` and Dart `3.14+`, protocol v6 with compact `parentIndex`/`debugLabels` debugger history, `prefer_typed_map` lint/fix/assist, expanded sequence/choice quick fixes, and static `GrammarDefinition.build()` / `buildFrom(...)` evaluation).
+* Polish Run panel workbench: labelled saved examples (`petitparser.run.examples`), full-width scrubbable Debug progress timeline with chronological enter/exit events, clearer dynamic/custom parser Static-mode notices with source links, `ExpressionBuilder` parse trees, fixed Live runner shadowing and implicit-class rule dispatch, and raised default `maxDebugSteps` (`100000`, max `500000`).
+* Remove duplicate Problems-panel diagnostics (relying solely on the Dart analyzer plugin), remove the redundant `Debug` CodeLens action, and clean up unused helpers and legacy migrations.
+
 ## 0.1.0
 
 * Initial release bundling `petitparser_tools` as a universal VSIX with workspace Dart SDK execution (Dart 3.14+), upfront SDK version checking, first-run progress feedback, and cached `.dill` kernel snapshots in `globalStorageUri`.

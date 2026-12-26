@@ -12,7 +12,7 @@ import {
 } from 'yaml';
 
 export const PLUGIN_PACKAGE_NAME = 'petitparser_tools';
-export const DEFAULT_PLUGIN_VERSION = '^0.1.0';
+export const DEFAULT_PLUGIN_VERSION = '^0.2.0';
 export const VSCODE_EXTENSION_ID = 'lukas-renggli.petitparser-tools';
 export const MIN_DART_SDK: readonly [number, number, number] = [3, 14, 0];
 

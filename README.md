@@ -51,7 +51,7 @@ For CI, IntelliJ, Android Studio, or `dart mcp-server`, add the plugin to your r
 
 ```yaml
 plugins:
-  petitparser_tools: ^0.1.0
+  petitparser_tools: ^0.2.0
 ```
 
 See [Analyzer Rules & Quick Fixes](#analyzer-rules--quick-fixes) below to enable opt-in lints, disable default-on warnings, or customize severities.
@@ -74,7 +74,7 @@ Configure rules under `plugins.petitparser_tools.diagnostics` in your root `anal
 ```yaml
 plugins:
   petitparser_tools:
-    version: ^0.1.0
+    version: ^0.2.0
     diagnostics:
       # Enable recommended opt-in lint rules
       avoid_dynamic_parser_type: true

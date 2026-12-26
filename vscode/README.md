@@ -66,7 +66,7 @@ Visual and interactive workbench for Dart [PetitParser](https://pub.dev/packages
 | :--- | :---: | :--- |
 | `petitparser.codeLens.enabled` | `true` | Enable inline CodeLens actions and badges on PetitParser Dart declarations. |
 | `petitparser.onboarding.promptToEnableAnalyzerPlugin` | `true` | Prompt once per trusted workspace when `petitparser_tools` is not yet configured. |
-| `petitparser.onboarding.pluginVersion` | `^0.1.0` | Default version constraint written to `analysis_options.yaml`. |
+| `petitparser.onboarding.pluginVersion` | `^0.2.0` | Default version constraint written to `analysis_options.yaml`. |
 | `petitparser.run.allowLive` | `false` | *(Restricted — requires Workspace Trust)* Allow opt-in Live Mode execution in Run and `Debug in Dart`. |
 | `petitparser.run.maxDebugSteps` | `100000` | Maximum chronological time-travel debugger step events retained per Run (`0` disables recording; max `500000`). |
 | `petitparser.run.examples` | `{}` | Saved labelled example inputs per parser target (e.g. `"lib/file.dart#MyGrammar": { "Simple": "1 + 2" }`). The first example loads automatically when opened in the Run panel. |

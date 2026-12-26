@@ -28,7 +28,7 @@ final class PetitParserMcpServer extends MCPServer with ToolsSupport {
        super.fromStreamChannel(
          implementation: Implementation(
            name: 'petitparser-tools',
-           version: '0.1.0',
+           version: '0.2.0',
          ),
          instructions:
              'Static PetitParser grammar analysis, program-wide parser '

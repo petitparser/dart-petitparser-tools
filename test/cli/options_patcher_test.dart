@@ -15,7 +15,7 @@ void main() {
       check(result.alreadyConfigured).isFalse;
       check(result.warnings).isEmpty;
       check(result.updatedContent)
-          .equals('plugins:\n  petitparser_tools: ^0.1.0\n');
+          .equals('plugins:\n  petitparser_tools: ^0.2.0\n');
     });
 
     test('preserves comments, scalar include, and linter rules verbatim', () {
@@ -35,7 +35,7 @@ linter:
       check(result.updatedContent)
           .contains('include: package:flutter_lints/flutter.yaml');
       final doc = loadYaml(result.updatedContent) as YamlMap;
-      check((doc['plugins'] as YamlMap)['petitparser_tools']).equals('^0.1.0');
+      check((doc['plugins'] as YamlMap)['petitparser_tools']).equals('^0.2.0');
     });
 
     test('preserves Dart 3.6+ list-form include', () {
@@ -48,7 +48,7 @@ include:
       check(result.changed).isTrue;
       final doc = loadYaml(result.updatedContent) as YamlMap;
       check(doc['include']).isA<YamlList>().length.equals(2);
-      check((doc['plugins'] as YamlMap)['petitparser_tools']).equals('^0.1.0');
+      check((doc['plugins'] as YamlMap)['petitparser_tools']).equals('^0.2.0');
     });
 
     test(
@@ -64,7 +64,7 @@ plugins:
         check(result.changed).isTrue;
         final doc = loadYaml(result.updatedContent) as YamlMap;
         check((doc['plugins'] as YamlMap)['petitparser_tools'])
-            .equals('^0.1.0');
+            .equals('^0.2.0');
         check(
           RegExp(
             r'^plugins:',
@@ -86,7 +86,7 @@ plugins:
       final doc = loadYaml(result.updatedContent) as YamlMap;
       final plugins = doc['plugins'] as YamlMap;
       check(plugins['other_plugin']).equals('^1.0.0');
-      check(plugins['petitparser_tools']).equals('^0.1.0');
+      check(plugins['petitparser_tools']).equals('^0.2.0');
       check(plugins['dependency_overrides']).isA<YamlMap>();
     });
 
@@ -104,7 +104,7 @@ analyzer:
         check(result.warnings.first).contains('analyzer: plugins:');
         final doc = loadYaml(result.updatedContent) as YamlMap;
         check((doc['plugins'] as YamlMap)['petitparser_tools'])
-            .equals('^0.1.0');
+            .equals('^0.2.0');
       },
     );
 
@@ -141,7 +141,7 @@ plugins:
       final doc = loadYaml(upgraded.updatedContent) as YamlMap;
       final pluginMap =
           (doc['plugins'] as YamlMap)['petitparser_tools'] as YamlMap;
-      check(pluginMap['version']).equals('^0.1.0');
+      check(pluginMap['version']).equals('^0.2.0');
       final diagnostics = pluginMap['diagnostics'] as YamlMap;
       final expectedSorted = [...ToolConstants.recommendedLintRules]..sort();
       check(ToolConstants.recommendedLintRules).deepEquals(expectedSorted);

@@ -6,7 +6,7 @@
 ///
 /// ```yaml
 /// plugins:
-///   petitparser_tools: ^0.1.0
+///   petitparser_tools: ^0.2.0
 /// ```
 ///
 /// To install the CLI (`init`, `configure`, `doctor`, `upgrade`, `remove`,

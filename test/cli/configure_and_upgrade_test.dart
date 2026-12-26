@@ -791,7 +791,7 @@ plugins:
         clearAll: true,
       );
       check(initOnClear.changed).isTrue;
-      check(initOnClear.updatedContent).contains('petitparser_tools: ^0.1.0');
+      check(initOnClear.updatedContent).contains('petitparser_tools: ^0.2.0');
 
       final clearedPath = OptionsPatcher.configureDiagnostics(
         recFromPath.updatedContent,

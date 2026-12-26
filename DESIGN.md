@@ -81,7 +81,7 @@ Because Dart 3.14+ resolves analyzer plugins into an isolated synthetic pub pack
 ```yaml
 plugins:
   petitparser_tools:
-    version: ^0.1.0
+    version: ^0.2.0
     diagnostics:
       # Opt-in performance & idiomatic lints:
       character_repeater: true

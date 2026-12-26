@@ -42,7 +42,7 @@ abstract final class ToolConstants {
   static const String pluginPackageName = 'petitparser_tools';
 
   /// Default pub version constraint written into `analysis_options.yaml`.
-  static const String defaultPluginVersion = '^0.1.0';
+  static const String defaultPluginVersion = '^0.2.0';
 
   /// VS Code Marketplace / Open VSX extension identifier.
   static const String vscodeExtensionId = 'lukas-renggli.petitparser-tools';

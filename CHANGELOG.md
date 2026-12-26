@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (Unpublished)
+## 0.2.0
 
 - Require `petitparser` `^7.4.0` and adopt its built-in linter, analyzer equality, and labeled-resolution APIs.
 - Add `prefer_typed_map` lint, quick fix, and assist, expand sequence/choice quick fixes (including non-overlapping multi-run character choice merging), and sort diagnostics consistently.

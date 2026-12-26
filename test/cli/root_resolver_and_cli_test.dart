@@ -144,7 +144,7 @@ dependencies:
       dartVersionOverride: '3.14.3',
     );
     check(exit).equals(0);
-    check(out.toString()).contains('+  petitparser_tools: ^0.1.0');
+    check(out.toString()).contains('+  petitparser_tools: ^0.2.0');
     check(File(p.join(tempDir.path, 'analysis_options.yaml')).existsSync())
         .isFalse;
     check(File(p.join(tempDir.path, '.vscode', 'extensions.json')).existsSync())

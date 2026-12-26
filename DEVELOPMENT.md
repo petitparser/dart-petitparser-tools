@@ -178,8 +178,8 @@ Optionally configure a repository secret in GitHub Settings → Secrets and vari
 Then bump `version` in `vscode/package.json` and `vscode/CHANGELOG.md`, commit, and push a tag matching `vscode-v*`:
 
 ```bash
-git tag vscode-v0.1.0
-git push origin vscode-v0.1.0
+git tag vscode-v0.2.0
+git push origin vscode-v0.2.0
 ```
 
 [`.github/workflows/release.yml`](.github/workflows/release.yml) runs `typecheck`, `vscode:prepublish`, `npm test`, packages the universal `.vsix`, publishes to Visual Studio Marketplace via `--oidc` (and Open VSX if `OVSX_PAT` is set), and attaches the `.vsix` to a GitHub Release. You can also trigger the workflow manually from the Actions tab (`workflow_dispatch`).

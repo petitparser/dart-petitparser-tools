@@ -107,7 +107,7 @@ export class PetitParserServerClient implements vscode.Disposable {
       ),
     });
     const extensionVersion =
-      String(this.context.extension.packageJSON?.version ?? '0.1.0');
+      String(this.context.extension.packageJSON?.version ?? '0.2.0');
     const useCachedSnapshot = config.get<boolean>('useCachedSnapshot', true);
 
     return buildServerLaunchSpec({

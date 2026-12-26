@@ -35,7 +35,7 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     assert.equal(res.warnings.length, 0);
     assert.equal(
       res.updatedContent,
-      `plugins:\n  ${PLUGIN_PACKAGE_NAME}: ^0.1.0\n`,
+      `plugins:\n  ${PLUGIN_PACKAGE_NAME}: ^0.2.0\n`,
     );
   });
 
@@ -60,7 +60,7 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     assert.ok(res.updatedContent.includes('# Top-level comment'));
     assert.ok(res.updatedContent.includes('# Keep strict mode'));
     assert.ok(res.updatedContent.includes('include: package:flutter_lints/flutter.yaml'));
-    assert.ok(res.updatedContent.includes(`${PLUGIN_PACKAGE_NAME}: ^0.1.0`));
+    assert.ok(res.updatedContent.includes(`${PLUGIN_PACKAGE_NAME}: ^0.2.0`));
   });
 
   it('replaces bare empty plugins: null scalar without duplicating plugins key', () => {
@@ -92,7 +92,7 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     assert.equal(added.changed, true);
     assert.ok(added.updatedContent.includes('other_plugin: ^1.2.3'));
     assert.ok(added.updatedContent.includes('dependency_overrides:'));
-    assert.ok(added.updatedContent.includes(`${PLUGIN_PACKAGE_NAME}: ^0.1.0`));
+    assert.ok(added.updatedContent.includes(`${PLUGIN_PACKAGE_NAME}: ^0.2.0`));
 
     const removed = removePlugin(added.updatedContent);
     assert.equal(removed.changed, true);
@@ -142,7 +142,7 @@ describe('onboardingCore: analysis_options.yaml patching', () => {
     assert.equal(res.warnings.length, 1);
     assert.ok(res.warnings[0].includes('legacy'));
     assert.ok(res.updatedContent.includes('legacy_plugin'));
-    assert.ok(res.updatedContent.includes(`\nplugins:\n  ${PLUGIN_PACKAGE_NAME}: ^0.1.0`));
+    assert.ok(res.updatedContent.includes(`\nplugins:\n  ${PLUGIN_PACKAGE_NAME}: ^0.2.0`));
   });
 
   it('warns on source-less plugin entry and is idempotent when already configured', () => {
