@@ -1,7 +1,7 @@
 # PetitParser Tools
 
 [![Pub Package](https://img.shields.io/pub/v/petitparser_tools.svg)](https://pub.dev/packages/petitparser_tools)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/lukas-renggli.petitparser-tools.svg?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=lukas-renggli.petitparser-tools)
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version/lukas-renggli.petitparser-tools.svg?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=lukas-renggli.petitparser-tools)
 [![Build Status](https://github.com/petitparser/dart-petitparser-tools/actions/workflows/dart.yml/badge.svg?branch=main)](https://github.com/petitparser/dart-petitparser-tools/actions)
 [![Code Coverage](https://codecov.io/gh/petitparser/dart-petitparser-tools/branch/main/graph/badge.svg)](https://codecov.io/gh/petitparser/dart-petitparser-tools)
 [![GitHub Issues](https://img.shields.io/github/issues/petitparser/dart-petitparser-tools.svg)](https://github.com/petitparser/dart-petitparser-tools/issues)
