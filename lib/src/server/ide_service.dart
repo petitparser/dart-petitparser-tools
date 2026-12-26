@@ -20,7 +20,7 @@ final class PetitParserIdeService {
   /// Monotonic JSON-RPC protocol version advertised in `petitparser/ping` so
   /// TypeScript clients can verify wire compatibility with cached or external
   /// IDE server snapshots.
-  static const int protocolVersion = 5;
+  static const int protocolVersion = 6;
 
   /// Capability tokens advertised in `petitparser/ping`.
   static const List<String> capabilities = [

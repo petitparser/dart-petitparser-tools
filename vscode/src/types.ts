@@ -1,4 +1,4 @@
-export const EXPECTED_IDE_PROTOCOL_VERSION = 5;
+export const EXPECTED_IDE_PROTOCOL_VERSION = 6;
 
 export interface PingResult {
   ok: boolean;
